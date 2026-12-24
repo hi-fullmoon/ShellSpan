@@ -124,12 +124,13 @@ impl CheckpointStoreNative {
         if let (Some(content), Some(file_name)) = (original, backup_file.as_deref()) {
             write_private_atomic(&directory, file_name, content)?;
         }
+        let target_path = normalize_checkpoint_target_path(target_kind, target_path);
         let snapshot = AgentFileCheckpointNative {
             checkpoint_id: checkpoint_id.clone(),
             task_id: task_id.to_string(),
             target_id: target_id.to_string(),
             target_kind,
-            target_path: target_path.to_string(),
+            target_path,
             original_sha256: original.map(sha256_hex),
             post_write_sha256: None,
             original_byte_length: original.map_or(0, |content| content.len() as u64),
@@ -174,7 +175,10 @@ impl CheckpointStoreNative {
                 record.snapshot.task_id == task_id
                     && !is_scratch_target_id(&record.snapshot.target_id)
             })
-            .map(|record| record.snapshot)
+            .map(|mut record| {
+                normalize_checkpoint_snapshot(&mut record.snapshot);
+                record.snapshot
+            })
             .collect();
         items.sort_by(|left, right| {
             right
@@ -207,7 +211,7 @@ impl CheckpointStoreNative {
             return Err("CHECKPOINT_NOT_FOUND: file checkpoint does not exist or expired".into());
         }
         let bytes = read_bounded(&record_path, 64 * 1024)?;
-        let record: PersistedCheckpointNative = serde_json::from_slice(&bytes)
+        let mut record: PersistedCheckpointNative = serde_json::from_slice(&bytes)
             .map_err(|error| format!("checkpoint metadata is invalid: {error}"))?;
         if record.snapshot.checkpoint_id != checkpoint_id || record.snapshot.task_id != task_id {
             return Err("CHECKPOINT_NOT_FOUND: checkpoint does not belong to this session".into());
@@ -215,6 +219,7 @@ impl CheckpointStoreNative {
         if record.snapshot.expires_at_unix_ms <= now {
             return Err("CHECKPOINT_NOT_FOUND: file checkpoint has expired".into());
         }
+        normalize_checkpoint_snapshot(&mut record.snapshot);
         let original_bytes = match (
             record.backup_file.as_deref(),
             record.snapshot.original_sha256.as_deref(),
@@ -286,6 +291,7 @@ impl CheckpointStoreNative {
         if record.snapshot.checkpoint_id != checkpoint_id || record.snapshot.task_id != task_id {
             return Err("CHECKPOINT_NOT_FOUND: checkpoint does not belong to this session".into());
         }
+        normalize_checkpoint_snapshot(&mut record.snapshot);
         record.snapshot.post_write_sha256 = Some(sha256.to_string());
         write_record(&directory, &record)?;
         Ok(record.snapshot)
@@ -310,6 +316,7 @@ impl CheckpointStoreNative {
         if record.snapshot.checkpoint_id != checkpoint_id || record.snapshot.task_id != task_id {
             return Err("CHECKPOINT_NOT_FOUND: checkpoint does not belong to this session".into());
         }
+        normalize_checkpoint_snapshot(&mut record.snapshot);
         record.snapshot.restored_at_unix_ms = Some(current_unix_ms());
         write_record(&directory, &record)?;
         Ok(record.snapshot)
@@ -692,6 +699,30 @@ fn validate_backup_file(file_name: &str, checkpoint_id: &str) -> Result<(), Stri
     }
 }
 
+fn normalize_checkpoint_target_path(
+    target_kind: CheckpointTargetKindNative,
+    target_path: &str,
+) -> String {
+    match target_kind {
+        CheckpointTargetKindNative::Local => {
+            if cfg!(windows)
+                || target_path.starts_with("\\\\?\\")
+                || target_path.starts_with("//?/")
+            {
+                crate::portable_local_path(Path::new(target_path))
+            } else {
+                target_path.to_string()
+            }
+        }
+        CheckpointTargetKindNative::Remote => target_path.to_string(),
+    }
+}
+
+fn normalize_checkpoint_snapshot(snapshot: &mut AgentFileCheckpointNative) {
+    snapshot.target_path =
+        normalize_checkpoint_target_path(snapshot.target_kind, &snapshot.target_path);
+}
+
 pub(super) fn is_scratch_target_id(target_id: &str) -> bool {
     target_id.starts_with("scratch-")
 }
@@ -991,5 +1022,98 @@ mod tests {
             .list_for_task(directory.path(), "sess-ended")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn normalizes_windows_verbatim_local_paths_on_create_and_legacy_load() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = CheckpointStoreNative::default();
+
+        let drive_cp = store
+            .create(
+                directory.path(),
+                "task-win",
+                "local-1",
+                CheckpointTargetKindNative::Local,
+                r"\\?\C:\Users\zhengbiwen\cool-page\index.html",
+                Some(b"before"),
+                CheckpointOriginalMetadataNative::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            drive_cp.target_path,
+            "C:/Users/zhengbiwen/cool-page/index.html"
+        );
+
+        let unc_cp = store
+            .create(
+                directory.path(),
+                "task-win",
+                "local-1",
+                CheckpointTargetKindNative::Local,
+                r"\\?\UNC\fileserver\share\cool-page\server.js",
+                None,
+                CheckpointOriginalMetadataNative::default(),
+            )
+            .unwrap();
+        assert_eq!(unc_cp.target_path, "//fileserver/share/cool-page/server.js");
+
+        let remote_cp = store
+            .create(
+                directory.path(),
+                "task-win",
+                "remote-1",
+                CheckpointTargetKindNative::Remote,
+                r"/srv/app/weird\name.txt",
+                Some(b"remote"),
+                CheckpointOriginalMetadataNative::default(),
+            )
+            .unwrap();
+        assert_eq!(remote_cp.target_path, r"/srv/app/weird\name.txt");
+
+        // Simulate a legacy persisted checkpoint JSON on disk still containing `\\?\`.
+        let legacy_id = "checkpoint-0123456789abcdef0123456789abcdef";
+        let checkpoint_dir =
+            crate::storage_layout::StorageLayout::new(directory.path()).agent_checkpoints_dir();
+        let now = current_unix_ms();
+        let legacy_json = serde_json::json!({
+            "checkpointId": legacy_id,
+            "taskId": "task-win",
+            "targetId": "local-1",
+            "targetKind": "local",
+            "targetPath": r"\\?\C:\Users\zhengbiwen\cool-page\legacy.html",
+            "originalByteLength": 0,
+            "createdAtUnixMs": now.saturating_sub(1000),
+            "expiresAtUnixMs": now.saturating_add(60_000),
+        });
+        fs::write(
+            checkpoint_dir.join(format!("{legacy_id}.json")),
+            serde_json::to_vec(&legacy_json).unwrap(),
+        )
+        .unwrap();
+
+        let listed = store.list_for_task(directory.path(), "task-win").unwrap();
+        let legacy_listed = listed
+            .iter()
+            .find(|item| item.checkpoint_id == legacy_id)
+            .unwrap();
+        assert_eq!(
+            legacy_listed.target_path,
+            "C:/Users/zhengbiwen/cool-page/legacy.html"
+        );
+
+        let legacy_loaded = store.load(directory.path(), "task-win", legacy_id).unwrap();
+        assert_eq!(
+            legacy_loaded.snapshot.target_path,
+            "C:/Users/zhengbiwen/cool-page/legacy.html"
+        );
+
+        let marked = store
+            .mark_restored(directory.path(), "task-win", legacy_id)
+            .unwrap();
+        assert_eq!(
+            marked.target_path,
+            "C:/Users/zhengbiwen/cool-page/legacy.html"
+        );
     }
 }

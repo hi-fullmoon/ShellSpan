@@ -2,6 +2,7 @@ import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { applyPatch, diffLines, parsePatch } from 'diff';
 import { formatApprovalDetail } from '@/lib/ai/approval-presentation';
+import { stripWindowsVerbatimPath } from '@/lib/path-utils';
 import {
   getCachedDiffLineHtml,
   highlightDiffLineSync,
@@ -1386,13 +1387,15 @@ interface StructuredSearchPayload {
 }
 
 function stripSearchRootPrefix(path: string, rootPath: string | null): string {
-  if (!rootPath) return path;
-  const normalizedRoot = rootPath.replace(/[\\/]+$/u, '');
-  if (!normalizedRoot || path === normalizedRoot) return path;
-  if (path.startsWith(`${normalizedRoot}/`) || path.startsWith(`${normalizedRoot}\\`)) {
-    return path.slice(normalizedRoot.length + 1);
+  const cleanPath = stripWindowsVerbatimPath(path);
+  if (!rootPath) return cleanPath;
+  const cleanRoot = stripWindowsVerbatimPath(rootPath);
+  const normalizedRoot = cleanRoot.replace(/[\\/]+$/u, '');
+  if (!normalizedRoot || cleanPath === normalizedRoot) return cleanPath;
+  if (cleanPath.startsWith(`${normalizedRoot}/`) || cleanPath.startsWith(`${normalizedRoot}\\`)) {
+    return cleanPath.slice(normalizedRoot.length + 1);
   }
-  return path;
+  return cleanPath;
 }
 
 function extractStructuredSearchPayload(output: unknown): StructuredSearchPayload | null {
@@ -1402,8 +1405,9 @@ function extractStructuredSearchPayload(output: unknown): StructuredSearchPayloa
   const matches: StructuredSearchMatch[] = [];
   for (const item of record.matches) {
     const entry = asRecord(item);
-    const path = firstString(entry, ['path']);
-    if (!path) continue;
+    const rawPath = firstString(entry, ['path']);
+    if (!rawPath) continue;
+    const path = stripWindowsVerbatimPath(rawPath);
     matches.push({
       path,
       displayPath: stripSearchRootPrefix(path, rootPath),
@@ -1841,10 +1845,11 @@ function firstPath(values: unknown): string | null {
 function toolFilePath(node: ToolNode): string | null {
   const input = asRecord(node.input);
   const output = asRecord(node.output);
-  return firstString(input, ['path', 'file_path', 'filePath'])
+  const raw = firstString(input, ['path', 'file_path', 'filePath'])
     ?? firstString(output, ['path', 'file_path', 'filePath'])
     ?? firstPath(input?.preconditions)
     ?? firstPath(output?.files);
+  return raw ? stripWindowsVerbatimPath(raw) : null;
 }
 
 function structuredDiffHunks(node: ToolNode): readonly DiffHunk[] {
@@ -3256,8 +3261,10 @@ function extractTransferFilePayload(node: ToolNode): TransferFilePayload | null 
   const output = asRecord(node.output);
   const rawDirection = (firstString(output, ['direction']) ?? firstString(input, ['direction']))?.toLowerCase();
   const direction = rawDirection === 'upload' || rawDirection === 'download' ? rawDirection : null;
-  const sourcePath = firstString(output, ['sourcePath']) ?? firstString(input, ['sourcePath']);
-  const destinationPath = firstString(output, ['destinationPath']) ?? firstString(input, ['destinationPath']);
+  const rawSourcePath = firstString(output, ['sourcePath']) ?? firstString(input, ['sourcePath']);
+  const rawDestinationPath = firstString(output, ['destinationPath']) ?? firstString(input, ['destinationPath']);
+  const sourcePath = rawSourcePath ? stripWindowsVerbatimPath(rawSourcePath) : null;
+  const destinationPath = rawDestinationPath ? stripWindowsVerbatimPath(rawDestinationPath) : null;
   const bytesTransferred = firstNumber(output, ['bytesTransferred']);
   const verified = output?.verified === true;
   if (!direction && !sourcePath && !destinationPath) return null;

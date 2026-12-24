@@ -433,12 +433,13 @@ fn execute_trash_file(
     move_local_file_to_trash(&path).map_err(|error| format!(
         "trash_file failed: {error}. No permanent-delete fallback was attempted. Inspect the source and system trash before retrying."
     ))?;
-    let path = path.to_string_lossy().into_owned();
+    let observed_path = path.to_string_lossy().into_owned();
+    let public_path = public_file_path(&context.call.target, &observed_path);
     Ok(FileToolOutputNative {
         summary: "Moved the file to the system trash. Restore it using the operating system trash; no in-app undo is available.".into(),
-        data: json!({"path": path, "trashed": true, "recovery": "systemTrash"}),
+        data: json!({"path": public_path, "trashed": true, "recovery": "systemTrash"}),
         truncated: false,
-        paths: vec![path],
+        paths: vec![observed_path],
     })
 }
 
@@ -767,7 +768,7 @@ fn execute_apply_patch(
                 "applied": false,
                 "diff": preview.diff,
                 "files": [{
-                    "path": preview.path,
+                    "path": public_file_path(&context.call.target, &preview.path),
                     "beforeSha256": preview.before_sha256,
                     "afterSha256": preview.after_sha256
                 }]
@@ -832,7 +833,7 @@ fn execute_apply_patch(
         "diff": preview.diff,
         "verified": true,
         "files": [{
-            "path": preview.path,
+            "path": public_file_path(&context.call.target, &preview.path),
             "beforeSha256": preview.before_sha256,
             "afterSha256": preview.after_sha256
         }]
@@ -885,116 +886,130 @@ fn execute_transfer_file(
     let remote_root = resolve_remote_root(sftp, remote_root)?;
     let local_root = canonical_local_root(Path::new(local_root))?;
 
-    let (source_path, destination_path, bytes, checkpoint) = match arguments.direction {
-        TransferDirectionNative::Upload => {
-            let local_source = resolve_local_existing(&local_root, &arguments.source_path, false)?;
-            let bytes = read_local_bounded(&local_source, max_bytes, operation)?;
-            let actual = sha256_hex(&bytes);
-            if actual != expected {
-                return Err(format!(
+    let (source_path, destination_path, observed_destination_path, bytes, checkpoint) =
+        match arguments.direction {
+            TransferDirectionNative::Upload => {
+                let local_source =
+                    resolve_local_existing(&local_root, &arguments.source_path, false)?;
+                let bytes = read_local_bounded(&local_source, max_bytes, operation)?;
+                let actual = sha256_hex(&bytes);
+                if actual != expected {
+                    return Err(format!(
                     "transfer_file source digest precondition failed (expected {expected}, actual {actual})"
                 ));
+                }
+                let remote_destination =
+                    resolve_remote_path(sftp, &remote_root, &arguments.destination_path, true)?;
+                let existing =
+                    read_remote_optional(sftp, &remote_destination, max_bytes, operation)?;
+                validate_overwrite_precondition(&arguments, existing.as_deref())?;
+                let checkpoint = checkpoint_target_file_with_kind(
+                    context,
+                    &remote_destination,
+                    existing.as_deref(),
+                    CheckpointOriginalMetadataNative::default(),
+                    CheckpointTargetKindNative::Remote,
+                )?;
+                if let Err(error) = write_remote_atomic(
+                    sftp,
+                    &remote_root,
+                    &remote_destination,
+                    &bytes,
+                    existing.as_deref().map(sha256_hex).as_deref(),
+                    false,
+                    None,
+                    operation,
+                ) {
+                    discard_checkpoint_on_error(context, Some(&checkpoint));
+                    return Err(error);
+                }
+                let verified =
+                    read_remote_bounded(sftp, &remote_destination, max_bytes, operation)?;
+                if sha256_hex(&verified) != expected {
+                    return Err("Remote upload digest verification failed".into());
+                }
+                if let Err(error) = context.checkpoints.record_post_write_sha256(
+                    context.checkpoint_root,
+                    context.task_id,
+                    &checkpoint.checkpoint_id,
+                    expected,
+                ) {
+                    log::warn!(
+                        "Failed to record post-write digest for checkpoint {}: {error}",
+                        checkpoint.checkpoint_id
+                    );
+                }
+                (
+                    if cfg!(windows) {
+                        crate::portable_local_path(&local_source)
+                    } else {
+                        local_source.to_string_lossy().to_string()
+                    },
+                    remote_destination.clone(),
+                    remote_destination,
+                    bytes,
+                    checkpoint,
+                )
             }
-            let remote_destination =
-                resolve_remote_path(sftp, &remote_root, &arguments.destination_path, true)?;
-            let existing = read_remote_optional(sftp, &remote_destination, max_bytes, operation)?;
-            validate_overwrite_precondition(&arguments, existing.as_deref())?;
-            let checkpoint = checkpoint_target_file_with_kind(
-                context,
-                &remote_destination,
-                existing.as_deref(),
-                CheckpointOriginalMetadataNative::default(),
-                CheckpointTargetKindNative::Remote,
-            )?;
-            if let Err(error) = write_remote_atomic(
-                sftp,
-                &remote_root,
-                &remote_destination,
-                &bytes,
-                existing.as_deref().map(sha256_hex).as_deref(),
-                false,
-                None,
-                operation,
-            ) {
-                discard_checkpoint_on_error(context, Some(&checkpoint));
-                return Err(error);
-            }
-            let verified = read_remote_bounded(sftp, &remote_destination, max_bytes, operation)?;
-            if sha256_hex(&verified) != expected {
-                return Err("Remote upload digest verification failed".into());
-            }
-            if let Err(error) = context.checkpoints.record_post_write_sha256(
-                context.checkpoint_root,
-                context.task_id,
-                &checkpoint.checkpoint_id,
-                expected,
-            ) {
-                log::warn!(
-                    "Failed to record post-write digest for checkpoint {}: {error}",
-                    checkpoint.checkpoint_id
-                );
-            }
-            (
-                local_source.to_string_lossy().to_string(),
-                remote_destination,
-                bytes,
-                checkpoint,
-            )
-        }
-        TransferDirectionNative::Download => {
-            let remote_source =
-                resolve_remote_path(sftp, &remote_root, &arguments.source_path, false)?;
-            let bytes = read_remote_bounded(sftp, &remote_source, max_bytes, operation)?;
-            let actual = sha256_hex(&bytes);
-            if actual != expected {
-                return Err(format!(
+            TransferDirectionNative::Download => {
+                let remote_source =
+                    resolve_remote_path(sftp, &remote_root, &arguments.source_path, false)?;
+                let bytes = read_remote_bounded(sftp, &remote_source, max_bytes, operation)?;
+                let actual = sha256_hex(&bytes);
+                if actual != expected {
+                    return Err(format!(
                     "transfer_file source digest precondition failed (expected {expected}, actual {actual})"
                 ));
+                }
+                let local_destination =
+                    resolve_local_destination(&local_root, &arguments.destination_path)?;
+                let existing = read_local_optional(&local_destination, max_bytes, operation)?;
+                validate_overwrite_precondition(&arguments, existing.as_deref())?;
+                let checkpoint = checkpoint_target_file_with_kind(
+                    context,
+                    &local_destination.to_string_lossy(),
+                    existing.as_deref(),
+                    local_metadata(&local_destination).unwrap_or_default(),
+                    CheckpointTargetKindNative::Local,
+                )?;
+                if let Err(error) = write_local_atomic(
+                    &local_root,
+                    &local_destination,
+                    &bytes,
+                    existing.as_deref().map(sha256_hex).as_deref(),
+                    operation,
+                ) {
+                    discard_checkpoint_on_error(context, Some(&checkpoint));
+                    return Err(error);
+                }
+                let verified = read_local_bounded(&local_destination, max_bytes, operation)?;
+                if sha256_hex(&verified) != expected {
+                    return Err("Local download digest verification failed".into());
+                }
+                if let Err(error) = context.checkpoints.record_post_write_sha256(
+                    context.checkpoint_root,
+                    context.task_id,
+                    &checkpoint.checkpoint_id,
+                    expected,
+                ) {
+                    log::warn!(
+                        "Failed to record post-write digest for checkpoint {}: {error}",
+                        checkpoint.checkpoint_id
+                    );
+                }
+                (
+                    remote_source,
+                    if cfg!(windows) {
+                        crate::portable_local_path(&local_destination)
+                    } else {
+                        local_destination.to_string_lossy().to_string()
+                    },
+                    local_destination.to_string_lossy().to_string(),
+                    bytes,
+                    checkpoint,
+                )
             }
-            let local_destination =
-                resolve_local_destination(&local_root, &arguments.destination_path)?;
-            let existing = read_local_optional(&local_destination, max_bytes, operation)?;
-            validate_overwrite_precondition(&arguments, existing.as_deref())?;
-            let checkpoint = checkpoint_target_file_with_kind(
-                context,
-                &local_destination.to_string_lossy(),
-                existing.as_deref(),
-                local_metadata(&local_destination).unwrap_or_default(),
-                CheckpointTargetKindNative::Local,
-            )?;
-            if let Err(error) = write_local_atomic(
-                &local_root,
-                &local_destination,
-                &bytes,
-                existing.as_deref().map(sha256_hex).as_deref(),
-                operation,
-            ) {
-                discard_checkpoint_on_error(context, Some(&checkpoint));
-                return Err(error);
-            }
-            let verified = read_local_bounded(&local_destination, max_bytes, operation)?;
-            if sha256_hex(&verified) != expected {
-                return Err("Local download digest verification failed".into());
-            }
-            if let Err(error) = context.checkpoints.record_post_write_sha256(
-                context.checkpoint_root,
-                context.task_id,
-                &checkpoint.checkpoint_id,
-                expected,
-            ) {
-                log::warn!(
-                    "Failed to record post-write digest for checkpoint {}: {error}",
-                    checkpoint.checkpoint_id
-                );
-            }
-            (
-                remote_source,
-                local_destination.to_string_lossy().to_string(),
-                bytes,
-                checkpoint,
-            )
-        }
-    };
+        };
     Ok(FileToolOutputNative {
         summary: "Transferred the file with native SFTP and verified its digest.".into(),
         data: json!({
@@ -1007,7 +1022,7 @@ fn execute_transfer_file(
             "verified": true
         }),
         truncated: false,
-        paths: vec![destination_path],
+        paths: vec![observed_destination_path],
     })
 }
 
@@ -6310,19 +6325,29 @@ mod tests {
         fs::write(&multi_path, "v0").unwrap();
         fs::write(&conflict_path, "c0").unwrap();
 
-        let multi_str = fs::canonicalize(&multi_path)
+        let multi_canonical = fs::canonicalize(&multi_path).unwrap();
+        let new_canonical = fs::canonicalize(workspace.path())
             .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let new_str = fs::canonicalize(workspace.path())
-            .unwrap()
-            .join("created.txt")
-            .to_string_lossy()
-            .to_string();
-        let conflict_str = fs::canonicalize(&conflict_path)
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
+            .join("created.txt");
+        let conflict_canonical = fs::canonicalize(&conflict_path).unwrap();
+        let multi_str = multi_canonical.to_string_lossy().to_string();
+        let new_str = new_canonical.to_string_lossy().to_string();
+        let conflict_str = conflict_canonical.to_string_lossy().to_string();
+        let expected_multi_path = if cfg!(windows) {
+            crate::portable_local_path(&multi_canonical)
+        } else {
+            multi_str.clone()
+        };
+        let expected_new_path = if cfg!(windows) {
+            crate::portable_local_path(&new_canonical)
+        } else {
+            new_str.clone()
+        };
+        let expected_conflict_path = if cfg!(windows) {
+            crate::portable_local_path(&conflict_canonical)
+        } else {
+            conflict_str.clone()
+        };
         let target = AgentToolTargetNative::Local {
             target_id: "local-1".into(),
             session_id: "sess-1".into(),
@@ -6442,7 +6467,7 @@ mod tests {
         let multi = inspection
             .file_changes
             .iter()
-            .find(|c| c.target_path == multi_str)
+            .find(|c| c.target_path == expected_multi_path)
             .unwrap();
         assert_eq!(multi.checkpoint_id, cp_multi_1.checkpoint_id);
         assert_eq!(multi.edit_count, 2);
@@ -6452,7 +6477,7 @@ mod tests {
         let created = inspection
             .file_changes
             .iter()
-            .find(|c| c.target_path == new_str)
+            .find(|c| c.target_path == expected_new_path)
             .unwrap();
         assert!(!created.original_exists);
         assert!(!created.has_conflict);
@@ -6460,9 +6485,102 @@ mod tests {
         let conflicted = inspection
             .file_changes
             .iter()
-            .find(|c| c.target_path == conflict_str)
+            .find(|c| c.target_path == expected_conflict_path)
             .unwrap();
         assert!(conflicted.has_conflict);
+    }
+
+    #[test]
+    fn write_and_patch_checkpoints_expose_clean_local_paths_and_restore_end_to_end() {
+        let workspace = tempfile::tempdir().unwrap();
+        let checkpoint_root = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&db_dir.path().join("test.db")).unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts = db_dir.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+
+        let file_path = workspace.path().join("index.html");
+        fs::write(&file_path, "<h1>before</h1>\n").unwrap();
+        let canonical_file = fs::canonicalize(&file_path).unwrap();
+        let expected_path = if cfg!(windows) {
+            crate::portable_local_path(&canonical_file)
+        } else {
+            canonical_file.to_string_lossy().to_string()
+        };
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-win".into(),
+            session_id: "sess-win".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        let patch_call = AgentToolCallNative {
+            request_id: "req-patch".into(),
+            call_id: "call-patch".into(),
+            tool_name: "edit_file".into(),
+            arguments: json!({
+                "path": "index.html",
+                "oldString": "<h1>before</h1>",
+                "newString": "<h1>after</h1>",
+                "precondition": { "sha256": sha256_hex(b"<h1>before</h1>\n") }
+            }),
+            target: target.clone(),
+            capability_id: "edit".into(),
+        };
+        let patched = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-win-e2e",
+            call: &patch_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts,
+            checkpoint_root: checkpoint_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(patched.data["files"][0]["path"], json!(expected_path));
+
+        let listed = checkpoints
+            .list_for_task(checkpoint_root.path(), "task-win-e2e")
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].target_path, expected_path);
+        assert!(!listed[0].target_path.starts_with(r"\\?\"));
+
+        let preview = preview_file_checkpoint_native(
+            checkpoint_root.path(),
+            &checkpoints,
+            &operations,
+            "task-win-e2e",
+            &listed[0].checkpoint_id,
+            &target,
+            &database,
+            &credentials,
+            &known_hosts,
+            None,
+        )
+        .unwrap();
+        assert_eq!(preview.target_path, expected_path);
+        assert!(!preview.unchanged);
+
+        let restored = restore_file_checkpoint_native(
+            checkpoint_root.path(),
+            &checkpoints,
+            &operations,
+            "task-win-e2e",
+            &listed[0].checkpoint_id,
+            &target,
+            &database,
+            &credentials,
+            &known_hosts,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(restored.action, "restored");
+        assert_eq!(restored.checkpoint.target_path, expected_path);
+        assert_eq!(fs::read_to_string(&file_path).unwrap(), "<h1>before</h1>\n");
     }
 
     #[test]

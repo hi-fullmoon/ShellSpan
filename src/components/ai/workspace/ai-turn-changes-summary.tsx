@@ -23,6 +23,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiConversationNode, AiConversationNodeOf } from '@/lib/ai/conversation-node';
+import { stripWindowsVerbatimPath } from '@/lib/path-utils';
 import { cn } from '@/lib/utils';
 import { AiHeaderIconButton } from './ai-header-icon-button';
 import {
@@ -94,7 +95,7 @@ export function estimateReviewBodyHeight(file: TurnChangedFileEntry): number {
 }
 
 function normalizePathKey(raw: string): string {
-  return raw.replace(/\\/g, '/').replace(/^\.\//, '');
+  return stripWindowsVerbatimPath(raw).replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
 function collectToolPathKeys(tool: AiConversationNodeOf<'tool'>): readonly string[] {
@@ -292,12 +293,14 @@ export function summarizeTurnFileChanges(
     }
     const toolAliases = collectToolPathKeys(child);
     for (const entry of extractToolFileChanges(child)) {
-      const existing = merged.get(entry.path);
+      const entryPath = stripWindowsVerbatimPath(entry.path);
+      const existing = merged.get(entryPath);
       if (!existing) {
-        merged.set(entry.path, {
+        merged.set(entryPath, {
           ...entry,
+          path: entryPath,
           tools: [entry.tool],
-          baseText: entry.kind === 'deleted' ? null : lookupBaseline(baselineByPath, entry.path, toolAliases),
+          baseText: entry.kind === 'deleted' ? null : lookupBaseline(baselineByPath, entryPath, toolAliases),
         });
         continue;
       }
@@ -309,8 +312,8 @@ export function summarizeTurnFileChanges(
         : existing.tools[existing.tools.length - 1] === entry.tool
           ? existing.tools
           : [...existing.tools, entry.tool];
-      merged.set(entry.path, {
-        path: entry.path,
+      merged.set(entryPath, {
+        path: entryPath,
         added: exact ? (existing.added ?? 0) + (entry.added ?? 0) : null,
         removed: exact ? (existing.removed ?? 0) + (entry.removed ?? 0) : null,
         kind: entry.kind,
@@ -442,11 +445,13 @@ const CONFIG_EXTENSIONS = new Set([
 ]);
 
 export function splitFilePath(path: string): { basename: string; directory: string | null } {
-  const normalized = path.replace(/\\/g, '/');
+  const displayPath = stripWindowsVerbatimPath(path);
+  const normalized = displayPath.replace(/\\/g, '/');
   const lastSlash = normalized.lastIndexOf('/');
-  if (lastSlash < 0) return { basename: path, directory: null };
-  const basename = path.slice(lastSlash + 1) || path;
-  const directory = lastSlash === 0 ? '/' : path.slice(0, lastSlash);
+  if (lastSlash < 0) return { basename: displayPath, directory: null };
+  const basename = displayPath.slice(lastSlash + 1) || displayPath;
+  const rawDirectory = lastSlash === 0 ? '/' : displayPath.slice(0, lastSlash);
+  const directory = /^[A-Za-z]:$/.test(rawDirectory) ? `${rawDirectory}/` : rawDirectory;
   return { basename, directory };
 }
 
@@ -479,7 +484,7 @@ const TurnChangedFileItem = memo(function TurnChangedFileItem({
       <button
         type="button"
         className="ai-turn-changes-file flex h-8 w-full min-w-0 items-center justify-between gap-3 px-3.5 text-left"
-        aria-label={t('ai.workspace.turnChanges.openDiff', { path: file.path })}
+        aria-label={t('ai.workspace.turnChanges.openDiff', { path: stripWindowsVerbatimPath(file.path) })}
         onClick={() => onSelect(file)}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -701,7 +706,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
               <button
                 type="button"
                 className="ai-turn-changes-review-trigger flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-3.5 text-left"
-                aria-label={t('ai.workspace.turnChanges.openDiff', { path: file.path })}
+                aria-label={t('ai.workspace.turnChanges.openDiff', { path: stripWindowsVerbatimPath(file.path) })}
                 aria-expanded={expanded}
               />
             )}

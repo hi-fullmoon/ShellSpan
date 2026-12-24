@@ -766,4 +766,72 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+
+  it('strips Windows verbatim path prefixes in list, diff header, focus match, confirmation, and toast', async () => {
+    const winIndexCp = {
+      checkpointId: 'cp-win-1',
+      taskId: 'task-win',
+      targetId: 'local-1',
+      targetKind: 'local' as const,
+      targetPath: '\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\index.html',
+      originalSha256: 'sha-win-1',
+      originalByteLength: 42,
+      createdAtUnixMs: 1_700_000_000_002,
+      expiresAtUnixMs: 1_700_604_800_002,
+    };
+    const winUncCp = {
+      checkpointId: 'cp-win-2',
+      taskId: 'task-win',
+      targetId: 'local-1',
+      targetKind: 'local' as const,
+      targetPath: '\\\\?\\UNC\\fileserver\\share\\cool-page\\server.js',
+      originalByteLength: 0,
+      createdAtUnixMs: 1_700_000_000_001,
+      expiresAtUnixMs: 1_700_604_800_001,
+    };
+    invokeListFileCheckpoints.mockResolvedValue([winUncCp, winIndexCp]);
+    invokePreviewFileCheckpoint.mockImplementation(async (_sessionId, checkpointId) => ({
+      checkpointId,
+      targetPath: checkpointId === 'cp-win-1' ? winIndexCp.targetPath : winUncCp.targetPath,
+      targetKind: 'local',
+      existedBefore: checkpointId === 'cp-win-1',
+      currentExists: true,
+      unchanged: false,
+      modifiedAfterAgent: false,
+      isBinary: false,
+      truncated: false,
+      unifiedDiff: '@@ -1 +1 @@\n-after\n+before\n',
+    }));
+    invokeRestoreFileCheckpoint.mockResolvedValue({
+      checkpoint: { ...winIndexCp, restoredAtUnixMs: 1_700_000_100_000 },
+      action: 'restored',
+    });
+
+    render(
+      <FileCheckpointRollbackDialog
+        sessionId="session-win"
+        openRequest={{ nonce: 1, focusPaths: ['C:/Users/zhengbiwen/cool-page/index.html'] }}
+      />,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(invokePreviewFileCheckpoint).toHaveBeenCalledWith('session-win', 'cp-win-1'));
+    expect(dialog.textContent).not.toContain('\\\\?\\');
+    expect(dialog.textContent).toContain('C:/Users/zhengbiwen/cool-page');
+    expect(dialog.textContent).toContain('//fileserver/share/cool-page');
+    expect(screen.getByRole('checkbox', { name: 'C:/Users/zhengbiwen/cool-page/index.html' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.restore' }));
+    expect(
+      await screen.findByText('ai.checkpointRollback.confirmRestore:{"path":"C:/Users/zhengbiwen/cool-page/index.html"}'),
+    ).toBeInTheDocument();
+
+    const confirmButtons = await screen.findAllByRole('button', { name: 'ai.checkpointRollback.restore' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    await waitFor(() => {
+      expect(showSuccess).toHaveBeenCalledWith(
+        'ai.checkpointRollback.restoreSuccess:{"path":"C:/Users/zhengbiwen/cool-page/index.html"}',
+      );
+    });
+  });
 });

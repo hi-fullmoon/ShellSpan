@@ -58,15 +58,18 @@ pub(crate) fn portable_local_path(path: &Path) -> String {
 }
 
 fn portable_local_path_string(path: &str) -> String {
-    let without_verbatim_prefix = if let Some(rest) = path.strip_prefix("\\\\?\\UNC\\") {
-        format!("\\\\{rest}")
-    } else if let Some(rest) = path.strip_prefix("\\\\?\\") {
+    let normalized = path.replace('\\', "/");
+
+    if normalized.len() >= 8
+        && normalized.as_bytes().starts_with(b"//?/")
+        && normalized.as_bytes()[4..8].eq_ignore_ascii_case(b"UNC/")
+    {
+        format!("//{}", &normalized[8..])
+    } else if let Some(rest) = normalized.strip_prefix("//?/") {
         rest.to_string()
     } else {
-        path.to_string()
-    };
-
-    without_verbatim_prefix.replace('\\', "/")
+        normalized
+    }
 }
 
 /// Joins path segments for a remote POSIX filesystem, regardless of the host
@@ -249,6 +252,18 @@ mod tests {
         );
         assert_eq!(
             portable_local_path_string(r"\\?\UNC\server\share\folder"),
+            "//server/share/folder"
+        );
+        assert_eq!(
+            portable_local_path_string(r"\\?\unc\server\share\folder"),
+            "//server/share/folder"
+        );
+        assert_eq!(
+            portable_local_path_string("//?/C:/Users/tester"),
+            "C:/Users/tester"
+        );
+        assert_eq!(
+            portable_local_path_string("//?/unc/server/share/folder"),
             "//server/share/folder"
         );
     }

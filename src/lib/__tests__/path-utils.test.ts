@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatDisplayLocalPath,
   isPosixRootPath,
   isPortableRootPath,
   normalizePortablePath,
@@ -7,6 +8,7 @@ import {
   parentPortablePath,
   parsePosixPath,
   parsePortablePath,
+  stripWindowsVerbatimPath,
 } from '../path-utils';
 
 describe('portable path utilities', () => {
@@ -70,5 +72,26 @@ describe('portable path utilities', () => {
     });
     expect(parentPosixPath('//server/share')).toBe('//server');
     expect(isPosixRootPath('//server/share/')).toBe(false);
+  });
+
+  it('formats Windows local paths without corrupting POSIX filenames containing backslashes', () => {
+    expect(formatDisplayLocalPath('\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\index.html')).toBe(
+      'C:/Users/zhengbiwen/cool-page/index.html',
+    );
+    expect(formatDisplayLocalPath('\\\\?\\UNC\\server\\share\\file.txt')).toBe(
+      '//server/share/file.txt',
+    );
+    expect(formatDisplayLocalPath('C:\\Users\\zhengbiwen\\file.txt')).toBe(
+      'C:/Users/zhengbiwen/file.txt',
+    );
+    expect(formatDisplayLocalPath('/Users/dev/project/foo\\bar.txt')).toBe(
+      '/Users/dev/project/foo\\bar.txt',
+    );
+    expect(stripWindowsVerbatimPath('//?/C:/Users/zhengbiwen/index.html')).toBe(
+      'C:/Users/zhengbiwen/index.html',
+    );
+    expect(stripWindowsVerbatimPath('/srv/app/weird\\name.txt')).toBe(
+      '/srv/app/weird\\name.txt',
+    );
   });
 });

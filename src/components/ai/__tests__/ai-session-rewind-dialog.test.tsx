@@ -142,7 +142,7 @@ it('renders file rollback changes with badges, conflict hint, and dual confirm b
         checkpointId: 'cp-1',
         targetKind: 'local',
         targetId: 'local-1',
-        targetPath: '/repo/src/app.ts',
+        targetPath: '\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\app.ts',
         originalExists: true,
         hasConflict: false,
         editCount: 2,
@@ -174,7 +174,8 @@ it('renders file rollback changes with badges, conflict hint, and dual confirm b
 
   const fileSection = screen.getByTestId('ai-rewind-file-changes');
   expect(fileSection).toHaveTextContent('可联动回滚 2 个文件');
-  expect(fileSection).toHaveTextContent('/repo/src/app.ts');
+  expect(fileSection).toHaveTextContent('C:/Users/zhengbiwen/cool-page/app.ts');
+  expect(fileSection.textContent).not.toContain('\\\\?\\');
   expect(fileSection).toHaveTextContent('本地');
   expect(fileSection).toHaveTextContent('修改 2 次');
   expect(fileSection).toHaveTextContent('/etc/nginx/site.conf');

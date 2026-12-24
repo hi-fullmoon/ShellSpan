@@ -11,6 +11,7 @@ import {
   AiTurnRollbackContext,
   buildConversationTurnBaselines,
   shouldAutoExpandAllFiles,
+  splitFilePath,
   summarizeTurnFileChanges,
 } from '../ai-turn-changes-summary';
 
@@ -73,6 +74,39 @@ describe('AiTurnChangesSummary', () => {
   });
 
   afterEach(cleanup);
+
+  it('strips Windows verbatim prefixes in splitFilePath and merges verbatim and portable paths', () => {
+    expect(splitFilePath('\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\index.html')).toEqual({
+      basename: 'index.html',
+      directory: 'C:/Users/zhengbiwen/cool-page',
+    });
+    expect(splitFilePath('\\\\?\\C:\\index.html')).toEqual({
+      basename: 'index.html',
+      directory: 'C:/',
+    });
+    expect(splitFilePath('\\\\?\\UNC\\fileserver\\share\\cool-page\\server.js')).toEqual({
+      basename: 'server.js',
+      directory: '//fileserver/share/cool-page',
+    });
+
+    const writeTool = makeTool({
+      key: 'tool:win-1',
+      callId: 'call-win-1',
+      name: 'write_file',
+      nativeName: 'write_file',
+      input: { path: 'C:/Users/zhengbiwen/cool-page/index.html', content: '<h1>a</h1>\n' },
+      output: { path: 'C:/Users/zhengbiwen/cool-page/index.html', written: true },
+    });
+    const patchTool = makeTool({
+      key: 'tool:win-2',
+      callId: 'call-win-2',
+      input: { path: '\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\index.html', old_string: '<h1>a</h1>\n', new_string: '<h1>b</h1>\n' },
+      output: { files: [{ path: '\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\index.html' }] },
+    });
+    const summary = summarizeTurnFileChanges(makeProcess({ children: [writeTool, patchTool] }));
+    expect(summary?.files).toHaveLength(1);
+    expect(summary?.files[0]?.tools).toHaveLength(2);
+  });
 
   it('does not render while the turn is still running or when only read/terminal tools ran', () => {
     const editTool = makeTool({

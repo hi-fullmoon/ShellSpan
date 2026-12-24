@@ -10,6 +10,35 @@ export interface ParsedPath {
   segments: PathSegment[];
 }
 
+export function isWindowsVerbatimPath(path: string): boolean {
+  return path.startsWith('\\\\?\\') || path.startsWith('//?/');
+}
+
+/**
+ * Strips Windows extended-length verbatim prefixes (`\\?\`, `\\?\UNC\`, `//?/`)
+ * and normalizes slashes only when the path actually carries a Windows verbatim
+ * prefix, leaving POSIX paths (including filenames containing `\`) intact.
+ */
+export function stripWindowsVerbatimPath(path: string): string {
+  return isWindowsVerbatimPath(path) ? normalizePortablePath(path) : path;
+}
+
+/**
+ * Formats a local path for display without corrupting POSIX local paths that
+ * contain literal backslashes: Windows verbatim, drive, and UNC paths are
+ * normalized to portable slash form; POSIX paths are returned as-is.
+ */
+export function formatDisplayLocalPath(path: string): string {
+  if (
+    isWindowsVerbatimPath(path)
+    || /^[A-Za-z]:[\\/]/.test(path)
+    || path.startsWith('\\\\')
+  ) {
+    return normalizePortablePath(path);
+  }
+  return path;
+}
+
 /**
  * Converts platform-specific local paths to the slash-separated format used by
  * the UI and Tauri command payloads.

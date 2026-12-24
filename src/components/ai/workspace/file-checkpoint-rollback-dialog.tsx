@@ -26,6 +26,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { aiErrorMessage } from '@/lib/ai/error-message';
+import { formatDisplayLocalPath, stripWindowsVerbatimPath } from '@/lib/path-utils';
 import {
   invokeListFileCheckpoints,
   invokePreviewFileCheckpoint,
@@ -78,17 +79,38 @@ function CheckpointFileIcon({ path }: { readonly path: string }) {
   return <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
-function normalizeCheckpointPath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/^\.\//, '');
+function displayCheckpointPath(
+  targetPath: string,
+  targetKind?: AgentFileCheckpoint['targetKind'],
+): string {
+  if (targetKind === 'local') {
+    return formatDisplayLocalPath(targetPath);
+  }
+  return stripWindowsVerbatimPath(targetPath);
 }
 
-function splitCheckpointPath(targetPath: string): { readonly fileName: string; readonly dirPath: string } {
-  const slashIndex = Math.max(targetPath.lastIndexOf('/'), targetPath.lastIndexOf('\\'));
+function normalizeCheckpointPath(path: string): string {
+  return formatDisplayLocalPath(path).replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function splitCheckpointPath(
+  targetPath: string,
+  targetKind?: AgentFileCheckpoint['targetKind'],
+): { readonly fileName: string; readonly dirPath: string } {
+  const displayPath = displayCheckpointPath(targetPath, targetKind);
+  const isPosixAbsolute = displayPath.startsWith('/') && !displayPath.startsWith('//');
+  const slashIndex = isPosixAbsolute
+    ? displayPath.lastIndexOf('/')
+    : Math.max(displayPath.lastIndexOf('/'), displayPath.lastIndexOf('\\'));
   if (slashIndex < 0) {
-    return { fileName: targetPath, dirPath: '' };
+    return { fileName: displayPath, dirPath: '' };
   }
-  const fileName = targetPath.slice(slashIndex + 1) || targetPath;
-  const dirPath = slashIndex === 0 ? targetPath.slice(0, 1) : targetPath.slice(0, slashIndex);
+  const fileName = displayPath.slice(slashIndex + 1) || displayPath;
+  if (slashIndex === 0) {
+    return { fileName, dirPath: displayPath.slice(0, 1) };
+  }
+  const rawDir = displayPath.slice(0, slashIndex);
+  const dirPath = /^[A-Za-z]:$/.test(rawDir) ? `${rawDir}/` : rawDir;
   return { fileName, dirPath };
 }
 
@@ -291,14 +313,20 @@ export function FileCheckpointRollbackDialog({
 
   const parsedDiff = useMemo<AiUnifiedDiffSummary | null>(() => {
     if (!activePreview || activePreview.unchanged || activePreview.isBinary) return null;
-    return parseUnifiedDiffModel(activePreview.targetPath, activePreview.unifiedDiff);
+    return parseUnifiedDiffModel(
+      displayCheckpointPath(activePreview.targetPath, activePreview.targetKind),
+      activePreview.unifiedDiff,
+    );
   }, [activePreview]);
 
   const staleDiff = useMemo<AiUnifiedDiffSummary | null>(() => {
     if (!previewLoading || !preview || preview.unchanged || preview.isBinary) {
       return null;
     }
-    return parseUnifiedDiffModel(preview.targetPath, preview.unifiedDiff);
+    return parseUnifiedDiffModel(
+      displayCheckpointPath(preview.targetPath, preview.targetKind),
+      preview.unifiedDiff,
+    );
   }, [preview, previewLoading]);
 
   const toggleSelection = (checkpointId: string, checked: boolean) => {
@@ -324,14 +352,15 @@ export function FileCheckpointRollbackDialog({
     setRestoring(true);
     try {
       const result = await invokeRestoreFileCheckpoint(sessionId, target.checkpointId, conflict);
+      const targetDisplayPath = displayCheckpointPath(target.targetPath, target.targetKind);
       if (result.action === 'restored') {
-        showSuccess(t('ai.checkpointRollback.restoreSuccess', { path: target.targetPath }));
+        showSuccess(t('ai.checkpointRollback.restoreSuccess', { path: targetDisplayPath }));
       } else if (result.action === 'trashed') {
-        showSuccess(t('ai.checkpointRollback.trashSuccess', { path: target.targetPath }));
+        showSuccess(t('ai.checkpointRollback.trashSuccess', { path: targetDisplayPath }));
       } else if (result.action === 'removed') {
-        showSuccess(t('ai.checkpointRollback.removeSuccess', { path: target.targetPath }));
+        showSuccess(t('ai.checkpointRollback.removeSuccess', { path: targetDisplayPath }));
       } else {
-        showSuccess(t('ai.checkpointRollback.unchangedNotice', { path: target.targetPath }));
+        showSuccess(t('ai.checkpointRollback.unchangedNotice', { path: targetDisplayPath }));
       }
       previewCacheRef.current.clear();
       await loadList(false);
@@ -394,27 +423,35 @@ export function FileCheckpointRollbackDialog({
 
   if (!open && checkpoints.length === 0) return null;
 
+  const singleConfirmPath = singleConfirm
+    ? displayCheckpointPath(singleConfirm.checkpoint.targetPath, singleConfirm.checkpoint.targetKind)
+    : '';
   const singleConfirmDescription = singleConfirm
     ? singleConfirm.conflict
       ? singleConfirm.checkpoint.originalSha256
-        ? t('ai.checkpointRollback.confirmConflictRestore', { path: singleConfirm.checkpoint.targetPath })
+        ? t('ai.checkpointRollback.confirmConflictRestore', { path: singleConfirmPath })
         : singleConfirm.checkpoint.targetKind === 'remote'
-          ? t('ai.checkpointRollback.confirmConflictRemoveRemote', { path: singleConfirm.checkpoint.targetPath })
-          : t('ai.checkpointRollback.confirmConflictTrashLocal', { path: singleConfirm.checkpoint.targetPath })
+          ? t('ai.checkpointRollback.confirmConflictRemoveRemote', { path: singleConfirmPath })
+          : t('ai.checkpointRollback.confirmConflictTrashLocal', { path: singleConfirmPath })
       : singleConfirm.checkpoint.originalSha256
-        ? t('ai.checkpointRollback.confirmRestore', { path: singleConfirm.checkpoint.targetPath })
+        ? t('ai.checkpointRollback.confirmRestore', { path: singleConfirmPath })
         : singleConfirm.checkpoint.targetKind === 'remote'
-          ? t('ai.checkpointRollback.confirmRemoveRemote', { path: singleConfirm.checkpoint.targetPath })
-          : t('ai.checkpointRollback.confirmTrashLocal', { path: singleConfirm.checkpoint.targetPath })
+          ? t('ai.checkpointRollback.confirmRemoveRemote', { path: singleConfirmPath })
+          : t('ai.checkpointRollback.confirmTrashLocal', { path: singleConfirmPath })
     : '';
 
   const batchConflictPaths = batchConfirm?.conflictOverwrite
     ? batchConfirm.checkpointIds
-        .map((id) => checkpoints.find((item) => item.checkpointId === id)?.targetPath ?? id)
+        .map((id) => {
+          const item = checkpoints.find((entry) => entry.checkpointId === id);
+          return item ? displayCheckpointPath(item.targetPath, item.targetKind) : id;
+        })
         .join(', ')
     : '';
 
-  const activePathParts = activeCheckpoint ? splitCheckpointPath(activeCheckpoint.targetPath) : null;
+  const activePathParts = activeCheckpoint
+    ? splitCheckpointPath(activeCheckpoint.targetPath, activeCheckpoint.targetKind)
+    : null;
   const triggerLabel = t('ai.checkpointRollback.buttonWithCount', { count: checkpoints.length });
 
   return (
@@ -487,7 +524,8 @@ export function FileCheckpointRollbackDialog({
                   ) : checkpoints.map((item) => {
                     const selected = item.checkpointId === activeId;
                     const checked = selectedIds.includes(item.checkpointId);
-                    const { fileName, dirPath } = splitCheckpointPath(item.targetPath);
+                    const displayPath = displayCheckpointPath(item.targetPath, item.targetKind);
+                    const { fileName, dirPath } = splitCheckpointPath(item.targetPath, item.targetKind);
                     const timeLabel = formatCheckpointTime(item.createdAtUnixMs, locale);
                     const isModified = Boolean(item.originalSha256);
                     const isRestored = Boolean(item.restoredAtUnixMs);
@@ -505,7 +543,7 @@ export function FileCheckpointRollbackDialog({
                         )}
                       >
                         <Checkbox
-                          aria-label={item.targetPath}
+                          aria-label={displayPath}
                           checked={checked}
                           disabled={restoring}
                           className="mt-0.5 shrink-0"

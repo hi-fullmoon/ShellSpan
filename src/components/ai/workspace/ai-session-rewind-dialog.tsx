@@ -15,7 +15,15 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/hooks/useI18n';
+import { formatDisplayLocalPath, stripWindowsVerbatimPath } from '@/lib/path-utils';
 import type { AgentSessionRewindPreview } from '@/types/agent-session';
+
+function displayRewindFilePath(targetPath: string, targetKind: string): string {
+  if (targetKind === 'local') {
+    return formatDisplayLocalPath(targetPath);
+  }
+  return stripWindowsVerbatimPath(targetPath);
+}
 
 export interface AiSessionRewindDialogProps {
   readonly open: boolean;
@@ -128,7 +136,7 @@ export function AiSessionRewindDialog({
                             className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1.5"
                           >
                             <span className="min-w-0 flex-1 truncate font-mono text-foreground">
-                              {item.targetPath}
+                              {displayRewindFilePath(item.targetPath, item.targetKind)}
                             </span>
                             <div className="flex shrink-0 items-center gap-1">
                               <Badge variant="outline" size="sm">
