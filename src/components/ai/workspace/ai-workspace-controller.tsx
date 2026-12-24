@@ -1063,6 +1063,7 @@ export function AiWorkspaceController({
       maxOutputTokens={activeModel?.maxOutputTokens}
       requestOutputTokens={activeModel?.requestOutputTokens}
       restoringSession={controller.restoringSession}
+      contextSettling={controller.contextSettling}
       imageControls={imageDraftVisible
         ? <AiImageDraftControls state={controller.imageDraft} selection={controller.selectedProvider} />
         : null}

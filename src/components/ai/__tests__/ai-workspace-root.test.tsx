@@ -511,6 +511,113 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(screen.getByRole('textbox')).toHaveTextContent('Unsent message');
   });
 
+  it('drops departing availability and error notices immediately when switching contexts and opens settled notices without entrance replay', () => {
+    const contextA = { key: 'agent:terminal:tab-a' };
+    const contextB = { key: 'agent:terminal:tab-b' };
+    const contextC = { key: 'agent:terminal:tab-c' };
+    const errorComposer = createAiComposerState({
+      phase: 'error',
+      lastError: { kind: 'unknown', message: 'Tab A operation failed', retryable: false },
+    });
+    const cleanComposer = createAiComposerState();
+
+    const { container, rerender } = render(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={null}
+        submissionContext={contextA}
+        composerState={errorComposer}
+        agentUnavailableReason={t('agent.availability.terminalDisconnected')}
+        onReconnectTerminal={() => undefined}
+      />,
+    );
+
+    const statusNotices = () => container.querySelector<HTMLElement>('[data-slot="ai-workspace-status-notices"]')!;
+    const errorNotices = () => container.querySelector<HTMLElement>('[data-slot="ai-workspace-error-notices"]')!;
+    expect(within(statusNotices()).getByText(t('agent.availability.terminalDisconnected'))).toBeVisible();
+    expect(within(errorNotices()).getByText('Tab A operation failed')).toBeVisible();
+
+    // Switching to another tab must not leave inert exit-transition snapshots from Tab A.
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={null}
+        submissionContext={contextB}
+        composerState={cleanComposer}
+        canStartAgent
+      />,
+    );
+    expect(statusNotices().querySelector('[data-slot="ai-notice-transition"]')).toBeNull();
+    expect(errorNotices().querySelector('[data-slot="ai-notice-transition"]')).toBeNull();
+    expect(statusNotices()).toBeEmptyDOMElement();
+    expect(errorNotices()).toBeEmptyDOMElement();
+
+    // Switching to a disconnected tab that first renders a settling frame then lands its notice
+    // mounts the collapsible panel already open rather than replaying an entrance animation.
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={null}
+        submissionContext={contextC}
+        composerState={cleanComposer}
+        contextSettling
+      />,
+    );
+    expect(statusNotices().querySelector('[data-slot="ai-notice-transition"]')).toBeNull();
+
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={null}
+        submissionContext={contextC}
+        composerState={cleanComposer}
+        contextSettling={false}
+        agentUnavailableReason={t('agent.availability.terminalDisconnected')}
+        onReconnectTerminal={() => undefined}
+      />,
+    );
+    const panel = statusNotices().querySelector<HTMLElement>('[data-slot="ai-notice-transition"]');
+    expect(panel).not.toBeNull();
+    expect(panel).toHaveAttribute('data-open');
+    expect(within(statusNotices()).getByText(t('agent.availability.terminalDisconnected'))).toBeVisible();
+  });
+
+  it('keeps the same notice transition instance when adopting a newly created session in the same context', () => {
+    const context = { key: 'agent:terminal:tab-a' };
+    const createdView = agentView('running');
+    const { container, rerender } = render(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={null}
+        submissionContext={context}
+        composerState={createAiComposerState({
+          phase: 'error',
+          lastError: { kind: 'unknown', message: 'Transient notice', retryable: false },
+        })}
+        canStartAgent
+      />,
+    );
+
+    const beforePanel = container.querySelector('[data-slot="ai-workspace-error-notices"] [data-slot="ai-notice-transition"]');
+    expect(beforePanel).not.toBeNull();
+
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={createdView}
+        submissionContext={context}
+        composerState={createAiComposerState({
+          sessionId: createdView.summary.id,
+          phase: 'error',
+          lastError: { kind: 'unknown', message: 'Transient notice', retryable: false },
+        })}
+        canStartAgent
+      />,
+    );
+    const afterPanel = container.querySelector('[data-slot="ai-workspace-error-notices"] [data-slot="ai-notice-transition"]');
+    expect(afterPanel).toBe(beforePanel);
+  });
+
   it('does not offer a continue task button after a step budget pause', () => {
     const view = agentView('idle');
     const nodes = view.nodes.map(node => node.kind === 'turnTail'

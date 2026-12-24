@@ -195,6 +195,7 @@ export interface AiSessionController {
   readonly inspectSkillTarget: NonNullable<AiSessionAdapter['inspectSkillTarget']>;
   readonly view: AiSessionView | null;
   readonly restoringSession: boolean;
+  readonly contextSettling: boolean;
   readonly pendingNodes: readonly AiConversationNode[];
   readonly composer: AiComposerState;
   readonly providerLabel: string;
@@ -3225,6 +3226,9 @@ export function useAiSessionController({
     view: displayView,
     restoringSession: scope === 'workbench' && !agentWorkspaceMode && canRestoreWorkbench && !displayView
       && automaticRestore.current.eligible && completedRestore !== automaticRestore.current,
+    contextSettling: workspaceChanging || terminalSessionRestoring
+      || (scope === 'workbench' && !agentWorkspaceMode && canRestoreWorkbench && !displayView
+        && automaticRestore.current.eligible && completedRestore !== automaticRestore.current),
     answerQuestion: async (input) => {
       const current = viewRef.current?.pendingQuestion;
       if (!current || questionKey(current.identity) !== questionKey(input.identity)) throw new Error('Question is no longer active');

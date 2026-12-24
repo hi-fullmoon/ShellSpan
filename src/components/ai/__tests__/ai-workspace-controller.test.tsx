@@ -1768,6 +1768,62 @@ describe('AiWorkspaceController', () => {
     expect(agent.submit).not.toHaveBeenCalled();
   });
 
+  it('does not leak the disconnected notice into another connected terminal tab when switching tabs', async () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-disconnected',
+      sessions: [
+        {
+          sessionId: 'terminal-disconnected',
+          title: '175.178.66.45',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          status: 'disconnected',
+          integrationState: 'unavailable',
+          promptReady: false,
+        },
+        {
+          sessionId: 'terminal-connected',
+          title: 'pwsh',
+          host: 'local',
+          port: 0,
+          username: 'local',
+          status: 'connected',
+          integrationState: 'ready',
+          promptReady: true,
+        },
+      ],
+    });
+    const agent = adapter();
+    const { container } = render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    expect(await screen.findByRole('status', { name: 'Agent is unavailable' }))
+      .toHaveTextContent(t('agent.availability.terminalDisconnected'));
+
+    // Switch from the disconnected tab to the connected tab: the old notice must disappear
+    // immediately without leaving an inert/aria-hidden exit-transition snapshot behind.
+    act(() => {
+      useTerminalStore.setState({ activeSessionId: 'terminal-connected' });
+    });
+
+    const statusNotices = container.querySelector<HTMLElement>('[data-slot="ai-workspace-status-notices"]')!;
+    expect(statusNotices.querySelector('[data-slot="ai-notice-transition"]')).toBeNull();
+    expect(statusNotices).toBeEmptyDOMElement();
+    expect(screen.queryByText(t('agent.availability.terminalDisconnected'))).toBeNull();
+
+    // Switch back to the disconnected tab: the notice renders open immediately without replaying entrance.
+    act(() => {
+      useTerminalStore.setState({ activeSessionId: 'terminal-disconnected' });
+    });
+
+    await waitFor(() => {
+      const panel = statusNotices.querySelector<HTMLElement>('[data-slot="ai-notice-transition"]');
+      expect(panel).not.toBeNull();
+      expect(panel).toHaveAttribute('data-open');
+      expect(within(statusNotices).getByText(t('agent.availability.terminalDisconnected'))).toBeVisible();
+    });
+  });
+
   it('keeps history errors informational and uses the existing history refresh control', async () => {
     const agent = adapter({
       list: vi.fn()

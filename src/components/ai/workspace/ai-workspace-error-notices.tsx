@@ -11,6 +11,8 @@ export interface AiWorkspaceErrorNoticesProps {
   readonly syncError?: AiSessionError;
   readonly syncRecovery?: AiSessionSyncRecovery;
   readonly storageFaultAtSeq?: number;
+  readonly animateOnMount?: boolean;
+  readonly settling?: boolean;
   readonly onRetrySync?: () => Promise<void>;
   readonly onDismissError?: () => void;
 }
@@ -21,6 +23,8 @@ export function AiWorkspaceErrorNotices({
   syncError,
   syncRecovery,
   storageFaultAtSeq,
+  animateOnMount = true,
+  settling = false,
   onRetrySync,
   onDismissError,
 }: AiWorkspaceErrorNoticesProps): React.ReactNode {
@@ -37,14 +41,14 @@ export function AiWorkspaceErrorNotices({
       data-slot="ai-workspace-error-notices"
       className="ai-workspace-error-notices flex w-full min-w-0 shrink-0 flex-col gap-1.5"
     >
-      <AiNoticeTransition>
+      <AiNoticeTransition animateOnMount={animateOnMount} settling={settling}>
         {storageFaultAtSeq !== undefined ? (
           <AiErrorNotice title={t('ai.workspace.recovery.title')}>
             {t('ai.error.journalSettlementUnsaved')}
           </AiErrorNotice>
         ) : null}
       </AiNoticeTransition>
-      <AiNoticeTransition>
+      <AiNoticeTransition animateOnMount={animateOnMount} settling={settling}>
         {syncError && storageFaultAtSeq === undefined ? (
           <AiErrorNotice
             title={t('ai.workspace.recovery.title')}
@@ -74,7 +78,7 @@ export function AiWorkspaceErrorNotices({
           </AiErrorNotice>
         ) : null}
       </AiNoticeTransition>
-      <AiNoticeTransition>
+      <AiNoticeTransition animateOnMount={animateOnMount} settling={settling}>
         {showOperationError ? (
           <AiErrorNotice
             title={t('ai.workspace.recovery.title')}

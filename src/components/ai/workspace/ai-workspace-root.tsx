@@ -245,6 +245,7 @@ export interface AiWorkspaceRootProps {
   readonly maxOutputTokens?: number;
   readonly requestOutputTokens?: number;
   readonly restoringSession?: boolean;
+  readonly contextSettling?: boolean;
   readonly scope: Extract<AppSection, 'terminal' | 'workbench'>;
   readonly title?: string;
   readonly draft?: string;
@@ -376,6 +377,7 @@ export function AiWorkspaceRoot({
   maxOutputTokens,
   requestOutputTokens,
   restoringSession = false,
+  contextSettling = restoringSession,
   scope,
   title,
   draft,
@@ -1451,11 +1453,13 @@ export function AiWorkspaceRoot({
           statusNotices={(
             <>
               <AiWorkspaceErrorNotices
-                key={subagent ? selectedSessionId : undefined}
+                key={conversationIdentity.generation}
                 composerState={composerState}
                 syncError={view?.syncError}
                 syncRecovery={view?.syncRecovery}
                 storageFaultAtSeq={view?.storageFaultAtSeq}
+                animateOnMount={conversationIdentity.generation === 0}
+                settling={contextSettling}
                 onRetrySync={onRetrySync}
                 onDismissError={onDismissError}
               />
@@ -1494,7 +1498,11 @@ export function AiWorkspaceRoot({
                     </AlertDescription>
                   </Alert>
                 )}
-                <AiNoticeTransition key={subagent ? selectedSessionId : undefined}>
+                <AiNoticeTransition
+                  key={conversationIdentity.generation}
+                  animateOnMount={conversationIdentity.generation === 0}
+                  settling={contextSettling}
+                >
                   {!subagent && !terminalRecovery && !showHistoricalRecoveryDock && (agentUnavailableReason || onContinueOnReconnectedTerminal) ? (
                     <Alert id={availabilityHintId} variant={availabilityWarning ? 'warning' : 'info'} size="sm" role="status" aria-label={t('agent.availability.title')}>
                       {availabilityWarning ? <TriangleAlertIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}

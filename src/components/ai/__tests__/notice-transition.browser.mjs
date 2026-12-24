@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { chromium, webkit } from 'playwright';
 
-const browser = await (process.env.SHELLSPAN_TEST_ENGINE === 'webkit' ? webkit : chromium).launch();
+const engine = process.env.SHELLSPAN_TEST_ENGINE === 'webkit' ? webkit : chromium;
+const browserChannel = process.env.SHELLSPAN_BROWSER_CHANNEL || process.env.SHELLSPAN_TEST_BROWSER_CHANNEL;
+const browser = await engine.launch(engine === chromium && browserChannel ? { channel: browserChannel } : {});
 try {
   for (const locale of ['zh-CN', 'en-US']) {
     for (const width of [1000, 320]) {
@@ -54,6 +56,8 @@ try {
           };
           document.addEventListener('transitionrun', captureEntrance);
           function Preview() {
+            const [context, setContext] = React.useState(() => ({ key: 'tab-1' }));
+            const [settling, setSettling] = React.useState(false);
             const [error, setError] = React.useState(true);
             const [reconnect, setReconnect] = React.useState(true);
             React.useEffect(() => {
@@ -61,12 +65,31 @@ try {
                 if (!detail || detail === errorNotice.id) setError(true);
                 if (!detail || detail === reconnectNotice.id) setReconnect(true);
               };
+              const switchContext = ({ detail }) => {
+                setContext({ key: detail.key });
+                setSettling(Boolean(detail.settling));
+                setError(Boolean(detail.error));
+                setReconnect(Boolean(detail.reconnect));
+              };
+              const settleContext = ({ detail }) => {
+                setSettling(false);
+                setError(Boolean(detail.error));
+                setReconnect(Boolean(detail.reconnect));
+              };
               document.addEventListener('restore-notices', restore);
-              return () => document.removeEventListener('restore-notices', restore);
+              document.addEventListener('switch-context', switchContext);
+              document.addEventListener('settle-context', settleContext);
+              return () => {
+                document.removeEventListener('restore-notices', restore);
+                document.removeEventListener('switch-context', switchContext);
+                document.removeEventListener('settle-context', settleContext);
+              };
             }, []);
             return h('main', { className: 'ai-panel-shell p-4', 'data-ai-scope': 'terminal' },
               h(AiWorkspaceRoot, {
                 scope: 'terminal', view: null, canStartAgent: true,
+                submissionContext: context,
+                contextSettling: settling,
                 composerState: createAiComposerState({
                   phase: 'idle', runtimeStatus: 'idle', draft: reconnectNotice.message,
                   lastError: error ? { kind: 'unknown', message: errorNotice.message, retryable: false } : null,
@@ -163,6 +186,7 @@ try {
             panel.dataset.reentryCaptured = '';
             panel.getAnimations().forEach(animation => { animation.pause(); animation.currentTime = 90; });
           };
+          globalThis.__noticeReentryCapture = capture;
           document.addEventListener('transitionrun', capture);
           document.dispatchEvent(new Event('restore-notices'));
         });
@@ -171,7 +195,65 @@ try {
           await page.waitForFunction(count => document.querySelectorAll('[data-reentry-captured]').length === count, notices.length);
           const opacity = await panels.evaluateAll(elements => elements.map(el => Number(getComputedStyle(el).opacity)));
           assert.ok(opacity.every(value => value > 0 && value < 1), 'Restored notices fade in again');
+          await panels.evaluateAll(elements => elements.forEach(el => el.getAnimations().forEach(animation => animation.finish())));
         }
+        await page.evaluate(() => {
+          if (globalThis.__noticeReentryCapture) {
+            document.removeEventListener('transitionrun', globalThis.__noticeReentryCapture);
+            delete globalThis.__noticeReentryCapture;
+          }
+        });
+        // Switching to a clean tab drops departing notices immediately without an exit animation.
+        const switchTransitions = await page.evaluate(async () => {
+          let runs = 0;
+          const onRun = event => {
+            if (event.target instanceof Element && event.target.matches('[data-slot="ai-notice-transition"]')) runs++;
+          };
+          document.addEventListener('transitionrun', onRun);
+          document.dispatchEvent(new CustomEvent('switch-context', {
+            detail: { key: 'tab-2', settling: false, error: false, reconnect: false },
+          }));
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const afterCleanSwitch = {
+            panels: document.querySelectorAll('[data-slot="ai-composer-notices"] [data-slot="ai-notice-transition"]').length,
+            ending: document.querySelectorAll('[data-slot="ai-notice-transition"][data-ending-style]').length,
+            runs,
+          };
+          // Switching back to a tab with existing notices after a settling frame mounts them immediately without entrance animation.
+          document.dispatchEvent(new CustomEvent('switch-context', {
+            detail: { key: 'tab-3', settling: true, error: false, reconnect: false },
+          }));
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          document.dispatchEvent(new CustomEvent('settle-context', {
+            detail: { error: true, reconnect: true },
+          }));
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const settledPanels = [...document.querySelectorAll('[data-slot="ai-composer-notices"] [data-slot="ai-notice-transition"]')];
+          const afterSettledSwitch = {
+            panels: settledPanels.length,
+            allFullOpacity: settledPanels.every(el => Number(getComputedStyle(el).opacity) === 1),
+            allFullHeight: settledPanels.every(el => el.getBoundingClientRect().height > 0 && Math.abs(el.getBoundingClientRect().height - el.scrollHeight) <= 1),
+            runs,
+          };
+          document.removeEventListener('transitionrun', onRun);
+          return { afterCleanSwitch, afterSettledSwitch };
+        });
+        assert.equal(switchTransitions.afterCleanSwitch.panels, 0, 'Switching to a clean tab removes old notice panels immediately');
+        assert.equal(switchTransitions.afterCleanSwitch.ending, 0, 'Switching tabs must not run an exit transition on old notices');
+        assert.equal(switchTransitions.afterCleanSwitch.runs, 0, 'Switching tabs must not trigger notice CSS transitions');
+        assert.equal(switchTransitions.afterSettledSwitch.panels, notices.length, 'Settled notices mount on the target tab');
+        assert.equal(switchTransitions.afterSettledSwitch.allFullOpacity, true, 'Settled target tab notices render at full opacity immediately');
+        assert.equal(switchTransitions.afterSettledSwitch.allFullHeight, true, 'Settled target tab notices render at full height immediately');
+        assert.equal(switchTransitions.afterSettledSwitch.runs, 0, 'Settled target tab notices do not replay entrance transitions');
+        // Dismissing a settled notice on the target tab still plays its exit transition.
+        const targetNotice = notices[1];
+        const targetPanel = panels.filter({ hasText: targetNotice.message });
+        await targetPanel.locator('button').filter({ hasText: targetNotice.action }).evaluate(el => el.click());
+        if (reducedMotion === 'no-preference') {
+          await page.waitForFunction(() => document.querySelector('[data-slot="ai-notice-transition"][data-ending-style]')?.getAnimations().length > 0);
+          await targetPanel.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
+        }
+        await targetPanel.waitFor({ state: 'detached' });
         assert.deepEqual(errors, []);
         await page.close();
       }
