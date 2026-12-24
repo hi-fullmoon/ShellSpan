@@ -202,6 +202,121 @@ describe('StableFitAddon', () => {
     }
   });
 
+  it('returns undefined when host is hidden or has unresolved percentage dimensions instead of parsing 100% as 100px', () => {
+    const host = document.createElement('div');
+    host.style.width = '100%';
+    host.style.height = '100%';
+    document.body.appendChild(host);
+    const terminal = new Terminal({ rows: 24, cols: 80, overviewRuler: { width: 10 } });
+    const fitAddon = new StableFitAddon();
+    terminal.loadAddon(fitAddon);
+
+    const superProposeSpy = vi.spyOn(FitAddon.prototype, 'proposeDimensions');
+    try {
+      terminal.open(host);
+      terminal.element!.style.padding = '4px 0 4px 12px';
+      superProposeSpy.mockReturnValue({ cols: 10, rows: 5 });
+
+      // An ancestor with display:none leaves computed width/height at "100%".
+      expect(fitAddon.proposeDimensions()).toBeUndefined();
+
+      // Explicit display:none on the container must also be unmeasurable.
+      host.style.width = '472px';
+      host.style.height = '860px';
+      host.style.display = 'none';
+      expect(fitAddon.proposeDimensions()).toBeUndefined();
+    } finally {
+      superProposeSpy.mockRestore();
+      terminal.dispose();
+      host.remove();
+    }
+  });
+
+  it('does not decay or explode cols/rows when screen.style is stale during paused renderers', () => {
+    const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1.25 });
+    const host = document.createElement('div');
+    host.style.width = '472px';
+    host.style.height = '860px';
+    document.body.appendChild(host);
+    const terminal = new Terminal({ rows: 50, cols: 140, overviewRuler: { width: 10 } });
+    const fitAddon = new StableFitAddon();
+    terminal.loadAddon(fitAddon);
+
+    const superProposeSpy = vi.spyOn(FitAddon.prototype, 'proposeDimensions');
+    try {
+      terminal.open(host);
+      terminal.element!.style.padding = '4px 0 4px 12px';
+      const screen = terminal.element!.querySelector<HTMLElement>('.xterm-screen')!;
+      const renderService = (terminal as unknown as {
+        _core: {
+          _renderService: {
+            _isPaused?: boolean;
+            readonly dimensions: {
+              css: { canvas: { width: number; height: number }; cell: { width: number; height: number } };
+              device: { cell: { width: number; height: number } };
+            };
+          };
+        };
+      })._core._renderService;
+
+      // Simulate DomRenderer having last rendered at 140x50 (1154px x 920px at 125% DPI,
+      // deviceCellW=10.30, deviceCellH=23), then paused on detach/re-attach into a 472px pane.
+      renderService._isPaused = true;
+      screen.style.width = '1154px';
+      screen.style.height = '920px';
+      let mockedDimensions = {
+        css: {
+          canvas: { width: 1154, height: 920 },
+          cell: { width: 1154 / 140, height: 920 / 50 },
+        },
+        device: {
+          cell: { width: 10.303571428571429, height: 23 },
+        },
+      };
+      const dimensionsSpy = vi.spyOn(renderService, 'dimensions', 'get').mockImplementation(() => mockedDimensions);
+      try {
+        superProposeSpy.mockReturnValue({ cols: 54, rows: 46 });
+
+        // Repeated fit() calls before screen.style flushes must stay pinned at 54x46,
+        // never decaying (140 -> 54 -> 21 -> 10) or growing (44 -> 54 -> 66 -> 188).
+        for (let i = 0; i < 6; i++) {
+          const next = fitAddon.proposeDimensions();
+          expect(next).toEqual({ cols: 54, rows: 46 });
+          terminal.resize(next!.cols, next!.rows);
+          // Screen stays stale while RenderService is paused.
+          expect(screen.style.width).toBe('1154px');
+        }
+
+        // Also verify growing direction from a narrow stale screen (44 cols -> 363px).
+        terminal.resize(44, 44);
+        screen.style.width = '363px';
+        screen.style.height = '810px';
+        mockedDimensions = {
+          css: {
+            canvas: { width: 363, height: 810 },
+            cell: { width: 363 / 44, height: 810 / 44 },
+          },
+          device: {
+            cell: { width: 10.303571428571429, height: 23 },
+          },
+        };
+        for (let i = 0; i < 6; i++) {
+          const next = fitAddon.proposeDimensions();
+          expect(next).toEqual({ cols: 54, rows: 46 });
+          terminal.resize(next!.cols, next!.rows);
+        }
+      } finally {
+        dimensionsSpy.mockRestore();
+      }
+    } finally {
+      superProposeSpy.mockRestore();
+      terminal.dispose();
+      host.remove();
+      if (originalDpr) Object.defineProperty(window, 'devicePixelRatio', originalDpr);
+    }
+  });
+
   it('keeps the full 12px left gutter inside .terminal.xterm so alternate-screen edge fills cover it', () => {
     expect(TERMINAL_CONTAINER_CLASS).toContain('[&>.terminal.xterm]:p-[4px_0_4px_12px]');
   });

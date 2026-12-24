@@ -94,9 +94,19 @@ export class StableFitAddon extends FitAddon {
     let availableWidth = Number.NaN;
     let availableHeight = Number.NaN;
     if (terminal && element && parent) {
+      if (!parent.isConnected) return undefined;
       const parentStyle = window.getComputedStyle(parent);
-      parentHeight = parseInt(parentStyle.getPropertyValue('height'), 10);
-      parentWidth = parseInt(parentStyle.getPropertyValue('width'), 10);
+      if (parentStyle.display === 'none') return undefined;
+      const rawParentHeight = parentStyle.getPropertyValue('height');
+      const rawParentWidth = parentStyle.getPropertyValue('width');
+      // When an ancestor has display:none, computed width/height for `w-full h-full`
+      // returns the unresolved percentage "100%", which parseInt() parses as 100px
+      // (~10 cols x 5 rows). Only pixel-resolved layout boxes are measurable.
+      if (!rawParentWidth.endsWith('px') || !rawParentHeight.endsWith('px')) {
+        return undefined;
+      }
+      parentHeight = parseInt(rawParentHeight, 10);
+      parentWidth = parseInt(rawParentWidth, 10);
       const elementStyle = window.getComputedStyle(element);
       const paddingY = (parseInt(elementStyle.getPropertyValue('padding-top'), 10) || 0)
         + (parseInt(elementStyle.getPropertyValue('padding-bottom'), 10) || 0);
@@ -122,9 +132,82 @@ export class StableFitAddon extends FitAddon {
     const screen = element?.querySelector<HTMLElement>('.xterm-screen');
     if (!proposed || !terminal || !element || !parent || !screen) return proposed;
 
+    const dpr = window.devicePixelRatio || 1;
+    const renderDims = (terminal as unknown as {
+      _core?: {
+        _renderService?: {
+          dimensions?: {
+            css?: {
+              canvas?: { width?: number; height?: number };
+              cell?: { width?: number; height?: number };
+            };
+            device?: {
+              cell?: { width?: number; height?: number };
+            };
+          };
+        };
+      };
+    })._core?._renderService?.dimensions;
+
     const screenWidth = parseFloat(screen.style.width);
     const screenHeight = parseFloat(screen.style.height);
+    const cssCanvasW = renderDims?.css?.canvas?.width;
+    const cssCanvasH = renderDims?.css?.canvas?.height;
+    const cssCellW = renderDims?.css?.cell?.width;
+    const cssCellH = renderDims?.css?.cell?.height;
+    const deviceCellW = renderDims?.device?.cell?.width;
+    const deviceCellH = renderDims?.device?.cell?.height;
+
+    const hasLiveRenderDims =
+      typeof cssCanvasW === 'number' && cssCanvasW > 0
+      && typeof cssCanvasH === 'number' && cssCanvasH > 0
+      && typeof cssCellW === 'number' && cssCellW > 0
+      && typeof cssCellH === 'number' && cssCellH > 0
+      && typeof deviceCellW === 'number' && deviceCellW > 0
+      && typeof deviceCellH === 'number' && deviceCellH > 0
+      && (!Number.isFinite(screenWidth) || screenWidth <= 0 || Math.abs(screenWidth - cssCanvasW) <= 1)
+      && (!Number.isFinite(screenHeight) || screenHeight <= 0 || Math.abs(screenHeight - cssCanvasH) <= 1);
+
+    // When xterm's RenderService is paused (for example right after detach/re-attach
+    // or tab switches before IntersectionObserver resumes), terminal.resize() updates
+    // terminal.cols/rows immediately without updating screen.style.width/height.
+    // Dividing stale screenWidth by the newer terminal.cols creates an exponential
+    // feedback loop (shrinking cols down to ~10 or blowing them up). Prefer the
+    // renderer's invariant device cell metrics, which do not depend on cols/rows.
+    if (hasLiveRenderDims && Number.isFinite(availableWidth) && Number.isFinite(availableHeight)) {
+      const effectiveDpr = deviceCellH / cssCellH;
+      const dprForDeviceCells =
+        Number.isFinite(effectiveDpr) && effectiveDpr > 0 && Math.abs(effectiveDpr - dpr) <= 0.1
+          ? dpr
+          : effectiveDpr;
+      if (Number.isFinite(dprForDeviceCells) && dprForDeviceCells > 0) {
+        const cellWidthCss = deviceCellW / dprForDeviceCells;
+        if (availableWidth < cellWidthCss * 2) {
+          return undefined;
+        }
+        return {
+          cols: Math.max(2, Math.floor((availableWidth * dprForDeviceCells + 1e-9) / deviceCellW)),
+          rows: Math.max(1, Math.floor((availableHeight * dprForDeviceCells + 1e-9) / deviceCellH)),
+        };
+      }
+    }
+
     if (!Number.isFinite(screenWidth) || screenWidth <= 0 || !Number.isFinite(screenHeight) || screenHeight <= 0) {
+      return proposed;
+    }
+
+    if (
+      typeof cssCellW === 'number' && cssCellW > 0
+      && typeof cssCellH === 'number' && cssCellH > 0
+      && typeof cssCanvasW === 'number' && Math.abs(screenWidth - cssCanvasW) <= 1
+      && (
+        Math.abs(screenWidth - terminal.cols * cssCellW) > Math.max(1.5, cssCellW * 0.5)
+        || Math.abs(screenHeight - terminal.rows * cssCellH) > Math.max(1.5, cssCellH * 0.5)
+      )
+    ) {
+      if (Number.isFinite(availableWidth) && availableWidth < cssCellW * 2) {
+        return undefined;
+      }
       return proposed;
     }
 
@@ -143,7 +226,7 @@ export class StableFitAddon extends FitAddon {
       availableHeight,
       screenWidth,
       screenHeight,
-      devicePixelRatio: window.devicePixelRatio || 1,
+      devicePixelRatio: dpr,
     });
   }
 }
