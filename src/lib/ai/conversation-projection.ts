@@ -1,3 +1,4 @@
+import { isAutomaticApprovalReason } from './approval-presentation';
 import { createSkillObservationDeduplicator, skillContexts } from './skill-projection';
 import { createCommittedEventProjection } from './committed-event-projection';
 import { createQuestionProjector } from './question-projection';
@@ -1228,12 +1229,18 @@ function createChatProjection() {
         break;
       }
       case 'tool/approval': {
+        const hasServerApprovalId = Boolean(event.data.approvalId);
         const approvalId = event.data.approvalId ?? `${event.data.requestId}:${event.data.callId}`;
         const turnId = eventTurnId(event);
         const turn = turnId ? turns.get(turnId) : undefined;
         const key = `approval:${approvalId}`;
         const previous = turn?.children.get(key) ?? unscopedNodes.get(key);
         const previousApproval = previous?.kind === 'approvalMarker' ? previous : undefined;
+        const reason = event.data.reason ?? previousApproval?.reason ?? null;
+        const automatic = event.data.status === 'approved' && (
+          isAutomaticApprovalReason(reason)
+          || (!hasServerApprovalId && previousApproval?.automatic !== false)
+        );
         const node: AiApprovalMarkerNode = {
           kind: 'approvalMarker',
           key,
@@ -1250,8 +1257,9 @@ function createChatProjection() {
           status: event.data.status,
           risk: event.data.risk ?? previousApproval?.risk ?? 'unknown',
           prompt: event.data.prompt ?? previousApproval?.prompt ?? null,
-          reason: event.data.reason ?? previousApproval?.reason ?? null,
+          reason,
           expiresAtUnixMs: event.data.expiresAtUnixMs ?? previousApproval?.expiresAtUnixMs ?? null,
+          automatic,
         };
         putProcessChild(turnId, node);
         updateTool(event, event.data.callId, (tool) => ({

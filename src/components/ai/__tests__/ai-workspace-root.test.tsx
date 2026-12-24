@@ -1756,6 +1756,52 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(container.querySelector('[data-ai-process-child="approvalMarker"]')).toBeNull();
   });
 
+  it('hides automatic policy approval markers even in plan and requestApproval modes', async () => {
+    const user = userEvent.setup();
+    const base = agentView();
+    const autoApprovalNodes = base.nodes.map((node) => (
+      node.kind !== 'turnProcess'
+        ? node
+        : {
+            ...node,
+            children: node.children.map((child) => (
+              child.kind !== 'approvalMarker'
+                ? child
+                : {
+                    ...child,
+                    status: 'approved' as const,
+                    prompt: null,
+                    reason: 'nativePolicyAutoApproved',
+                    automatic: true,
+                  }
+            )),
+          }
+    ));
+    const withMode = (permissionMode: 'plan' | 'requestApproval'): AiSessionView => ({
+      ...base,
+      nodes: autoApprovalNodes,
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          header: { ...base.snapshot.value.header, permissionMode },
+        },
+      },
+    });
+
+    const { container, rerender } = render(
+      <AiWorkspaceRoot view={withMode('plan')} scope="terminal" />,
+    );
+    const process = screen.getByRole('button', { name: 'Process complete' });
+    if (process.getAttribute('aria-expanded') === 'false') await user.click(process);
+
+    expect(container.querySelector('[data-ai-process-child="approvalMarker"]')).toBeNull();
+    expect(container.textContent).not.toContain('nativePolicyAutoApproved');
+
+    rerender(<AiWorkspaceRoot view={withMode('requestApproval')} scope="terminal" />);
+    expect(container.querySelector('[data-ai-process-child="approvalMarker"]')).toBeNull();
+  });
+
   it('keeps the Agent conversation mounted before the first running node commits', async () => {
     const view = agentView();
     render(

@@ -37,8 +37,9 @@ import { taskBudgetArtifactTitleKey } from '@/lib/ai/task-token-budget';
 import { isRuntimeArtifact } from '@/lib/ai/conversation-artifact';
 import { requestErrorMessageKey, requestRetryMessageKey } from '@/lib/ai/request-error';
 import { aiErrorMessage } from '@/lib/ai/error-message';
+import { formatApprovalDetail } from '@/lib/ai/approval-presentation';
 import { AiToolCopyButton, AiToolGroupRow, AiToolRow, AiToolTextSection, toolLiveActionSummary } from './ai-tool-presentation';
-import { groupTurnProcessChildren, isHiddenTurnProcessTool } from './ai-conversation-rows';
+import { groupTurnProcessChildren, isHiddenApprovalMarker, isHiddenTurnProcessTool } from './ai-conversation-rows';
 import { AiTurnFooter } from './ai-turn-footer';
 import { AiProcessingStatus } from './ai-processing-status';
 import { AiCompactionStatus } from './ai-compaction-status';
@@ -657,72 +658,9 @@ function ArtifactNodeView({
   );
 }
 
-const APPROVAL_MARKER_TOOL_KEYS: Readonly<Record<string, LocaleKey>> = {
-  exec_command: 'ai.workspace.tool.title.terminal',
-  terminal_execute: 'ai.workspace.tool.title.terminal',
-  run_terminal_command: 'ai.workspace.tool.title.terminal',
-  read_terminal: 'ai.workspace.tool.title.readTerminal',
-  wait_terminal: 'ai.workspace.tool.title.waitTerminal',
-  write_terminal_input: 'ai.workspace.tool.title.writeTerminalInput',
-  write_process_input: 'ai.workspace.tool.title.writeProcessInput',
-  write_stdin: 'ai.workspace.tool.title.writeProcessInput',
-  kill_process: 'ai.workspace.tool.title.killProcess',
-  wait_process: 'ai.workspace.tool.title.checkBackgroundJob',
-  read_file: 'ai.workspace.approval.action.readFile',
-  list_directory: 'ai.workspace.approval.action.listDirectory',
-  search_text: 'ai.workspace.approval.action.searchText',
-  write_file: 'ai.workspace.approval.action.writeFile',
-  edit_file: 'ai.workspace.approval.action.editFile',
-  apply_patch: 'ai.workspace.approval.action.editFile',
-  trash_file: 'ai.workspace.approval.action.trashFile',
-  transfer_file: 'ai.workspace.tool.title.transferFile',
-  probe_http: 'ai.workspace.tool.title.httpProbe',
-  inspect_host: 'ai.workspace.tool.title.inspectHost',
-  inspect_service: 'ai.workspace.tool.title.inspectService',
-  query_logs: 'ai.workspace.tool.title.queryLogs',
-  diagnose_endpoint: 'ai.workspace.tool.title.diagnoseEndpoint',
-  inspect_vim_buffer: 'ai.workspace.tool.title.inspectVim',
-  insert_vim_text: 'ai.workspace.tool.title.insertVim',
-  save_vim_buffer: 'ai.workspace.tool.title.saveVim',
-  close_vim_editor: 'ai.workspace.tool.title.closeVim',
-  call_mcp_tool: 'ai.workspace.tool.title.mcp',
-};
-
-const OPAQUE_APPROVAL_TARGET_PATTERN = /^(?:(?:terminal|local|remote|target|proc|job|session)-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,})|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu;
-
-function formatApprovalMarkerDetail(
-  node: AiConversationNodeOf<'approvalMarker'>,
-  t: (key: LocaleKey, values?: Record<string, string | number>) => string,
-): string | null {
-  const raw = (node.prompt ?? node.reason)?.trim();
-  if (!raw) return null;
-  const firstLine = raw.split(/\r?\n/u)[0]?.trim() ?? '';
-  if (!firstLine) return null;
-  if (node.status === 'expired' && /^approval expired\.?$/iu.test(firstLine)) {
-    return null;
-  }
-  const machineMatch = /^Allow\s+([^\s?]+)(?:\s+on\s+(.+?))?(?:\s+for\s+Session\s+task\b.*)?\??$/iu.exec(firstLine);
-  if (machineMatch) {
-    const rawTool = machineMatch[1]?.trim() ?? '';
-    const rawTarget = machineMatch[2]?.trim() ?? '';
-    const toolKey = APPROVAL_MARKER_TOOL_KEYS[rawTool.toLowerCase()];
-    const actionLabel = toolKey
-      ? t(toolKey)
-      : rawTool
-        ? t('ai.workspace.approval.action.tool', { tool: rawTool })
-        : null;
-    const readableTarget = rawTarget && !OPAQUE_APPROVAL_TARGET_PATTERN.test(rawTarget) ? rawTarget : null;
-    if (actionLabel && readableTarget) {
-      return t('ai.workspace.approval.markerOnTarget', { action: actionLabel, target: readableTarget });
-    }
-    return actionLabel ?? readableTarget;
-  }
-  return firstLine;
-}
-
 function ApprovalMarkerNodeView({ node }: { readonly node: AiConversationNodeOf<'approvalMarker'> }) {
   const { t } = useI18n();
-  const detail = formatApprovalMarkerDetail(node, t);
+  const detail = formatApprovalDetail(node, t);
   return (
     <div className="ai-transcript-notice flex h-6 min-w-0 items-center gap-0" data-variant="approval" data-state={node.status}>
       <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
@@ -924,6 +862,7 @@ export function isVisibleTurnProcessChild(
   siblings?: readonly AiConversationNodeOf<'turnProcess'>['children'][number][],
 ): boolean {
   if (child.kind === 'contextInjection') return isUserVisibleContextInjection(child);
+  if (isHiddenApprovalMarker(child)) return false;
   if (isHiddenTurnProcessTool(child, siblings)) return false;
   return true;
 }

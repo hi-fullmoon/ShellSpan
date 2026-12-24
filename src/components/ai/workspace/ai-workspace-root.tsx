@@ -37,6 +37,7 @@ import type { ComposerEditorHandle } from './ai-composer-editor';
 import type { WorkbenchTargetReference } from './workbench-target-picker';
 import { useFirstSubmitTransition } from './use-first-submit-transition';
 import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from './ai-empty-hero';
+import { isHiddenApprovalMarker } from './ai-conversation-rows';
 import { AiConversation } from './ai-conversation';
 import {
   AiTurnChangesExternalContext,
@@ -131,13 +132,18 @@ function askConversationNodes(nodes: readonly AiConversationNode[]): readonly Ai
   });
 }
 
-function omitApprovedMarkers(nodes: readonly AiConversationNode[]): readonly AiConversationNode[] {
+function omitApprovalMarkers(
+  nodes: readonly AiConversationNode[],
+  omitAllApproved: boolean,
+): readonly AiConversationNode[] {
+  const shouldOmit = (node: AiConversationNode): boolean => (
+    isHiddenApprovalMarker(node)
+    || (omitAllApproved && node.kind === 'approvalMarker' && node.status === 'approved')
+  );
   return nodes.flatMap((node): readonly AiConversationNode[] => {
-    if (node.kind === 'approvalMarker' && node.status === 'approved') return [];
+    if (shouldOmit(node)) return [];
     if (node.kind !== 'turnProcess') return [node];
-    const children = node.children.filter((child) => (
-      child.kind !== 'approvalMarker' || child.status !== 'approved'
-    ));
+    const children = node.children.filter((child) => !shouldOmit(child));
     return children.length === node.children.length ? [node] : [{
       ...node,
       childKeys: children.map((child) => child.key),
@@ -675,9 +681,10 @@ export function AiWorkspaceRoot({
       surfaceMode === 'ask'
         ? askConversationNodes(nodes)
         : omitSystemPrompts(
-          view?.snapshot.kind === 'agent' && view.snapshot.value.header.permissionMode === 'operator'
-            ? omitApprovedMarkers(nodes)
-            : nodes,
+          omitApprovalMarkers(
+            nodes,
+            view?.snapshot.kind === 'agent' && view.snapshot.value.header.permissionMode === 'operator',
+          ),
         )
     );
   }, [historicalTargetUnavailable, surfaceMode, view?.snapshot, visibleNodes]);

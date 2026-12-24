@@ -3,6 +3,7 @@ import type {
   AiConversationNodeOf,
   AiTurnProcessChildNode,
 } from '@/lib/ai/conversation-node';
+import { isAutomaticApprovalReason } from '@/lib/ai/approval-presentation';
 import { isSubagentDelegationTool, subagentToolAction } from '@/lib/ai/subagent-lineage';
 import { classifyAiTool } from './ai-tool-presentation';
 
@@ -66,6 +67,11 @@ function supersededSkillToolKeys(children: readonly AiTurnProcessChildNode[]): R
   return hidden;
 }
 
+export function isHiddenApprovalMarker(node: AiConversationNode): boolean {
+  if (node.kind !== 'approvalMarker' || node.status !== 'approved') return false;
+  return Boolean(node.automatic || isAutomaticApprovalReason(node.reason));
+}
+
 export function isHiddenTurnProcessTool(
   node: AiConversationNode,
   siblings?: readonly AiTurnProcessChildNode[],
@@ -107,7 +113,7 @@ export function groupTurnProcessChildren(
     run = [];
   };
   for (const child of children) {
-    if (isHiddenTurnProcessTool(child, children)) continue;
+    if (isHiddenTurnProcessTool(child, children) || isHiddenApprovalMarker(child)) continue;
     if (isGroupableReadOnlyTool(child)) {
       run.push(child);
     } else {

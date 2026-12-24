@@ -652,8 +652,31 @@ describe('AI chat projection', () => {
         status: 'approved',
         prompt: requestedEvent.data.prompt,
         risk: requestedEvent.data.risk,
+        automatic: false,
       });
     }
+
+    const autoApproved = projectAgentChatNodes(
+      agentSessionWaitingApprovalEventFixture.map((event) => (
+        event.type !== 'tool/approval'
+          ? event
+          : {
+              ...event,
+              data: {
+                requestId: 'request-auto',
+                callId: 'call-auto',
+                status: 'approved' as const,
+                risk: 'readOnly' as const,
+                reason: 'nativePolicyAutoApproved',
+              },
+            }
+      )),
+    );
+    expect(processChild(autoApproved, 'approvalMarker', 'turn-1')).toMatchObject({
+      status: 'approved',
+      reason: 'nativePolicyAutoApproved',
+      automatic: true,
+    });
 
     const retry = projectAgentChatNodes(agentSessionBaselineScenarios['retry-success'].events);
     expect(processChild(retry, 'retry')).toMatchObject({

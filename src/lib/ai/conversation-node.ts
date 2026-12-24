@@ -159,6 +159,8 @@ export interface AiApprovalMarkerNode extends AiConversationNodeBase {
   readonly prompt: string | null;
   readonly reason: string | null;
   readonly expiresAtUnixMs: number | null;
+  /** True when the runtime auto-authorized the call without prompting the user. */
+  readonly automatic?: boolean;
 }
 
 export interface AiRuntimeArtifactsNode extends AiConversationNodeBase {

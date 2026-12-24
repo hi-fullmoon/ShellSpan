@@ -1350,6 +1350,112 @@ describe('AiConversationNodeList', () => {
     expect(notices[1].textContent).toContain('运行命令 · remote-web-01');
   });
 
+  it('hides automatic policy approvals inside turn processes and keeps consecutive read-only tools grouped', async () => {
+    await initI18n('zh-CN');
+    const readOne = toolNode({
+      key: 'tool:read-1',
+      callId: 'call-read-1',
+      name: 'read_file',
+      nativeName: 'read_file',
+      state: 'succeeded',
+      input: { path: '/etc/nginx/nginx.conf' },
+      output: { content: 'worker_processes auto;' },
+      firstSeq: 1,
+      lastSeq: 2,
+    });
+    const autoApprovalOne: AiConversationNodeOf<'approvalMarker'> = {
+      kind: 'approvalMarker',
+      key: 'approval:req-1:call-read-1',
+      sourceKind: 'agent',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      stepId: 'step-1',
+      approvalId: 'req-1:call-read-1',
+      requestId: 'req-1',
+      callId: 'call-read-1',
+      status: 'approved',
+      risk: 'readOnly',
+      prompt: null,
+      reason: 'nativePolicyAutoApproved',
+      expiresAtUnixMs: null,
+      automatic: true,
+      firstSeq: 3,
+      lastSeq: 3,
+      timestamp: '2026-12-24T00:00:00Z',
+    };
+    const readTwo = toolNode({
+      key: 'tool:read-2',
+      callId: 'call-read-2',
+      name: 'search_text',
+      nativeName: 'search_text',
+      state: 'succeeded',
+      input: { query: 'H115', path: '/etc/systemd' },
+      output: { matches: [] },
+      firstSeq: 4,
+      lastSeq: 5,
+    });
+    const autoApprovalTwo: AiConversationNodeOf<'approvalMarker'> = {
+      ...autoApprovalOne,
+      key: 'approval:req-1:call-read-2',
+      approvalId: 'req-1:call-read-2',
+      callId: 'call-read-2',
+      reason: 'frozenSkillsReadAuthorized',
+      firstSeq: 6,
+      lastSeq: 6,
+    };
+    const processNode: AiConversationNodeOf<'turnProcess'> = {
+      kind: 'turnProcess',
+      key: 'turn-process:turn-1',
+      sourceKind: 'agent',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      stepId: null,
+      status: 'running',
+      answerGeneration: 'gen-1',
+      hasStartBoundary: true,
+      hasEndBoundary: false,
+      childKeys: [readOne.key, autoApprovalOne.key, readTwo.key, autoApprovalTwo.key],
+      children: [readOne, autoApprovalOne, readTwo, autoApprovalTwo],
+      firstSeq: 1,
+      lastSeq: 6,
+      timestamp: '2026-12-24T00:00:00Z',
+    };
+
+    const { container } = render(<AiConversationNodeList nodes={[processNode]} />);
+    expect(container.querySelector('[data-ai-process-child="approvalMarker"]')).toBeNull();
+    expect(container.textContent).not.toContain('nativePolicyAutoApproved');
+    expect(container.textContent).not.toContain('frozenSkillsReadAuthorized');
+    expect(container.querySelectorAll('.ai-tool-group')).toHaveLength(1);
+  });
+
+  it('never leaks raw machine approval prompts on rejected tool rows without an input summary', async () => {
+    await initI18n('zh-CN');
+    const rejectedTool = toolNode({
+      key: 'tool:rejected-no-input',
+      callId: 'call-rejected-no-input',
+      name: 'inspect_service',
+      nativeName: 'inspect_service',
+      state: 'rejected',
+      summary: 'Rejected',
+      input: {},
+      output: null,
+      approval: {
+        approvalId: 'appr-1',
+        requestId: 'req-1',
+        status: 'rejected',
+        risk: 'stateChange',
+        prompt: 'Allow inspect_service on terminal-93323d4c-62dc-4960-a227-bb46c5112233 for Session task task-1?\n\nNative effect: StateChange',
+        reason: 'Native approval was rejected: 先别操作',
+        expiresAtUnixMs: null,
+      },
+    });
+
+    const { container } = render(<AiConversationNodeList nodes={[rejectedTool]} />);
+    expect(container.textContent).toContain('先别操作');
+    expect(container.textContent).not.toContain('Allow inspect_service');
+    expect(container.textContent).not.toContain('terminal-93323d4c');
+  });
+
   it('uses unified compact 24px spacing and button sizing across user, assistant, and turn footer actions', () => {
     const projectedTail = projectAgentChatNodes(agentSessionEventFixture)
       .find((node): node is AiConversationNodeOf<'turnTail'> => node.kind === 'turnTail');

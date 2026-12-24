@@ -14,6 +14,7 @@ import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/useI18n';
+import { formatRuntimeStatusDetail } from '@/lib/ai/approval-presentation';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import type { AiSubagentEntry } from '@/lib/ai/subagent-lineage';
 import type { AgentActivityAgent, AgentSessionRuntimeStatus } from '@/types/agent-session';
@@ -110,6 +111,7 @@ export function AiSubagentTreeList({
         const role = subagentRoleLabel(entry.role, t);
         const mode = subagentModeLabel(entry.continuable, current && currentBudgetExhausted, t);
         const status = subagentStatusLabel(entry.status, t);
+        const detail = formatRuntimeStatusDetail(entry.detail, t, { isFailure: entry.status === 'failed' });
         const indentLevels = Math.min(Math.max(entry.depth - 1, 0), 6);
         return (
           <div key={entry.summary.id} role="listitem">
@@ -150,9 +152,9 @@ export function AiSubagentTreeList({
                 <span className="max-w-full truncate text-xs font-normal leading-4 text-muted-foreground">
                   {mode} · {status}
                 </span>
-                {entry.detail && entry.detail !== entry.summary.title && (
+                {detail && detail !== entry.summary.title && (
                   <span className="max-w-full truncate text-xs font-normal leading-4 text-muted-foreground">
-                    {entry.detail}
+                    {detail}
                   </span>
                 )}
               </span>
