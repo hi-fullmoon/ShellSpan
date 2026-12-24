@@ -1100,9 +1100,14 @@ function createChatProjection() {
             if ((node.kind !== 'assistantMessage' && node.kind !== 'reasoning')
               || node.requestId !== event.data.requestId) continue;
             if (node.kind === 'assistantMessage' && node.state === 'streaming') {
-              nodes.set(key, { ...node, lastSeq: event.seq,
-                state: event.data.failure.code === 'OUTPUT_LIMIT' ? 'interrupted' : 'failed',
-                partialReason: event.data.failure.code === 'OUTPUT_LIMIT' ? 'outputLimit' : 'requestFailed' });
+              if (event.data.failure.code === 'MALFORMED_TOOL_MARKUP') {
+                nodes.delete(key);
+                if (turn) dirtyTurns.add(turn.id);
+              } else {
+                nodes.set(key, { ...node, lastSeq: event.seq,
+                  state: event.data.failure.code === 'OUTPUT_LIMIT' ? 'interrupted' : 'failed',
+                  partialReason: event.data.failure.code === 'OUTPUT_LIMIT' ? 'outputLimit' : 'requestFailed' });
+              }
             } else if (node.kind === 'reasoning' && (node.state === 'streaming' || node.state === 'settled')) {
               nodes.delete(key);
               activeReasoningKeys.delete(key);

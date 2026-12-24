@@ -41,4 +41,29 @@ describe('failed request projections', () => {
     expect(projectAgentChatNodes(JSON.parse(JSON.stringify(events)))).toEqual(projectAgentChatNodes(events));
     expect(projectAgentActivityNodes(JSON.parse(JSON.stringify(events)))).toEqual(audit);
   });
+  it('drops garbled tool-markup text from chat while preserving retry and activity audit records', () => {
+    const malformedEvents: AgentSessionEvent[] = [
+      sessionEvent(1, { ...scope, type: 'request/header', data: { ...header, requestId: 'garbled' } }),
+      sessionEvent(2, { ...scope, type: 'assistant/chunk', data: { requestId: 'garbled', textDelta: ']<]minimax[>[]<]minimax[>[</tool_call>', reasoningDelta: 'step 3' } }),
+      sessionEvent(3, { ...scope, type: 'request/failure', data: { requestId: 'garbled', attempt: 1, maxAttempts: 3, cumulativeDelayMs: 0, interrupted: true, failure: { kind: 'retryable', code: 'MALFORMED_TOOL_MARKUP', message: 'malformed tool-call markup' } } }),
+      sessionEvent(4, { ...scope, type: 'request/retry', data: { requestId: 'clean', previousRequestId: 'garbled', attempt: 2, reason: 'retryable model failure: kind=Retryable code=MALFORMED_TOOL_MARKUP', delayMs: 250 } }),
+      sessionEvent(5, { ...scope, type: 'request/header', data: { ...header, requestId: 'clean', attempt: 2, reason: 'retry', series: { seriesId: 'series', requestIndex: 1, startsSeries: false } } }),
+      sessionEvent(6, { ...scope, type: 'assistant/chunk', data: { requestId: 'clean', textDelta: 'clean answer' } }),
+      sessionEvent(7, { ...scope, type: 'assistant/message', data: { messageId: 'message', content: [{ type: 'text', text: 'clean answer' }], interrupted: false, stopReason: 'stop', usage: {} } }),
+    ];
+
+    expect(JSON.stringify(projectAgentChatNodes(malformedEvents.slice(0, 3)))).not.toContain('minimax');
+    const finalChat = projectAgentChatNodes(malformedEvents);
+    expect(JSON.stringify(finalChat)).not.toContain('minimax');
+    expect(finalChat.filter(node => node.kind === 'assistantMessage')).toEqual([
+      expect.objectContaining({ requestId: 'clean', blocks: [{ type: 'text', text: 'clean answer' }] }),
+    ]);
+    expect(finalChat.find(node => node.kind === 'turnProcess')).toMatchObject({
+      children: expect.arrayContaining([expect.objectContaining({ kind: 'retry', requestId: 'clean' })]),
+    });
+
+    const audit = projectAgentActivityNodes(malformedEvents);
+    expect(JSON.stringify(audit)).toContain('minimax');
+    expect(audit.some(node => node.kind === 'retry')).toBe(true);
+  });
 });

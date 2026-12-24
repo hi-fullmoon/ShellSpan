@@ -14,6 +14,7 @@ describe('requestErrorMessageKey', () => {
     ['HTTP 429', 'ai.error.rateLimited'],
     ['connection refused', 'ai.error.connection'],
     ['request timed out', 'ai.error.timeout'],
+    ['providerRetryExhausted: attempts=3/3 kind=Retryable code=MALFORMED_TOOL_MARKUP', 'ai.error.malformedToolMarkup'],
     ['stepLimitExceeded: maximum 6 Steps per Turn', 'ai.error.stepLimitExceededGeneric'],
     ['unexpected runtime failure', 'ai.error.generic'],
   ] as const)('provides a readable summary for %s', (message, key) => {
@@ -25,6 +26,7 @@ it.each([
   ['retryable model failure: kind=RateLimited code=HTTP_429', 'ai.error.rateLimited'],
   ['retryable model failure: kind=Timeout code=REQUEST_TIMEOUT', 'ai.error.timeout'],
   ['network recovery after model transport failure', 'ai.error.connection'],
+  ['retryable model failure: kind=Retryable code=MALFORMED_TOOL_MARKUP', 'ai.error.malformedToolMarkup'],
   ['retryable model failure: kind=Terminal code=unspecified', 'ai.workspace.retryReason.generic'],
 ] as const)('provides a localized automatic-retry reason for %s', (reason, key) => {
   expect(requestRetryMessageKey(reason)).toBe(key);

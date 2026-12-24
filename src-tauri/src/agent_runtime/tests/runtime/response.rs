@@ -465,6 +465,96 @@ async fn whitespace_only_response_retries_as_empty_output() {
 }
 
 #[tokio::test]
+async fn malformed_tool_markup_retries_cleanly_without_polluting_history() {
+    let garbled = "]<]minimax[>[]<]minimax[>[ ]<]minimax[>[</tool_call>";
+    let mut malformed = response(garbled);
+    malformed.content.insert(
+        0,
+        ModelContentBlock::Reasoning {
+            text: "Now step 3: stage upload + verify.".into(),
+            provider_item: None,
+        },
+    );
+    malformed
+        .replay
+        .as_mut()
+        .unwrap()
+        .blocks
+        .insert(0, serde_json::json!({}));
+    let adapter = FakeAdapter::new(vec![
+        FakeScript::Reply {
+            chunks: vec!["]<]minimax[>[]".into(), "<]minimax[>[</tool_call>".into()],
+            response: malformed,
+        },
+        reply("recovered cleanly", &[]),
+    ]);
+    let (_root, runtime) = configured(adapter.clone());
+    let id = "session-malformed-tool-markup-retry";
+    create(&runtime, id);
+    runtime
+        .followup(id, "message-deploy".into(), "run staging step".into())
+        .unwrap();
+    runtime.start(id, provider(), None).unwrap();
+    runtime.await_idle(id).await.unwrap();
+
+    assert_eq!(adapter.request_count(), 2);
+    assert_eq!(
+        runtime.session(id).unwrap().status,
+        AgentSessionStatus::Idle
+    );
+
+    // Retry must carry the MALFORMED_TOOL_MARKUP code and never feed garbled text into attempt 2.
+    let events = all_events(&runtime, id);
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::RequestRetry { error_code, .. }
+            if error_code.as_deref() == Some("MALFORMED_TOOL_MARKUP")
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::AssistantMessage { content, .. }
+            if content.iter().any(|block| matches!(
+                block,
+                AgentAssistantContentBlock::Text { text } if text.contains("minimax")
+            ))
+    )));
+    let requests = adapter.requests.lock().unwrap();
+    assert!(!serde_json::to_string(&requests[1].messages)
+        .unwrap()
+        .contains("minimax"));
+}
+
+#[tokio::test]
+async fn malformed_tool_markup_exhaustion_fails_without_committing_garbled_message() {
+    let garbled = "]<]minimax[>[]<]minimax[>[</tool_call>";
+    let adapter = FakeAdapter::new(vec![reply(garbled, &[garbled]), reply(garbled, &[garbled])]);
+    let (_root, runtime) = configured(adapter.clone());
+    let id = "session-malformed-tool-markup-exhausted";
+    create(&runtime, id);
+    runtime
+        .followup(id, "message-deploy".into(), "run staging step".into())
+        .unwrap();
+    runtime.start(id, provider(), None).unwrap();
+    runtime.await_idle(id).await.unwrap();
+
+    assert_eq!(adapter.request_count(), 2);
+    let events = all_events(&runtime, id);
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::SessionEnded {
+            status: AgentSessionStatus::Failed,
+            reason,
+        } if reason
+            .as_deref()
+            .is_some_and(|text| text.contains("MALFORMED_TOOL_MARKUP"))
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::AssistantMessage { .. }
+    )));
+}
+
+#[tokio::test]
 async fn cancelling_after_whitespace_keeps_the_cancelled_boundary() {
     let adapter = FakeAdapter::new(vec![FakeScript::PartialError {
         deltas: vec![

@@ -19,6 +19,110 @@ fn reasoning_only_stop_is_empty_but_length_and_refusal_keep_their_finish_reasons
 }
 
 #[test]
+fn malformed_tool_markup_detector_matches_only_pure_leaked_tool_control_output() {
+    let malformed_samples = [
+        "]<]minimax[>[]<]minimax[>[ ]<]minimax[>[</tool_call>",
+        "]<]minimax[>[]<]minimax[>",
+        "</tool_call>",
+        "</minimax:tool_call>",
+        "[TOOL_CALLS]",
+        "<|tool_call_end|>",
+        "<tool_call>{\"name\":\"run_terminal_command\",\"arguments\":{\"command\":\"ls\"}}</tool_call>",
+        "<minimax:tool_call>\n<invoke name=\"run_terminal_command\"><parameter name=\"command\">ls</parameter></invoke>\n</minimax:tool_call>",
+        "<minimax:tool_call><invoke name=\"read_file\">",
+        "<｜DSML｜function_calls><｜DSML｜invoke name=\"read_file\"></｜DSML｜invoke></｜DSML｜function_calls>",
+        "<|tool_calls_section_begin|><|tool_call_begin|>functions.read_file:0<|tool_call_argument_begin|>{\"path\":\"a.rs\"}<|tool_call_end|><|tool_calls_section_end|>",
+    ];
+    for sample in malformed_samples {
+        let response = ModelResponse {
+            content: vec![
+                ModelContentBlock::Reasoning {
+                    text: "Now call the staging tool.".into(),
+                    provider_item: None,
+                },
+                ModelContentBlock::Text {
+                    text: sample.into(),
+                },
+            ],
+            finish_reason: ModelFinishReason::Stop,
+            usage: Default::default(),
+            replay: None,
+            replay_envelope: None,
+        };
+        assert!(
+            model_response_is_malformed_tool_markup(&response),
+            "expected malformed tool markup for: {sample}"
+        );
+    }
+
+    let safe_samples = [
+        "",
+        "   \n\t ",
+        "MiniMax",
+        "[MiniMax]",
+        "The model uses <tool_call>...</tool_call> internally.",
+        "<minimax:tool_call> is MiniMax's internal tool wrapper tag.",
+        "```xml\n<tool_call>{\"name\":\"ls\"}</tool_call>\n```",
+        "`</tool_call>`",
+        "<invoke>",
+        "{}",
+        "[]",
+        "Done.\n</tool_call>",
+        "<tool_call>{\"name\":\"ls\"}</tool_call>\nFinished checking.",
+    ];
+    for sample in safe_samples {
+        let response = ModelResponse {
+            content: vec![ModelContentBlock::Text {
+                text: sample.into(),
+            }],
+            finish_reason: ModelFinishReason::Stop,
+            usage: Default::default(),
+            replay: None,
+            replay_envelope: None,
+        };
+        assert!(
+            !model_response_is_malformed_tool_markup(&response),
+            "expected normal text (not malformed tool markup) for: {sample}"
+        );
+    }
+
+    // Valid structured tool calls and Length/ContentFilter stops are never discarded.
+    let with_tool_call = ModelResponse {
+        content: vec![
+            ModelContentBlock::Text {
+                text: "]<]minimax[>[]<]minimax[>[</tool_call>".into(),
+            },
+            ModelContentBlock::ToolCall {
+                call: crate::llm::types::ModelToolCall {
+                    call_id: "call-1".into(),
+                    provider_call_id: Some("call-1".into()),
+                    name: "read_file".into(),
+                    arguments: serde_json::json!({"path": "README.md"}),
+                },
+            },
+        ],
+        finish_reason: ModelFinishReason::ToolCalls,
+        usage: Default::default(),
+        replay: None,
+        replay_envelope: None,
+    };
+    assert!(!model_response_is_malformed_tool_markup(&with_tool_call));
+
+    for reason in [ModelFinishReason::Length, ModelFinishReason::ContentFilter] {
+        let bounded = ModelResponse {
+            content: vec![ModelContentBlock::Text {
+                text: "]<]minimax[>[]<]minimax[>[</tool_call>".into(),
+            }],
+            finish_reason: reason,
+            usage: Default::default(),
+            replay: None,
+            replay_envelope: None,
+        };
+        assert!(!model_response_is_malformed_tool_markup(&bounded));
+    }
+}
+
+#[test]
 fn incremental_loop_counts_match_full_history_for_long_and_alternating_turns() {
     for period in 1..=5 {
         let mut progress = super::super::driver_progress::LoopProgress::default();

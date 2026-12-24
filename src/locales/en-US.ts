@@ -3725,6 +3725,7 @@ export default {
   'ai.error.timeout': 'The AI service timed out. Try again shortly.',
   'ai.error.connection': 'Could not connect to the AI service. Check the service URL and network connection.',
   'ai.error.terminalTargetUnavailable': 'The bound terminal disconnected or changed. Reconnect the terminal and verify its execution state before continuing.',
+  'ai.error.malformedToolMarkup': 'The model returned malformed tool-call markup. Try again shortly.',
   'ai.error.generic': 'The AI request could not be completed. Retry or check the service configuration.',
   'ai.scrollToLatest': 'Scroll to latest message',
   'ai.message.cancelled': 'Response stopped',

@@ -121,6 +121,15 @@ fn empty_model_response_error() -> NormalizedModelError {
     error
 }
 
+fn malformed_tool_markup_error() -> NormalizedModelError {
+    let mut error = NormalizedModelError::new(
+        NormalizedModelErrorKind::Retryable,
+        "AI provider emitted malformed tool-call markup instead of structured tool calls",
+    );
+    error.code = Some("MALFORMED_TOOL_MARKUP".into());
+    error
+}
+
 pub(super) async fn run_step(
     sessions: &AgentSessionStore,
     entry: &Arc<AgentEntry>,
@@ -176,8 +185,16 @@ pub(super) async fn run_step(
         };
         let call = state.prepared_call.as_ref().expect("prepared call");
         record_step_request_events(&ctx, &state, &attempt_data, call)?;
-        let (response, collected) =
-            execute_model_stream(&ctx, &state, call, &attempt_data.request_id).await?;
+        let has_callable_tools = !attempt_data.request.tools.is_empty()
+            && attempt_data.request.tool_choice != crate::llm::types::ModelToolChoice::None;
+        let (response, collected) = execute_model_stream(
+            &ctx,
+            &state,
+            call,
+            &attempt_data.request_id,
+            has_callable_tools,
+        )
+        .await?;
         match response {
             Ok(response) => {
                 let final_wrap_up = is_final_child_step(
@@ -775,6 +792,7 @@ async fn execute_model_stream(
     state: &StepLoopState,
     call: &crate::llm::runtime::PreparedCall,
     request_id: &str,
+    has_callable_tools: bool,
 ) -> Result<
     (
         Result<ModelResponse, NormalizedModelError>,
@@ -883,6 +901,11 @@ async fn execute_model_stream(
     let response = match response {
         _ if cancellation.is_cancelled() => Err(NormalizedModelError::cancelled()),
         Ok(response) if !model_response_has_output(&response) => Err(empty_model_response_error()),
+        Ok(response)
+            if has_callable_tools && model_response_is_malformed_tool_markup(&response) =>
+        {
+            Err(malformed_tool_markup_error())
+        }
         other => other,
     };
     Ok((response, collected))
@@ -1267,7 +1290,9 @@ fn handle_retryable_step_error(
             state.request_reason = AgentRequestReason::Retry;
             return Ok(ErrorResolution::Retry);
         }
-        if partial_is_empty
+        let discardable_partial =
+            partial_is_empty || error.code.as_deref() == Some("MALFORMED_TOOL_MARKUP");
+        if discardable_partial
             && !state.fallback_used
             && matches!(
                 error.kind,
@@ -1319,7 +1344,7 @@ fn handle_retryable_step_error(
         }
         return Ok(ErrorResolution::Settle(StepSettlement::Cancelled));
     }
-    if !partial_is_empty {
+    if !partial_is_empty && error.code.as_deref() != Some("MALFORMED_TOOL_MARKUP") {
         let partial = collected
             .lock()
             .map_err(|_| "model stream accumulator is unavailable".to_string())?

@@ -1284,6 +1284,222 @@ fn model_response_has_output(response: &ModelResponse) -> bool {
     })
 }
 
+const LEAKED_TOOL_BLOCKS: &[(&str, &str)] = &[
+    ("<minimax:tool_call>", "</minimax:tool_call>"),
+    ("<tool_call>", "</tool_call>"),
+    ("<function_call>", "</function_call>"),
+    ("<｜dsml｜function_calls>", "</｜dsml｜function_calls>"),
+    ("<|dsml|function_calls>", "</|dsml|function_calls>"),
+    ("<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"),
+    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
+    ("<|tool_call_begin|>", "<|tool_call_end|>"),
+];
+
+const UNCLOSED_TOOL_BLOCK_PREFIXES: &[&str] = &[
+    "<minimax:tool_call>",
+    "<｜dsml｜function_calls>",
+    "<|dsml|function_calls>",
+    "<｜tool▁calls▁begin｜>",
+    "<|tool_calls_section_begin|>",
+    "<|tool_call_begin|>",
+];
+
+const TOOL_MARKUP_KEYWORDS: &[&str] = &[
+    "minimax",
+    "tool_call",
+    "tool_calls",
+    "tool_call_begin",
+    "tool_call_end",
+    "tool_calls_section_begin",
+    "tool_calls_section_end",
+    "tool_call_argument_begin",
+    "tool_call_argument_end",
+    "tool▁call",
+    "tool▁calls",
+    "tool▁calls▁begin",
+    "tool▁calls▁end",
+    "tool▁call▁begin",
+    "tool▁call▁end",
+    "function_call",
+    "function_calls",
+    "invoke",
+    "parameter",
+    "dsml",
+    "observation",
+    "call",
+];
+
+fn is_tool_markup_delimiter(ch: char) -> bool {
+    matches!(
+        ch,
+        '<' | '>' | '[' | ']' | '{' | '}' | '/' | ':' | '|' | '~' | '｜'
+    )
+}
+
+fn classify_tool_markup_word(
+    word: &str,
+    minimax_count: &mut usize,
+    has_strong_anchor: &mut bool,
+) -> bool {
+    if !TOOL_MARKUP_KEYWORDS.contains(&word) {
+        return false;
+    }
+    if word == "minimax" {
+        *minimax_count += 1;
+    }
+    if matches!(
+        word,
+        "tool_call"
+            | "tool_calls"
+            | "tool_call_begin"
+            | "tool_call_end"
+            | "tool_calls_section_begin"
+            | "tool_calls_section_end"
+            | "tool_call_argument_begin"
+            | "tool_call_argument_end"
+            | "tool▁call"
+            | "tool▁calls"
+            | "tool▁calls▁begin"
+            | "tool▁calls▁end"
+            | "tool▁call▁begin"
+            | "tool▁call▁end"
+            | "function_call"
+            | "function_calls"
+            | "dsml"
+    ) {
+        *has_strong_anchor = true;
+    }
+    true
+}
+
+fn is_garbled_tool_control_soup(segment: &str) -> bool {
+    let mut has_bracket_or_angle = false;
+    let mut has_angle_or_colon = false;
+    let mut has_strong_anchor = false;
+    let mut minimax_count = 0_usize;
+
+    let mut word_start: Option<usize> = None;
+    for (idx, ch) in segment.char_indices() {
+        if ch.is_whitespace() || is_tool_markup_delimiter(ch) {
+            if let Some(start) = word_start.take() {
+                if !classify_tool_markup_word(
+                    &segment[start..idx],
+                    &mut minimax_count,
+                    &mut has_strong_anchor,
+                ) {
+                    return false;
+                }
+            }
+            if matches!(ch, '<' | '>' | '[' | ']' | '|' | '｜') {
+                has_bracket_or_angle = true;
+            }
+            if matches!(ch, '<' | '>' | ':') {
+                has_angle_or_colon = true;
+            }
+        } else if ch.is_ascii_alphanumeric() || ch == '_' || ch == '▁' {
+            word_start.get_or_insert(idx);
+        } else {
+            return false;
+        }
+    }
+    if let Some(start) = word_start {
+        if !classify_tool_markup_word(
+            &segment[start..],
+            &mut minimax_count,
+            &mut has_strong_anchor,
+        ) {
+            return false;
+        }
+    }
+
+    has_bracket_or_angle
+        && (has_strong_anchor || (minimax_count >= 1 && has_angle_or_colon) || minimax_count >= 2)
+}
+
+fn is_pure_malformed_tool_markup(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with('`') || trimmed.contains("```") {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    let mut rest = lower.as_str();
+    let mut matched_any = false;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if let Some((open, close_pos, close_len)) =
+            LEAKED_TOOL_BLOCKS.iter().find_map(|(open, close)| {
+                rest.starts_with(open)
+                    .then(|| {
+                        rest[open.len()..]
+                            .find(close)
+                            .map(|pos| (*open, pos, close.len()))
+                    })
+                    .flatten()
+            })
+        {
+            rest = &rest[open.len() + close_pos + close_len..];
+            matched_any = true;
+            continue;
+        }
+        if let Some(prefix) = UNCLOSED_TOOL_BLOCK_PREFIXES
+            .iter()
+            .find(|prefix| rest.starts_with(*prefix))
+        {
+            let tail = rest[prefix.len()..].trim_start();
+            return tail.is_empty()
+                || tail.starts_with('<')
+                || tail.starts_with('{')
+                || tail.starts_with('[')
+                || tail.starts_with("functions.");
+        }
+        let next_open = LEAKED_TOOL_BLOCKS
+            .iter()
+            .filter_map(|(open, _)| rest.find(open))
+            .filter(|pos| *pos > 0)
+            .min()
+            .unwrap_or(rest.len());
+        let segment = &rest[..next_open];
+        if is_garbled_tool_control_soup(segment) {
+            rest = &rest[segment.len()..];
+            matched_any = true;
+            continue;
+        }
+        return false;
+    }
+    matched_any
+}
+
+fn model_response_is_malformed_tool_markup(response: &ModelResponse) -> bool {
+    if matches!(
+        response.finish_reason,
+        ModelFinishReason::Length | ModelFinishReason::ContentFilter
+    ) {
+        return false;
+    }
+    if response
+        .content
+        .iter()
+        .any(|block| matches!(block, ModelContentBlock::ToolCall { .. }))
+    {
+        return false;
+    }
+    let mut combined = String::new();
+    for block in &response.content {
+        if let ModelContentBlock::Text { text } = block {
+            if !text.trim().is_empty() {
+                if !combined.is_empty() {
+                    combined.push('\n');
+                }
+                combined.push_str(text);
+            }
+        }
+    }
+    is_pure_malformed_tool_markup(&combined)
+}
+
 fn scope_current_task_context(
     sessions: &AgentSessionStore,
     snapshot: &super::AgentSessionSnapshot,
