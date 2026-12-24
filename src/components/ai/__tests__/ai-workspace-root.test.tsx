@@ -2184,8 +2184,8 @@ describe('AiWorkspaceRoot conversation structure', () => {
       expect(dock?.querySelector('[data-slot="ai-historical-recovery-icon"]')).not.toBeNull();
 
       const button = within(dock!).getByRole('button', { name: 'Reopen & continue' });
-      expect(button).toHaveAttribute('data-variant', 'outline');
-      expect(button).toHaveClass('h-7', 'text-xs');
+      expect(button).toHaveAttribute('data-variant', 'soft');
+      expect(button).toHaveClass('h-8', 'text-xs', 'rounded-lg');
       expect(button.querySelector('svg')).toBeNull();
 
       await user.click(button);
