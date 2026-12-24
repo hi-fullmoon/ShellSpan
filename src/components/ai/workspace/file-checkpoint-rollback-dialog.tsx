@@ -659,14 +659,17 @@ export function FileCheckpointRollbackDialog({
                 ) : (
                   <div className="flex min-h-0 flex-1 flex-col">
                     {activePreview.modifiedAfterAgent && (
-                      <div className="shrink-0 px-4 pt-3 pb-2">
-                        <Alert variant="destructiveSubtle" size="sm" data-testid="file-checkpoint-conflict-alert">
-                          <AlertTriangleIcon aria-hidden="true" />
-                          <AlertDescription>
-                            {t('ai.checkpointRollback.conflictBanner')}
-                          </AlertDescription>
-                        </Alert>
-                      </div>
+                      <Alert
+                        variant="destructiveSubtle"
+                        size="sm"
+                        data-testid="file-checkpoint-conflict-alert"
+                        className="shrink-0 rounded-none border-0 border-b-[0.5px] border-destructive/20 bg-destructive/[0.06] px-4 py-1.5 *:data-[slot=alert-description]:text-destructive/90 dark:bg-destructive/10"
+                      >
+                        <AlertTriangleIcon aria-hidden="true" />
+                        <AlertDescription>
+                          {t('ai.checkpointRollback.conflictBanner')}
+                        </AlertDescription>
+                      </Alert>
                     )}
                     {activePreview.isBinary ? (
                       <PanelEmptyState size="sm" title={t('ai.checkpointRollback.binaryPreview')} />

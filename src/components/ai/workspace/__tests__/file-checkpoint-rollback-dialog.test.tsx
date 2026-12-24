@@ -171,7 +171,16 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
     expect(conflictAlert).toBeInTheDocument();
-    expect(conflictAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    expect(conflictAlert).toHaveClass(
+      'rounded-none',
+      'border-0',
+      'border-b-[0.5px]',
+      'border-destructive/20',
+      'bg-destructive/[0.06]',
+      'px-4',
+      'py-1.5',
+    );
+    expect(conflictAlert.parentElement).toContainElement(screen.getByTestId('file-checkpoint-diff-viewer'));
 
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.selectAll' }));
     fireEvent.click(await screen.findByTestId('file-checkpoint-batch-restore'));
@@ -227,7 +236,16 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
     expect(conflictAlert).toBeInTheDocument();
-    expect(conflictAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    expect(conflictAlert).toHaveClass(
+      'rounded-none',
+      'border-0',
+      'border-b-[0.5px]',
+      'border-destructive/20',
+      'bg-destructive/[0.06]',
+      'px-4',
+      'py-1.5',
+    );
+    expect(conflictAlert.parentElement).toContainElement(screen.getByTestId('file-checkpoint-diff-viewer'));
 
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.restore' }));
     expect(
@@ -446,7 +464,16 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
     expect(conflictAlert).toBeInTheDocument();
-    expect(conflictAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    expect(conflictAlert).toHaveClass(
+      'rounded-none',
+      'border-0',
+      'border-b-[0.5px]',
+      'border-destructive/20',
+      'bg-destructive/[0.06]',
+      'px-4',
+      'py-1.5',
+    );
+    expect(conflictAlert.parentElement).toContainElement(screen.getByTestId('file-checkpoint-diff-viewer'));
 
     fireEvent.click(screen.getByText('clean.conf'));
     const restoreBtn = screen.getByRole('button', { name: 'ai.checkpointRollback.restore' });
