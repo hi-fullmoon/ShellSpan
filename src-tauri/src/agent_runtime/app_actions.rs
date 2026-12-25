@@ -117,28 +117,45 @@ pub(crate) fn navigate_schema() -> Value {
         "properties": {
             "target": {
                 "type": "string",
-                "enum": ["section", "workbenchTab", "settings", "terminal", "sftpPath", "hostTool", "agentSession"]
+                "enum": ["section", "workbenchTab", "settings", "terminal", "sftpPath", "hostTool", "agentSession"],
+                "description": "Navigation destination kind. Each target requires its corresponding target-specific field(s)."
             },
             "section": {
                 "type": "string",
-                "enum": ["workbench", "terminal", "sftp"]
+                "enum": ["workbench", "terminal", "sftp"],
+                "description": "Required when target='section'."
             },
             "workbenchTab": {
                 "type": "string",
-                "enum": ["connections", "portForwards", "knownHosts", "keychain", "monitor", "logs"]
+                "enum": ["connections", "portForwards", "knownHosts", "keychain", "monitor", "logs"],
+                "description": "Required when target='workbenchTab'; optional sub-tab when target='section' and section='workbench'."
             },
             "settingsSection": {
                 "type": "string",
-                "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "storage", "shortcuts", "experimental", "feedback"]
+                "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "storage", "shortcuts", "experimental", "feedback"],
+                "description": "Optional when target='settings' (defaults to 'general')."
             },
-            "terminalSessionId": { "type": "string" },
-            "profileId": { "type": "string" },
-            "path": { "type": "string" },
+            "terminalSessionId": {
+                "type": "string",
+                "description": "Required when target='terminal'."
+            },
+            "profileId": {
+                "type": "string",
+                "description": "Required when target='sftpPath' or target='hostTool'."
+            },
+            "path": {
+                "type": "string",
+                "description": "Required when target='sftpPath'."
+            },
             "hostTool": {
                 "type": "string",
-                "enum": ["overview", "portForward", "agentSecurity"]
+                "enum": ["overview", "portForward", "agentSecurity"],
+                "description": "Required when target='hostTool'."
             },
-            "agentSessionId": { "type": "string" }
+            "agentSessionId": {
+                "type": "string",
+                "description": "Required when target='agentSession'."
+            }
         }
     })
 }
@@ -182,12 +199,12 @@ pub(crate) fn propose_action_schema() -> Value {
         "additionalProperties": false,
         "required": ["profileId", "name", "kind", "localPort"],
         "properties": {
-            "profileId": { "type": "string" },
-            "name": { "type": "string" },
+            "profileId": { "type": "string", "description": "Target saved SSH profile ID." },
+            "name": { "type": "string", "description": "Display name for the port forward rule." },
             "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
-            "localPort": { "type": "integer" },
-            "remoteHost": { "type": "string" },
-            "remotePort": { "type": "integer" },
+            "localPort": { "type": "integer", "description": "Local bind port (1..=65535)." },
+            "remoteHost": { "type": "string", "description": "Optional when kind='local' or 'remote' (defaults to 127.0.0.1; must be loopback for 'remote'); omit for 'dynamic'." },
+            "remotePort": { "type": "integer", "description": "Required when kind='local' or 'remote' (1..=65535); omit when kind='dynamic'." },
             "autoStart": { "type": "boolean" }
         }
     });
@@ -199,8 +216,8 @@ pub(crate) fn propose_action_schema() -> Value {
             { "required": ["routeId"] }
         ],
         "properties": {
-            "routeId": { "type": "string" },
-            "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
+            "routeId": { "type": "string", "description": "Existing route ID to edit (provide routeId or preset)." },
+            "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS, "description": "Provider preset to add (provide preset or routeId)." },
             "name": { "type": "string" },
             "baseUrl": { "type": "string" },
             "model": { "type": "string" },
@@ -211,20 +228,20 @@ pub(crate) fn propose_action_schema() -> Value {
     // per-kind field constraints and enums are enforced by the oneOf branches and runtime validator.
     let draft_properties = json!({
         "name": { "type": "string" },
-        "host": { "type": "string" },
+        "host": { "type": "string", "description": "Required for connectionProfile." },
         "port": { "type": "integer" },
         "username": { "type": "string" },
         "group": { "type": "string" },
         "tags": { "type": "array", "items": { "type": "string" } },
         "notes": { "type": "string" },
-        "profileId": { "type": "string" },
-        "kind": { "type": "string" },
-        "localPort": { "type": "integer" },
-        "remoteHost": { "type": "string" },
-        "remotePort": { "type": "integer" },
+        "profileId": { "type": "string", "description": "Required for portForward." },
+        "kind": { "type": "string", "description": "Required for portForward ('local' | 'remote' | 'dynamic')." },
+        "localPort": { "type": "integer", "description": "Required for portForward (1..=65535)." },
+        "remoteHost": { "type": "string", "description": "Optional for local/remote portForward (defaults to 127.0.0.1; loopback only for remote)." },
+        "remotePort": { "type": "integer", "description": "Required for portForward when kind='local' or 'remote'; omit for 'dynamic'." },
         "autoStart": { "type": "boolean" },
-        "routeId": { "type": "string" },
-        "preset": { "type": "string" },
+        "routeId": { "type": "string", "description": "For aiProviderRoute: existing route ID to edit (provide routeId or preset)." },
+        "preset": { "type": "string", "description": "For aiProviderRoute: provider preset to add (provide preset or routeId)." },
         "baseUrl": { "type": "string" },
         "model": { "type": "string" },
         "models": { "type": "array", "items": { "type": "object" } }
@@ -256,6 +273,7 @@ pub(crate) fn propose_action_schema() -> Value {
 pub(crate) fn configure_ai_schema() -> Value {
     let catalog_models_schema = json!({
         "type": "array",
+        "description": "Only for action='updateCatalog'. Model overrides to write into ~/.shellspan/models.json.",
         "items": {
             "type": "object",
             "additionalProperties": false,
@@ -284,21 +302,62 @@ pub(crate) fn configure_ai_schema() -> Value {
                     "updateRouteModel",
                     "setDefaultModel",
                     "switchSessionModel"
-                ]
+                ],
+                "description": "Operation to perform: updateCatalog(profile, defaultModel|models), resetCatalog(), updateRouteModel(routeId, modelId, +>=1 property), setDefaultModel(routeId, modelId, scope?, reasoningEffort?), or switchSessionModel(routeId, modelId, reasoningEffort?)."
             },
-            "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
-            "defaultModel": { "type": "string" },
+            "profile": {
+                "type": "string",
+                "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES,
+                "description": "Required when action='updateCatalog'."
+            },
+            "defaultModel": {
+                "type": "string",
+                "description": "Only for action='updateCatalog' (sets catalog default model for profile). Never use for setDefaultModel; use 'modelId' instead."
+            },
             "models": catalog_models_schema,
-            "routeId": { "type": "string" },
-            "modelId": { "type": "string" },
-            "reasoningEffort": { "type": "string" },
-            "scope": { "type": "string", "enum": ["global", "route"] },
-            "displayName": { "type": "string" },
-            "contextWindow": { "type": "integer" },
-            "maxOutputTokens": { "type": "integer" },
-            "requestOutputTokens": { "type": "integer" },
-            "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
-            "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
+            "routeId": {
+                "type": "string",
+                "description": "Required for action='updateRouteModel', 'setDefaultModel' (including scope='global'), and 'switchSessionModel'."
+            },
+            "modelId": {
+                "type": "string",
+                "description": "Required for action='updateRouteModel', 'setDefaultModel', and 'switchSessionModel'."
+            },
+            "reasoningEffort": {
+                "type": "string",
+                "description": "Optional for action='setDefaultModel' or 'switchSessionModel'."
+            },
+            "scope": {
+                "type": "string",
+                "enum": ["global", "route"],
+                "description": "Optional for action='setDefaultModel' (defaults to 'global'). Both 'global' and 'route' require 'routeId' and 'modelId'."
+            },
+            "displayName": {
+                "type": "string",
+                "description": "Optional model property for action='updateRouteModel'."
+            },
+            "contextWindow": {
+                "type": "integer",
+                "description": "Optional model property for action='updateRouteModel'."
+            },
+            "maxOutputTokens": {
+                "type": "integer",
+                "description": "Optional model property for action='updateRouteModel'."
+            },
+            "requestOutputTokens": {
+                "type": "integer",
+                "description": "Optional model property for action='updateRouteModel'."
+            },
+            "toolCalling": {
+                "type": "string",
+                "enum": ["supported", "unsupported", "unknown"],
+                "description": "Optional model property for action='updateRouteModel'."
+            },
+            "imageInput": {
+                "type": "string",
+                "enum": ["supported", "unsupported", "unknown"],
+                "description": "Optional model property for action='updateRouteModel'."
+            }
         }
     })
 }
@@ -311,12 +370,25 @@ pub(crate) fn terminal_schema() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["openProfile", "openLocal", "focus"]
+                "enum": ["openProfile", "openLocal", "focus"],
+                "description": "Terminal action: openProfile(profileId, initialDirectory?), openLocal(), or focus(terminalSessionId)."
             },
-            "profileId": { "type": "string" },
-            "terminalSessionId": { "type": "string" },
-            "initialDirectory": { "type": "string" },
-            "explanation": { "type": "string" }
+            "profileId": {
+                "type": "string",
+                "description": "Required when action='openProfile'."
+            },
+            "terminalSessionId": {
+                "type": "string",
+                "description": "Required when action='focus'."
+            },
+            "initialDirectory": {
+                "type": "string",
+                "description": "Optional initial working directory when action='openProfile'."
+            },
+            "explanation": {
+                "type": "string",
+                "description": "Short human-readable explanation for this terminal action."
+            }
         }
     })
 }
@@ -329,39 +401,70 @@ pub(crate) fn session_schema() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "open", "sendPrompt", "status", "wait", "readResult", "stop"]
+                "enum": ["create", "open", "sendPrompt", "status", "wait", "readResult", "stop"],
+                "description": "Session action: create(title?, prompt?, profileId?, terminalSessionId?, autoStart?, focusNewSession?), open(targetSessionId), sendPrompt(targetSessionId, prompt), status(targetSessionId|targetSessionIds), wait(targetSessionId|targetSessionIds, waitMode?, timeoutMs?), readResult(targetSessionId, maxResultBytes?), or stop(targetSessionId)."
             },
-            "title": { "type": "string" },
-            "prompt": { "type": "string" },
-            "profileId": { "type": "string" },
-            "terminalSessionId": { "type": "string" },
-            "targetSessionId": { "type": "string" },
+            "title": {
+                "type": "string",
+                "description": "Optional session title when action='create'."
+            },
+            "prompt": {
+                "type": "string",
+                "description": "Required when action='sendPrompt'; optional initial prompt when action='create'."
+            },
+            "profileId": {
+                "type": "string",
+                "description": "Optional saved SSH profile ID to bind when action='create'."
+            },
+            "terminalSessionId": {
+                "type": "string",
+                "description": "Optional terminal session ID to bind when action='create'."
+            },
+            "targetSessionId": {
+                "type": "string",
+                "description": "Required for action='open', 'sendPrompt', 'readResult', and 'stop'; accepted for 'status' and 'wait' (alternative to targetSessionIds)."
+            },
             "targetSessionIds": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": MAX_WATCHED_SESSIONS,
-                "items": { "type": "string" }
+                "items": { "type": "string" },
+                "description": "For action='status' or 'wait': one or more session IDs (alternative to targetSessionId)."
             },
             "waitMode": {
                 "type": "string",
                 "enum": ["any", "all"],
-                "default": "any"
+                "default": "any",
+                "description": "Optional when action='wait' (defaults to 'any')."
             },
             "timeoutMs": {
                 "type": "integer",
                 "minimum": MIN_WAIT_TIMEOUT_MS,
                 "maximum": MAX_WAIT_TIMEOUT_MS,
-                "default": DEFAULT_WAIT_TIMEOUT_MS
+                "default": DEFAULT_WAIT_TIMEOUT_MS,
+                "description": "Optional timeout in milliseconds when action='wait'."
             },
             "maxResultBytes": {
                 "type": "integer",
                 "minimum": MIN_READ_RESULT_BYTES,
                 "maximum": MAX_READ_RESULT_BYTES,
-                "default": DEFAULT_READ_RESULT_BYTES
+                "default": DEFAULT_READ_RESULT_BYTES,
+                "description": "Optional result byte cap when action='readResult'."
             },
-            "autoStart": { "type": "boolean", "default": true },
-            "focusNewSession": { "type": "boolean", "default": false },
-            "explanation": { "type": "string" }
+            "autoStart": {
+                "type": "boolean",
+                "default": true,
+                "description": "Optional when action='create' (auto-runs initial prompt when permitted)."
+            },
+            "focusNewSession": {
+                "type": "boolean",
+                "default": false,
+                "description": "Optional when action='create' (true focuses the newly created session)."
+            },
+            "explanation": {
+                "type": "string",
+                "description": "Short human-readable explanation for this session action."
+            }
         }
     })
 }
@@ -1901,6 +2004,63 @@ fn validate_allowed(value: &str, allowed: &[&str], field: &str) -> Result<(), St
     }
 }
 
+fn format_missing_fields_error(context: &str, missing: &[&str], hint: Option<&str>) -> String {
+    let fields = missing
+        .iter()
+        .map(|field| format!("'{field}'"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    match hint {
+        Some(hint) => format!("{context} requires {fields} ({hint})"),
+        None => format!("{context} requires {fields}"),
+    }
+}
+
+fn require_configure_ai_route_and_model(
+    action: &str,
+    args: &AppConfigureAiArguments,
+) -> Result<(String, String), String> {
+    let route_id = args
+        .route_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let model_id = args
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let mut missing = Vec::new();
+    if route_id.is_none() {
+        missing.push("routeId");
+    }
+    if model_id.is_none() {
+        missing.push("modelId");
+    }
+    if !missing.is_empty() {
+        let hint = if model_id.is_none()
+            && args
+                .default_model
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|v| !v.is_empty())
+        {
+            Some("use 'modelId', not 'defaultModel'; 'defaultModel' is only for updateCatalog")
+        } else {
+            None
+        };
+        return Err(format_missing_fields_error(
+            &format!("app_configure_ai {action}"),
+            &missing,
+            hint,
+        ));
+    }
+    Ok((
+        route_id.unwrap().to_string(),
+        model_id.unwrap().to_string(),
+    ))
+}
+
 fn execute_navigate(
     call_id: &str,
     arguments: Value,
@@ -2016,13 +2176,23 @@ fn execute_navigate(
             )
         }
         "sftpPath" => {
-            let profile_id = args
-                .profile_id
-                .ok_or("app_navigate target 'sftpPath' requires 'profileId'")?;
+            let mut missing = Vec::new();
+            if args.profile_id.is_none() {
+                missing.push("profileId");
+            }
+            if args.path.is_none() {
+                missing.push("path");
+            }
+            if !missing.is_empty() {
+                return Err(format_missing_fields_error(
+                    "app_navigate target 'sftpPath'",
+                    &missing,
+                    None,
+                ));
+            }
+            let profile_id = args.profile_id.unwrap();
+            let path = args.path.unwrap();
             super::session::validate_identifier(&profile_id, "profileId")?;
-            let path = args
-                .path
-                .ok_or("app_navigate target 'sftpPath' requires 'path'")?;
             if path.trim().is_empty() || path.len() > MAX_PATH_BYTES || path.contains('\0') {
                 return Err("Invalid SFTP path".into());
             }
@@ -2044,13 +2214,23 @@ fn execute_navigate(
             )
         }
         "hostTool" => {
-            let profile_id = args
-                .profile_id
-                .ok_or("app_navigate target 'hostTool' requires 'profileId'")?;
+            let mut missing = Vec::new();
+            if args.profile_id.is_none() {
+                missing.push("profileId");
+            }
+            if args.host_tool.is_none() {
+                missing.push("hostTool");
+            }
+            if !missing.is_empty() {
+                return Err(format_missing_fields_error(
+                    "app_navigate target 'hostTool'",
+                    &missing,
+                    None,
+                ));
+            }
+            let profile_id = args.profile_id.unwrap();
+            let tool = args.host_tool.unwrap();
             super::session::validate_identifier(&profile_id, "profileId")?;
-            let tool = args
-                .host_tool
-                .ok_or("app_navigate target 'hostTool' requires 'hostTool'")?;
             validate_allowed(
                 &tool,
                 &["overview", "portForward", "agentSecurity"],
@@ -2707,24 +2887,14 @@ fn execute_configure_ai(
             })
         }
         "updateRouteModel" => {
-            let route_id = args
-                .route_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or("app_configure_ai updateRouteModel requires 'routeId'")?;
-            super::session::validate_identifier(route_id, "routeId")?;
-            ensure_secret_free("routeId", route_id)?;
-            let model_id = args
-                .model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or("app_configure_ai updateRouteModel requires 'modelId'")?;
+            let (route_id, model_id) =
+                require_configure_ai_route_and_model("updateRouteModel", &args)?;
+            super::session::validate_identifier(&route_id, "routeId")?;
+            ensure_secret_free("routeId", &route_id)?;
             if model_id.len() > 256 {
                 return Err("app_configure_ai modelId must be 1..=256 bytes".into());
             }
-            ensure_secret_free("modelId", model_id)?;
+            ensure_secret_free("modelId", &model_id)?;
             let display_name = match args.display_name {
                 Some(raw) => {
                     let trimmed = raw.trim().to_string();
@@ -2762,7 +2932,7 @@ fn execute_configure_ai(
                 );
             }
             let (before, after) =
-                inspector.update_route_model(ctx.session_id, route_id, model_id, &patch)?;
+                inspector.update_route_model(ctx.session_id, &route_id, &model_id, &patch)?;
             Ok(AppControlExecution {
                 summary: format!(
                     "Updated model '{}' on route '{}' (context {} -> {}, maxOutput {} -> {})",
@@ -2795,24 +2965,14 @@ fn execute_configure_ai(
             })
         }
         "setDefaultModel" => {
-            let route_id = args
-                .route_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or("app_configure_ai setDefaultModel requires 'routeId'")?;
-            super::session::validate_identifier(route_id, "routeId")?;
-            ensure_secret_free("routeId", route_id)?;
-            let model_id = args
-                .model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or("app_configure_ai setDefaultModel requires 'modelId'")?;
+            let (route_id, model_id) =
+                require_configure_ai_route_and_model("setDefaultModel", &args)?;
+            super::session::validate_identifier(&route_id, "routeId")?;
+            ensure_secret_free("routeId", &route_id)?;
             if model_id.len() > 256 {
                 return Err("app_configure_ai modelId must be 1..=256 bytes".into());
             }
-            ensure_secret_free("modelId", model_id)?;
+            ensure_secret_free("modelId", &model_id)?;
             let scope = args.scope.as_deref().unwrap_or("global");
             validate_allowed(scope, &["global", "route"], "scope")?;
             let reasoning_effort = args
@@ -2825,8 +2985,8 @@ fn execute_configure_ai(
                 ensure_secret_free("reasoningEffort", effort)?;
             }
             let selection = inspector.set_default_model(
-                route_id,
-                model_id,
+                &route_id,
+                &model_id,
                 reasoning_effort,
                 scope == "global",
             )?;
@@ -2844,24 +3004,14 @@ fn execute_configure_ai(
             })
         }
         "switchSessionModel" => {
-            let route_id = args
-                .route_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or("app_configure_ai switchSessionModel requires 'routeId'")?;
-            super::session::validate_identifier(route_id, "routeId")?;
-            ensure_secret_free("routeId", route_id)?;
-            let model_id = args
-                .model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or("app_configure_ai switchSessionModel requires 'modelId'")?;
+            let (route_id, model_id) =
+                require_configure_ai_route_and_model("switchSessionModel", &args)?;
+            super::session::validate_identifier(&route_id, "routeId")?;
+            ensure_secret_free("routeId", &route_id)?;
             if model_id.len() > 256 {
                 return Err("app_configure_ai modelId must be 1..=256 bytes".into());
             }
-            ensure_secret_free("modelId", model_id)?;
+            ensure_secret_free("modelId", &model_id)?;
             let reasoning_effort = args
                 .reasoning_effort
                 .as_deref()
@@ -2873,8 +3023,8 @@ fn execute_configure_ai(
             }
             let selection = inspector.switch_session_model(
                 ctx.session_id,
-                route_id,
-                model_id,
+                &route_id,
+                &model_id,
                 reasoning_effort,
             )?;
             Ok(AppControlExecution {
@@ -3191,9 +3341,21 @@ fn execute_session(
                         .into(),
                 );
             }
-            let target_session_id = args
-                .target_session_id
-                .ok_or("app_session action 'sendPrompt' requires 'targetSessionId'")?;
+            let mut missing = Vec::new();
+            if args.target_session_id.is_none() {
+                missing.push("targetSessionId");
+            }
+            if args.prompt.is_none() {
+                missing.push("prompt");
+            }
+            if !missing.is_empty() {
+                return Err(format_missing_fields_error(
+                    "app_session action 'sendPrompt'",
+                    &missing,
+                    None,
+                ));
+            }
+            let target_session_id = args.target_session_id.unwrap();
             super::session::validate_identifier(&target_session_id, "targetSessionId")?;
             if target_session_id == ctx.session_id {
                 return Err(
@@ -3201,11 +3363,7 @@ fn execute_session(
                         .into(),
                 );
             }
-            let prompt = args
-                .prompt
-                .ok_or("app_session action 'sendPrompt' requires 'prompt'")?
-                .trim()
-                .to_string();
+            let prompt = args.prompt.unwrap().trim().to_string();
             if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
                 return Err("app_session prompt must be 1..=8192 bytes".into());
             }
@@ -5482,5 +5640,185 @@ mod tests {
         assert_eq!(result.modified_files, vec!["src/app.ts".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_action_app_tool_schemas_document_conditional_parameters() {
+        let tools = crate::agent_runtime::model_tools::default_model_tools();
+        let find_tool = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"))
+        };
+
+        let configure = find_tool(APP_CONFIGURE_AI_TOOL);
+        assert!(configure.description.contains("setDefaultModel(routeId, modelId"));
+        for field in ["action", "profile", "defaultModel", "routeId", "modelId", "scope"] {
+            assert!(
+                configure.input_schema["properties"][field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "app_configure_ai.{field} should have a description"
+            );
+        }
+        assert!(configure.input_schema["properties"]["defaultModel"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("Never use for setDefaultModel"));
+        for keyword in ["anyOf", "oneOf", "allOf"] {
+            assert!(
+                configure.input_schema.get(keyword).is_none(),
+                "app_configure_ai should stay flat without top-level {keyword}"
+            );
+        }
+
+        let navigate = find_tool(APP_NAVIGATE_TOOL);
+        for field in [
+            "target",
+            "section",
+            "workbenchTab",
+            "settingsSection",
+            "terminalSessionId",
+            "profileId",
+            "path",
+            "hostTool",
+            "agentSessionId",
+        ] {
+            assert!(
+                navigate.input_schema["properties"][field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "app_navigate.{field} should have a description"
+            );
+        }
+
+        let terminal = find_tool(APP_TERMINAL_TOOL);
+        for field in ["action", "profileId", "terminalSessionId", "initialDirectory"] {
+            assert!(
+                terminal.input_schema["properties"][field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "app_terminal.{field} should have a description"
+            );
+        }
+
+        let session = find_tool(APP_SESSION_TOOL);
+        for field in [
+            "action",
+            "prompt",
+            "targetSessionId",
+            "targetSessionIds",
+            "waitMode",
+            "timeoutMs",
+            "maxResultBytes",
+        ] {
+            assert!(
+                session.input_schema["properties"][field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "app_session.{field} should have a description"
+            );
+        }
+
+        let propose = find_tool(APP_PROPOSE_ACTION_TOOL);
+        assert!(propose.input_schema["properties"]["draft"]["properties"]["remotePort"]
+            ["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("Required") && d.contains("dynamic")));
+    }
+
+    #[test]
+    fn multi_required_app_actions_aggregate_missing_field_errors() {
+        let store = AgentSessionStore::default();
+        let inspector = MockInspector {
+            profiles: Vec::new(),
+            terminals: Vec::new(),
+            forwards: Vec::new(),
+        };
+
+        // Reproduces the setDefaultModel pitfall: passing defaultModel without routeId/modelId
+        // reports both missing fields AND clarifies modelId vs defaultModel in a single turn.
+        let set_default_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-1", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "setDefaultModel",
+                "scope": "global",
+                "defaultModel": "MiniMax-M4"
+            }),
+        )
+        .err()
+        .expect("missing routeId and modelId must fail");
+        assert!(set_default_err.contains("'routeId' and 'modelId'"));
+        assert!(set_default_err.contains("use 'modelId', not 'defaultModel'"));
+
+        // Single missing field preserves concise phrasing (with hint when defaultModel was passed).
+        let set_default_model_only = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-2", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "setDefaultModel",
+                "routeId": "route-1",
+                "defaultModel": "MiniMax-M4"
+            }),
+        )
+        .err()
+        .expect("missing modelId must fail");
+        assert!(set_default_model_only.contains("requires 'modelId'"));
+        assert!(set_default_model_only.contains("use 'modelId', not 'defaultModel'"));
+
+        // updateRouteModel & switchSessionModel also aggregate missing routeId and modelId.
+        for action in ["updateRouteModel", "switchSessionModel"] {
+            let err = execute_app_control_tool(
+                call_ctx(&store, false, "call-cfg-3", 0, Some(&inspector), None),
+                APP_CONFIGURE_AI_TOOL,
+                json!({ "action": action }),
+            )
+            .err()
+            .expect("missing routeId and modelId must fail");
+            assert_eq!(
+                err,
+                format!("app_configure_ai {action} requires 'routeId' and 'modelId'")
+            );
+        }
+
+        // app_navigate sftpPath and hostTool aggregate missing pairs.
+        let sftp_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-nav-1", 0, None, None),
+            APP_NAVIGATE_TOOL,
+            json!({ "target": "sftpPath" }),
+        )
+        .err()
+        .expect("missing profileId and path must fail");
+        assert_eq!(
+            sftp_err,
+            "app_navigate target 'sftpPath' requires 'profileId' and 'path'"
+        );
+
+        let host_tool_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-nav-2", 0, None, None),
+            APP_NAVIGATE_TOOL,
+            json!({ "target": "hostTool" }),
+        )
+        .err()
+        .expect("missing profileId and hostTool must fail");
+        assert_eq!(
+            host_tool_err,
+            "app_navigate target 'hostTool' requires 'profileId' and 'hostTool'"
+        );
+
+        // app_session sendPrompt aggregates missing targetSessionId and prompt.
+        let send_prompt_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-sess-1", 0, None, None),
+            APP_SESSION_TOOL,
+            json!({ "action": "sendPrompt", "explanation": "Forward task" }),
+        )
+        .err()
+        .expect("missing targetSessionId and prompt must fail");
+        assert_eq!(
+            send_prompt_err,
+            "app_session action 'sendPrompt' requires 'targetSessionId' and 'prompt'"
+        );
     }
 }

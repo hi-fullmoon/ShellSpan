@@ -103,20 +103,24 @@ pub(crate) fn record_host_facts_schema() -> Value {
                     "properties": {
                         "key": {
                             "type": "string",
-                            "enum": ALLOWED_FACT_KEYS
+                            "enum": ALLOWED_FACT_KEYS,
+                            "description": "Fact category key."
                         },
                         "qualifier": {
                             "type": "string",
-                            "maxLength": MAX_QUALIFIER_CHARS
+                            "maxLength": MAX_QUALIFIER_CHARS,
+                            "description": "Optional sub-key (e.g., service name or app identifier)."
                         },
                         "value": {
                             "type": "string",
-                            "maxLength": MAX_FACT_VALUE_CHARS
+                            "maxLength": MAX_FACT_VALUE_CHARS,
+                            "description": "Required when action='upsert'; omit when action='remove'."
                         },
                         "action": {
                             "type": "string",
                             "enum": ["upsert", "remove"],
-                            "default": "upsert"
+                            "default": "upsert",
+                            "description": "Use 'upsert' (requires 'value') to record/update, or 'remove' to delete an auto-recorded fact."
                         }
                     }
                 }
@@ -133,11 +137,13 @@ pub(crate) fn propose_memory_schema() -> Value {
         "properties": {
             "mode": {
                 "type": "string",
-                "enum": ["create", "update", "delete"]
+                "enum": ["create", "update", "delete"],
+                "description": "Operation: create(content), update(targetMemoryId, content), or delete(targetMemoryId)."
             },
             "scope": {
                 "type": "string",
-                "enum": ["user", "profile"]
+                "enum": ["user", "profile"],
+                "description": "Target memory scope ('user' global or 'profile' current saved SSH host)."
             },
             "kind": {
                 "type": "string",
@@ -145,16 +151,19 @@ pub(crate) fn propose_memory_schema() -> Value {
             },
             "targetMemoryId": {
                 "type": "string",
-                "maxLength": 64
+                "maxLength": 64,
+                "description": "Required when mode='update' or mode='delete'; omit when mode='create'."
             },
             "content": {
                 "type": "string",
-                "maxLength": MAX_MEMORY_CONTENT_CHARS
+                "maxLength": MAX_MEMORY_CONTENT_CHARS,
+                "description": "Required when mode='create' or mode='update'; omit when mode='delete'."
             },
             "reason": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": MAX_REASON_CHARS
+                "maxLength": MAX_REASON_CHARS,
+                "description": "Short reason why this memory change is helpful."
             }
         }
     })
@@ -740,6 +749,18 @@ fn execute_propose_memory(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty());
+
+    if mode == "update" {
+        let has_content = obj
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty());
+        if target_memory_id.is_none() && !has_content {
+            return Err(
+                "propose_memory mode='update' requires 'targetMemoryId' and 'content'".into(),
+            );
+        }
+    }
 
     let content = match mode {
         "create" | "update" => normalize_single_line(
@@ -1537,5 +1558,49 @@ mod tests {
             .search_agent_session_digests("nginx", Some("prof-prod"), None, 5)
             .unwrap();
         assert!(after.is_empty());
+    }
+
+    #[test]
+    fn memory_tool_schemas_document_conditional_fields_and_aggregate_update_errors() {
+        let facts_schema = record_host_facts_schema();
+        let fact_props = &facts_schema["properties"]["facts"]["items"]["properties"];
+        for field in ["key", "qualifier", "value", "action"] {
+            assert!(
+                fact_props[field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "record_host_facts.{field} should have a description"
+            );
+        }
+
+        let propose_schema = propose_memory_schema();
+        for field in ["mode", "targetMemoryId", "content"] {
+            assert!(
+                propose_schema["properties"][field]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "propose_memory.{field} should have a description"
+            );
+        }
+
+        let (_dir, db, target) = sample_db_with_profile();
+        let err = execute_memory_tool(
+            &db,
+            "sess-1",
+            &target,
+            PROPOSE_MEMORY_TOOL,
+            json!({
+                "mode": "update",
+                "scope": "user",
+                "kind": "preference",
+                "reason": "Refine existing rule"
+            }),
+        )
+        .err()
+        .expect("update without targetMemoryId and content must fail");
+        assert_eq!(
+            err,
+            "propose_memory mode='update' requires 'targetMemoryId' and 'content'"
+        );
     }
 }
