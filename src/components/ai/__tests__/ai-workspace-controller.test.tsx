@@ -4479,7 +4479,8 @@ describe('Queue mutation controller', () => {
       const notice = await screen.findByRole('status', { name: t('agent.availability.title') });
       expect(notice).toHaveTextContent(t('agent.availability.terminalDisconnectedActive'));
       expect(notice).not.toHaveTextContent(t('agent.availability.terminalDisconnected'));
-      expect(notice.className).toContain('text-app-warning');
+      expect(notice).toHaveAttribute('data-variant', 'warning');
+      expect(notice.className).toContain('*:[svg]:text-app-warning');
       expect(within(notice).queryByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeNull();
 
       // First click fails to stop: button must recover from Stopping… so the user can retry.

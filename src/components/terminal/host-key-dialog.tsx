@@ -143,21 +143,12 @@ export const HostKeyDialog: React.FC<HostKeyDialogProps> = ({
         <CompactAlertDialogBody className="pt-1">
           <div
             data-host-key-details
-            className={cn(
-              'overflow-hidden rounded-lg border',
-              display.mismatch
-                ? 'border-destructive/25 bg-destructive/[0.04]'
-                : 'border-app-border/80 bg-app-surface-muted/45',
-            )}
+            className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface-muted/45"
           >
             <div
               className={cn(
                 'flex items-baseline justify-between gap-3 px-3 py-2',
-                parsedFingerprint && (
-                  display.mismatch
-                    ? 'border-b border-destructive/15'
-                    : 'border-b border-app-border/60'
-                ),
+                parsedFingerprint && 'border-b border-app-border/60',
               )}
             >
               <span className="shrink-0 text-xs text-muted-foreground">

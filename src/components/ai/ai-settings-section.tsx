@@ -666,7 +666,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             </SettingRow>
             {catalogLoadError && (
               <div className="px-4 pb-3">
-                <Alert variant="destructiveSubtle" size="sm" className="border-transparent">
+                <Alert variant="destructiveSubtle" size="sm">
                   <CircleAlertIcon aria-hidden="true" />
                   <AlertTitle>{t('settings.ai.catalogOverridesLoadErrorTitle')}</AlertTitle>
                   <AlertDescription className="wrap-anywhere">

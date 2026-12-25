@@ -19,7 +19,8 @@ it.each(['zh-CN', 'en-US'] as const)('uses a neutral queue failure surface in %s
   expect(notice).toHaveTextContent(t('ai.workspace.queue.failure'));
   expect(notice.querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');
   rerender(<AiQueueNotice conflict error={null} />);
-  expect(notice).toHaveClass('bg-app-warning/10', 'border-app-warning/40');
+  expect(notice).toHaveAttribute('data-variant', 'warning');
+  expect(notice).toHaveClass('bg-card', 'border-border', '*:[svg]:text-app-warning');
   expect(notice).not.toHaveClass('ai-queue-failure-notice');
 });
 
@@ -35,12 +36,15 @@ it.each(['zh-CN', 'en-US'] as const)('keeps informational and warning callouts c
   expect(notices).toHaveLength(3);
   for (const notice of notices) {
     expect(notice).toHaveAttribute('data-size', 'sm');
-    expect(notice).toHaveClass('has-[>svg]:gap-x-1');
+    expect(notice).toHaveClass('has-[>svg]:gap-x-1', 'bg-card', 'border-border');
     expect(notice.querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');
   }
   for (const key of ['ai.workspace.skills.stale', 'agent.permission.fullAccessActive'] as const) {
-    expect(screen.getByText(t(key)).closest('[data-slot="alert"]')).toHaveClass('bg-app-warning/10', 'border-app-warning/40');
+    const alert = screen.getByText(t(key)).closest('[data-slot="alert"]');
+    expect(alert).toHaveAttribute('data-variant', 'warning');
+    expect(alert).toHaveClass('*:[svg]:text-app-warning');
   }
-  expect(screen.getByText(t('ai.workspace.tool.trashRecovery')).closest('[data-slot="alert"]'))
-    .toHaveClass('bg-primary/10', 'border-primary/30');
+  const trashAlert = screen.getByText(t('ai.workspace.tool.trashRecovery')).closest('[data-slot="alert"]');
+  expect(trashAlert).toHaveAttribute('data-variant', 'info');
+  expect(trashAlert).toHaveClass('*:[svg]:text-primary');
 });

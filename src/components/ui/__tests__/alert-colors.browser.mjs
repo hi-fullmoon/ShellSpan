@@ -18,7 +18,7 @@ try {
     ReactDOM.createRoot(host).render(h('div', { className: 'flex flex-col gap-3' },
       ...[
         ['info', InfoIcon, 'primary', 'foreground'],
-        ['warning', TriangleAlertIcon, 'app-warning', 'app-warning'],
+        ['warning', TriangleAlertIcon, 'app-warning', 'foreground'],
         ['destructive', CircleAlertIcon, 'destructive', 'destructive'],
         ['destructiveSubtle', CircleAlertIcon, 'destructive', 'foreground'],
       ].flatMap(([variant, Icon, token, textToken]) => ['default', 'sm', 'xs'].map(size =>

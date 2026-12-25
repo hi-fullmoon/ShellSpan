@@ -112,7 +112,8 @@ describe('SandboxSyncDialog', () => {
     const alerts = screen.getByRole('dialog').querySelectorAll('[data-slot="alert"]');
     expect(alerts).toHaveLength(2);
     alerts.forEach((alert) => {
-      expect(alert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+      expect(alert).toHaveAttribute('data-variant', 'destructiveSubtle');
+      expect(alert).toHaveClass('border-border', 'bg-card');
     });
   });
 

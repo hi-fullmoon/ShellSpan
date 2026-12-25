@@ -42,7 +42,8 @@ it.each([
   const notice = screen.getByRole('note');
   expect(notice).toHaveAttribute('data-slot', 'alert');
   expect(notice).toHaveAttribute('data-size', 'sm');
-  expect(notice).toHaveClass('bg-primary/10', 'border-primary/30');
+  expect(notice).toHaveAttribute('data-variant', 'info');
+  expect(notice).toHaveClass('bg-card', 'border-border', '*:[svg]:text-primary');
   expect(notice.querySelector('[data-slot="alert-description"]')).toHaveTextContent(hint);
   const icon = notice.querySelector(':scope > svg');
   expect(icon).toHaveAttribute('aria-hidden', 'true');

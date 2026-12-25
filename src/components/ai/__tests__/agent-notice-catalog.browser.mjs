@@ -133,10 +133,11 @@ try {
               if (!element.classList.contains('group/alert')) return null;
               const icon = element.querySelector(':scope > svg');
               const description = element.querySelector('[data-slot="alert-description"]');
-              const tone = element.classList.contains('bg-primary/10') ? 'info'
-                : element.classList.contains('bg-app-warning/10') ? 'warning'
-                  : element.classList.contains('bg-destructive/5') ? 'error'
-                    : element.classList.contains('ai-queue-failure-notice') ? 'neutral' : null;
+              const tone = element.classList.contains('ai-queue-failure-notice') ? 'neutral'
+                : element.dataset.variant === 'info' ? 'info'
+                  : element.dataset.variant === 'warning' ? 'warning'
+                    : element.dataset.variant === 'destructiveSubtle' || element.dataset.variant === 'destructive' ? 'error'
+                      : null;
               const { fontSize, textWrap } = getComputedStyle(description);
               return { size: element.dataset.size, tone, iconSize: icon.getBoundingClientRect().width, fontSize, textWrap };
             });

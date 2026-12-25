@@ -171,12 +171,13 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
     expect(conflictAlert).toBeInTheDocument();
+    expect(conflictAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
     expect(conflictAlert).toHaveClass(
       'rounded-none',
       'border-0',
       'border-b-[0.5px]',
-      'border-destructive/20',
-      'bg-destructive/[0.06]',
+      'border-border/60',
+      'bg-card',
       'px-4',
       'py-1.5',
     );
@@ -236,12 +237,13 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
     expect(conflictAlert).toBeInTheDocument();
+    expect(conflictAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
     expect(conflictAlert).toHaveClass(
       'rounded-none',
       'border-0',
       'border-b-[0.5px]',
-      'border-destructive/20',
-      'bg-destructive/[0.06]',
+      'border-border/60',
+      'bg-card',
       'px-4',
       'py-1.5',
     );
@@ -464,12 +466,13 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
     expect(conflictAlert).toBeInTheDocument();
+    expect(conflictAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
     expect(conflictAlert).toHaveClass(
       'rounded-none',
       'border-0',
       'border-b-[0.5px]',
-      'border-destructive/20',
-      'bg-destructive/[0.06]',
+      'border-border/60',
+      'bg-card',
       'px-4',
       'py-1.5',
     );

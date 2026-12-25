@@ -10,6 +10,24 @@ describe('Alert compact typography', () => {
     expect(screen.getByRole('alert')).not.toHaveClass('*:[svg]:text-current');
   });
 
+  it.each([
+    ['info', '*:[svg]:text-primary'],
+    ['warning', '*:[svg]:text-app-warning'],
+    ['destructiveSubtle', '*:[svg]:text-destructive'],
+  ] as const)('uses a neutral card surface with semantic icon tint for %s', (variant, iconClass) => {
+    render(
+      <Alert variant={variant}>
+        <InfoIcon aria-hidden="true" />
+        <AlertTitle>提示标题</AlertTitle>
+        <AlertDescription>提示正文</AlertDescription>
+      </Alert>,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('data-variant', variant);
+    expect(alert).toHaveClass('bg-card', 'border-border', 'text-foreground', iconClass);
+    expect(alert).not.toHaveClass('bg-destructive/5', 'bg-app-warning/10', 'bg-primary/10');
+  });
+
   it.each(['default', 'sm', 'xs'] as const)('uses a 4px icon gap at size %s', size => {
     render(<Alert size={size}><InfoIcon /><AlertDescription>操作提示</AlertDescription></Alert>);
     expect(screen.getByRole('alert')).toHaveClass('has-[>svg]:gap-x-1');

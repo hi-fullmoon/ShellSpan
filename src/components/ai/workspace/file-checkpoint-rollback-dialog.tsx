@@ -701,7 +701,7 @@ export function FileCheckpointRollbackDialog({
                         variant="destructiveSubtle"
                         size="sm"
                         data-testid="file-checkpoint-conflict-alert"
-                        className="shrink-0 rounded-none border-0 border-b-[0.5px] border-destructive/20 bg-destructive/[0.06] px-4 py-1.5 *:data-[slot=alert-description]:text-destructive/90 dark:bg-destructive/10"
+                        className="shrink-0 rounded-none border-0 border-b-[0.5px] border-border/60 bg-card px-4 py-1.5"
                       >
                         <AlertTriangleIcon aria-hidden="true" />
                         <AlertDescription>

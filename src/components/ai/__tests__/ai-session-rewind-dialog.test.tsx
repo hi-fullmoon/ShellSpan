@@ -60,7 +60,11 @@ it.each(['zh-CN', 'en-US'] as const)('renders rewind dialog with side-effect ale
   expect(dialog).toHaveTextContent(locale === 'zh-CN' ? '撤回对话' : 'Rewind conversation');
   expect(dialog).toHaveTextContent(locale === 'zh-CN' ? '上下文压缩点' : 'compaction boundary');
   expect(dialog).toHaveTextContent(locale === 'zh-CN' ? '尚未发送的草稿' : 'unsent draft');
-  expect(screen.getByTestId('ai-rewind-side-effects-alert')).toBeInTheDocument();
+  const sideEffectsAlert = screen.getByTestId('ai-rewind-side-effects-alert');
+  expect(sideEffectsAlert).toBeInTheDocument();
+  expect(sideEffectsAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
+  expect(sideEffectsAlert).toHaveClass('bg-card', 'border-border', '*:[svg]:text-destructive');
+  expect(sideEffectsAlert.querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');
 
   // Footer must not add a top border divider per AGENTS.md, and ScrollArea must participate in flex height contraction.
   const footer = dialog.querySelector('[data-slot="dialog-footer"]');

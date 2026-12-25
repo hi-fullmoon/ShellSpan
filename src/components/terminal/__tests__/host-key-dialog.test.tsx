@@ -24,7 +24,8 @@ describe('HostKeyDialog', () => {
     const dialog = screen.getByRole('alertdialog');
     expect(dialog).toHaveClass('max-w-md', 'data-[size=default]:sm:max-w-md');
     expect(dialog.querySelector('[data-slot="alert-dialog-media"]')).toHaveClass('text-destructive');
-    expect(dialog.querySelector('[data-host-key-details]')).toHaveClass('border-destructive/25');
+    expect(dialog.querySelector('[data-host-key-details]')).toHaveClass('border-app-border/80', 'bg-app-surface-muted/45');
+    expect(dialog.querySelector('[data-host-key-details]')).not.toHaveClass('bg-destructive/[0.04]');
     const trustButton = screen.getByRole('button', { name: 'dialog.hostKey.trustAndConnect' });
     expect(trustButton).toHaveClass('bg-destructive', 'h-8');
     expect(screen.getByText('prod.example.com:22')).toBeInTheDocument();

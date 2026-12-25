@@ -122,7 +122,7 @@ try {
     await showContention(true);
     const warning = page.locator('[data-slot="ai-workspace-status-notices"] [role="status"]');
     await warning.waitFor();
-    assert.equal(await warning.evaluate(el => el.classList.contains('text-app-warning')), true);
+    assert.equal(await warning.evaluate(el => el.dataset.variant === 'warning'), true);
     const send = page.locator('.ai-composer-primary');
     assert.equal(await send.isDisabled(), true, 'Contention disables sending before a submission');
     await page.locator('[data-composer-editor]').press('Enter');

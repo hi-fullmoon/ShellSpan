@@ -191,7 +191,8 @@ describe('AgentWorkspaceNoTarget', () => {
 
     const notice = screen.getByRole('status');
     expect(notice).toHaveTextContent(t('agent.availability.terminalDisconnectedActive'));
-    expect(notice.className).toContain('text-app-warning');
+    expect(notice).toHaveAttribute('data-variant', 'warning');
+    expect(notice.className).toContain('*:[svg]:text-app-warning');
     expect(screen.queryByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeNull();
 
     const stopButton = screen.getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') });

@@ -234,7 +234,9 @@ describe('AiSkillProposalSeat', () => {
     await user.click(screen.getByRole('button', { name: 'Save skill' }));
     const errorText = await screen.findByText('SKILL_CONFLICT: changed on disk');
     expect(errorText).toBeVisible();
-    expect(errorText.closest('[data-slot="alert"]')).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    const errorAlert = errorText.closest('[data-slot="alert"]');
+    expect(errorAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
+    expect(errorAlert).toHaveClass('border-border', 'bg-card');
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
@@ -257,7 +259,8 @@ describe('AiSkillProposalSeat', () => {
     const inlineAlert = firstInline.closest('[data-slot="alert"]');
     expect(inlineAlert).not.toBeNull();
     expect(secondInline.closest('[data-slot="alert"]')).toBe(inlineAlert);
-    expect(inlineAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    expect(inlineAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
+    expect(inlineAlert).toHaveClass('border-border', 'bg-card');
 
     await user.click(screen.getByRole('button', { name: 'Edit / Preview' }));
     const dialog = await screen.findByRole('dialog');
@@ -265,7 +268,8 @@ describe('AiSkillProposalSeat', () => {
     expect(dialogScrollArea).toHaveClass('flex', 'min-h-0', 'flex-1', 'flex-col');
     const dialogAlerts = dialog.querySelectorAll('[data-slot="alert"]');
     expect(dialogAlerts).toHaveLength(1);
-    expect(dialogAlerts[0]).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    expect(dialogAlerts[0]).toHaveAttribute('data-variant', 'destructiveSubtle');
+    expect(dialogAlerts[0]).toHaveClass('border-border', 'bg-card');
   });
 
   it('ignores backdrop clicks in the proposal edit dialog while allowing Escape to close', async () => {

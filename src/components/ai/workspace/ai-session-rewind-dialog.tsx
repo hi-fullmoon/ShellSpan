@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
+import { ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, TriangleAlertIcon } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -94,6 +94,7 @@ export function AiSessionRewindDialog({
 
               {!loading && error && (
                 <Alert variant="destructiveSubtle" size="sm">
+                  <CircleAlertIcon aria-hidden="true" />
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
@@ -175,6 +176,7 @@ export function AiSessionRewindDialog({
 
                   {hasSideEffects && (
                     <Alert variant="destructiveSubtle" data-testid="ai-rewind-side-effects-alert">
+                      <TriangleAlertIcon aria-hidden="true" />
                       <AlertTitle>
                         {t('ai.workspace.rewind.sideEffectsTitle', { count: sideEffects.length })}
                       </AlertTitle>

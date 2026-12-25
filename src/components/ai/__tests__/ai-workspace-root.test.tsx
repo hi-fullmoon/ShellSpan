@@ -131,7 +131,8 @@ it('warns and blocks pointer and keyboard submission during terminal contention,
     terminalConflict agentUnavailableReason="Another Agent owns the terminal" />);
   const warning = await screen.findByRole('status', { name: 'Agent is unavailable' });
   expect(warning).toHaveTextContent('Another Agent owns the terminal');
-  expect(warning).toHaveClass('text-app-warning');
+  expect(warning).toHaveAttribute('data-variant', 'warning');
+  expect(warning).toHaveClass('bg-card', 'border-border', '*:[svg]:text-app-warning');
   expect(warning).not.toHaveClass('[&:not(:has(button))>svg]:-translate-y-px');
   const send = container.querySelector<HTMLButtonElement>('.ai-composer-primary')!;
   expect(send).toBeDisabled();
@@ -367,9 +368,13 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(within(notices).queryByText('Preparing the continued conversation…')).toBeNull();
     expect(within(notices).getByText('Connection lost')).toBeVisible();
     expect(within(notices).getByText('Connection lost').closest('[data-slot="alert"]'))
-      .toHaveClass('border-destructive/20', 'bg-destructive/5');
+      .toHaveAttribute('data-variant', 'destructiveSubtle');
+    expect(within(notices).getByText('Connection lost').closest('[data-slot="alert"]'))
+      .toHaveClass('border-border', 'bg-card', '*:[svg]:text-destructive');
     expect(within(notices).getByText('Connect a terminal').closest('[data-slot="alert"]'))
-      .toHaveClass('border-primary/30', 'bg-primary/10');
+      .toHaveAttribute('data-variant', 'info');
+    expect(within(notices).getByText('Connect a terminal').closest('[data-slot="alert"]'))
+      .toHaveClass('border-border', 'bg-card', '*:[svg]:text-primary');
     expect([...notices.querySelectorAll('[data-slot="alert"]')].every((alert) => alert.getAttribute('data-size') === 'sm'))
       .toBe(true);
     for (const notice of notices.querySelectorAll('[data-slot="alert"]')) {
@@ -421,7 +426,8 @@ describe('AiWorkspaceRoot conversation structure', () => {
     );
     const notices = container.querySelector<HTMLElement>('[data-slot="ai-workspace-status-notices"]')!;
     const alert = within(notices).getByRole('status', { name: 'Agent is unavailable' });
-    expect(alert).toHaveClass('border-app-warning/40', 'bg-app-warning/10');
+    expect(alert).toHaveAttribute('data-variant', 'warning');
+    expect(alert).toHaveClass('border-border', 'bg-card', '*:[svg]:text-app-warning');
     expect(within(alert).queryByRole('button', { name: 'Verify and continue' })).toBeNull();
 
     const reconnectButton = within(alert).getByRole('button', { name: 'Reconnect terminal' });
@@ -453,7 +459,8 @@ describe('AiWorkspaceRoot conversation structure', () => {
       />,
     );
     const alert = screen.getByRole('status', { name: 'Agent is unavailable' });
-    expect(alert).toHaveClass('border-app-warning/40', 'bg-app-warning/10');
+    expect(alert).toHaveAttribute('data-variant', 'warning');
+    expect(alert).toHaveClass('border-border', 'bg-card', '*:[svg]:text-app-warning');
     expect(within(alert).queryByRole('button', { name: 'Reconnect terminal' })).toBeNull();
     await user.click(within(alert).getByRole('button', { name: 'Continue in Direct' }));
     expect(onContinueInDirect).toHaveBeenCalledTimes(1);
@@ -805,7 +812,8 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(description).toContainElement(dismiss);
     expect(dismiss).toHaveTextContent('Dismiss error');
     expect(dismiss.querySelector('svg')).toBeNull();
-    expect(operationError).toHaveClass('bg-destructive/5', 'items-center');
+    expect(operationError).toHaveAttribute('data-variant', 'destructiveSubtle');
+    expect(operationError).toHaveClass('bg-card', 'border-border', 'items-center');
     expect(screen.getAllByText('Action failed')[0]).toHaveClass('sr-only');
     expect(screen.getByRole('textbox').textContent).toBe('new input');
 

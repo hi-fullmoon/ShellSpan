@@ -325,7 +325,8 @@ describe('AI workspace workflows', () => {
     const notice = loading.closest('[data-slot="alert"]');
     expect(notice).toHaveAttribute('role', 'status');
     expect(notice).toHaveAttribute('data-size', 'sm');
-    expect(notice).toHaveClass('bg-primary/10', 'border-primary/30');
+    expect(notice).toHaveAttribute('data-variant', 'info');
+    expect(notice).toHaveClass('bg-card', 'border-border', '*:[svg]:text-primary');
     expect(notice?.querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();

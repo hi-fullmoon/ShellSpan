@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CircleAlertIcon, InfoIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -198,11 +199,13 @@ export function WorkbenchInlineApprovalDialog({
             )}
             {!loading && loadError && (
               <Alert variant="destructive" size="sm">
+                <CircleAlertIcon aria-hidden="true" />
                 <AlertDescription>{loadError}</AlertDescription>
               </Alert>
             )}
             {!loading && !loadError && !approval && (
               <Alert variant="info" size="sm">
+                <InfoIcon aria-hidden="true" />
                 <AlertDescription>
                   {t('ai.workbench.orchestration.inlineApprovalNoLongerPending')}
                 </AlertDescription>
