@@ -1488,6 +1488,7 @@ describe('TerminalPane', () => {
     const dialog = await screen.findByRole('alertdialog');
     const tallNotice = dialog.querySelector('[data-terminal-paste-tall-notice]');
     expect(tallNotice).toBeInTheDocument();
+    expect(tallNotice).toHaveAttribute('data-surface', 'soft');
     expect(tallNotice).toHaveTextContent('terminal.pasteWarning.exceedsViewportHeight');
 
     await userEvent.click(screen.getByRole('button', { name: 'common.cancel' }));

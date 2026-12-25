@@ -57,7 +57,7 @@ export function TerminalPastePreview({
         {t(/[\r\n]$/.test(text) ? 'terminal.pasteWarning.trailingNewline' : 'terminal.pasteWarning.noTrailingNewline')}
       </p>
       {exceedsViewportHeight && (
-        <Alert variant="info" size="sm" data-terminal-paste-tall-notice>
+        <Alert variant="info" surface="soft" size="sm" data-terminal-paste-tall-notice>
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
             {t('terminal.pasteWarning.exceedsViewportHeight', { lines: lineCount, rows: terminalRows })}

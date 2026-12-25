@@ -1377,8 +1377,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         }}
       >
         {Boolean(pendingPaste?.targets.length) && (
-          <Alert variant="warning" size="sm">
-            <RadioTowerIcon />
+          <Alert variant="warning" surface="soft" size="sm">
+            <RadioTowerIcon aria-hidden="true" />
             <AlertDescription>
               {t('terminal.broadcast.pasteTargets', { count: (pendingPaste?.targets.length ?? 0) + 1 })}
             </AlertDescription>
