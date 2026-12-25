@@ -172,12 +172,13 @@ describe('AI tool presentation', () => {
     const patchNode = { ...node, name: 'apply_patch', input: { patch: result.stdout }, output: { diff: result.stdout } };
     const { container } = render(<AiToolExpandedContent node={patchNode} />);
     expect(container.querySelector('.ai-diff-block')).toBeNull();
-    expect(container.querySelectorAll('.ai-io-section')).toHaveLength(2);
+    expect(container.querySelector('[data-ai-tool-view="generic"]')).toHaveClass('ai-read-block');
+    expect(container.querySelector('.ai-io-label')).toBeNull();
     expect(container.querySelector('.ai-io-input')).toBeInTheDocument();
     expect(container.querySelector('.ai-io-output pre')?.textContent).toBe(JSON.stringify(patchNode.output, null, 2).slice(0, 64 * 1024) + '\n…');
   });
 
-  it.each(['zh-CN', 'en-US'] as const)('separates input and output into independently scrollable content boxes in %s', async locale => {
+  it.each(['zh-CN', 'en-US'] as const)('renders generic tool input and output in a single card without IN/OUT labels in %s', async locale => {
     useAppStore.setState({ locale });
     await initI18n(locale);
     const execution = spawnSync('git', ['log', '--oneline', '-3'], { encoding: 'utf8' });
@@ -185,53 +186,42 @@ describe('AI tool presentation', () => {
     const { container } = render(<AiToolExpandedContent node={{
       ...node, name: 'git', input: { command: 'git log --oneline -3' }, output: execution.stdout,
     }} />);
-    const sections = [...container.querySelectorAll('.ai-io-section')];
-    expect(sections).toHaveLength(2);
-    expect(sections[0]).toHaveTextContent('git log --oneline -3');
-    expect(sections[1].querySelector('pre')?.textContent).toBe(execution.stdout);
-    expect(sections[0].querySelector('.ai-io-label')).toHaveTextContent(locale === 'zh-CN' ? '输入' : 'IN');
-    expect(sections[1].querySelector('.ai-io-label')).toHaveTextContent(locale === 'zh-CN' ? '输出' : 'OUT');
-    for (const section of sections) {
-      expect(section).toHaveClass('overflow-hidden');
-      expect(section.parentElement).toBe(container.querySelector('.ai-io-card'));
-      const header = section.querySelector('.ai-tool-surface-header');
-      expect(header).toContainElement(section.querySelector('.ai-io-label'));
-      const body = section.querySelector('.ai-tool-content-region');
-      expect(header?.nextElementSibling).toBe(body);
-      expect(body).toContainElement(section.querySelector('pre'));
-      expect(body).toContainElement(section.querySelector('.ai-tool-copy-button'));
-      expect(header?.querySelector('.ai-tool-copy-button')).toBeNull();
-    }
-    expect(container.querySelector('.ai-io-card')).toHaveClass('gap-2');
-    expect(container.querySelector('.ai-io-card')).not.toHaveClass('overflow-hidden');
+    const surface = container.querySelector('[data-ai-tool-view="generic"]');
+    expect(surface).toHaveClass('ai-read-block', 'overflow-hidden');
+    expect(container.querySelector('.ai-io-label')).toBeNull();
+    expect(container.querySelector('.ai-tool-surface-header')).toBeNull();
+    expect(screen.queryByText('IN', { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText('OUT', { exact: true })).not.toBeInTheDocument();
     expect(container.querySelector('.ai-io-input')).toHaveClass('max-h-65');
+    expect(container.querySelector('.ai-io-input')).toHaveTextContent('git log --oneline -3');
     expect(container.querySelector('.ai-io-output')).toHaveClass('max-h-65');
-    expect(container.querySelector('.ai-io-card [data-slot="scroll-area-viewport"]')).toHaveStyle({ overflow: 'scroll' });
+    expect(container.querySelector('.ai-io-output pre')?.textContent).toBe(execution.stdout);
+    expect(container.querySelector('[data-ai-tool-view="generic"] [data-slot="scroll-area-viewport"]')).toHaveStyle({ overflow: 'scroll' });
+    expect(container.querySelectorAll('.ai-tool-copy-button')).toHaveLength(2);
     expect(container.querySelector('.ai-io-divider, [data-slot="separator"]')).not.toBeInTheDocument();
   });
 
-  it('renders only populated generic content boxes while waiting for output or when input is absent', () => {
+  it('renders only populated generic regions while waiting for output or when input is absent', () => {
     const execution = spawnSync('git', ['log', '--oneline', '-3'], { encoding: 'utf8' });
     expect(execution.status).toBe(0);
     const input = { command: 'git log --oneline -3' };
     const { container, rerender } = render(<AiToolExpandedContent node={{
       ...node, name: 'git', input, state: 'running', output: null,
     }} />);
-    expect(container.querySelectorAll('.ai-io-section')).toHaveLength(1);
     expect(container.querySelector('.ai-io-input')).toHaveTextContent(input.command);
     expect(container.querySelector('.ai-io-output')).toBeNull();
+    expect(container.querySelector('.ai-io-label')).toBeNull();
 
     rerender(<AiToolExpandedContent node={{ ...node, name: 'git', input, output: execution.stdout }} />);
-    expect(container.querySelectorAll('.ai-io-section')).toHaveLength(2);
+    expect(container.querySelector('.ai-io-input')).toBeInTheDocument();
     expect(container.querySelector('.ai-io-output pre')?.textContent).toBe(execution.stdout);
 
     rerender(<AiToolExpandedContent node={{ ...node, name: 'git', input: null, output: execution.stdout }} />);
-    expect(container.querySelectorAll('.ai-io-section')).toHaveLength(1);
     expect(container.querySelector('.ai-io-input')).toBeNull();
     expect(container.querySelector('.ai-io-output pre')?.textContent).toBe(execution.stdout);
 
     rerender(<AiToolExpandedContent node={{ ...node, name: 'git', input: null, output: null }} />);
-    expect(container.querySelectorAll('.ai-io-section')).toHaveLength(0);
+    expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
   });
 
   it.each(['read_file', 'search_text'])('shows every real %s result in a capped scrollable body', name => {

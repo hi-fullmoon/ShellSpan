@@ -3179,6 +3179,7 @@ export default {
   'ai.workspace.tool.appInspect.archived': '已归档',
   'ai.workspace.tool.appInspect.aiProvider.default': '默认',
   'ai.workspace.tool.appInspect.aiProvider.modelCount': '{count} 个模型',
+  'ai.workspace.tool.appInspect.aiProvider.modelCountSingle': '1 个模型',
   'ai.workspace.tool.appInspect.aiProvider.configured': '已配置密钥',
   'ai.workspace.tool.appInspect.aiProvider.unconfigured': '未配置密钥',
   'ai.workspace.tool.proposeSkill.saved': '已保存技能',

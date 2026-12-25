@@ -18,8 +18,8 @@ describe('AI style audit translations', () => {
     }
     expect(t('ai.workspace.tool.omittedLines', { count: 12 })).toBe(locale === 'zh-CN' ? '… 省略 12 行 …' : '… 12 lines omitted …');
     expect(t('ai.workspace.tool.omittedResults', { count: 12 })).toBe(locale === 'zh-CN' ? '… 省略 12 条结果 …' : '… 12 results omitted …');
-    expect(t('ai.workspace.tool.inputLabel')).toBe(locale === 'zh-CN' ? '输入' : 'IN');
-    expect(t('ai.workspace.tool.outputLabel')).toBe(locale === 'zh-CN' ? '输出' : 'OUT');
+    expect(t('ai.workspace.tool.inputLabel')).toBe(locale === 'zh-CN' ? '输入' : 'Input');
+    expect(t('ai.workspace.tool.outputLabel')).toBe(locale === 'zh-CN' ? '输出' : 'Output');
     expect(t('ai.workspace.localTarget')).toBe(locale === 'zh-CN' ? '本地' : 'local');
   });
 });

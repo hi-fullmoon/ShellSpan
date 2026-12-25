@@ -652,6 +652,8 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     if (transferSummary) return transferSummary;
     const skillSummary = localizedSkillToolSummary(node);
     if (skillSummary) return skillSummary;
+    const proposeSkillSummary = localizedProposeSkillSummary(node, t);
+    if (proposeSkillSummary) return proposeSkillSummary;
     const mcpSummary = localizedMcpToolSummary(node);
     if (mcpSummary) return mcpSummary;
     const httpProbeSummary = localizedHttpProbeSummary(node, t);
@@ -2951,6 +2953,15 @@ function PlanSurface({ node, compact, showCopyActions, scrollable, showInput, he
   );
 }
 
+function formatGenericInputEntries(input: unknown): ReadonlyArray<readonly [string, string]> | null {
+  const record = asRecord(input);
+  if (!record) return null;
+  const entries = Object.entries(record)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => [key, formatMcpArgValue(value)] as const);
+  return entries.length > 0 ? entries : null;
+}
+
 function IoSurface({ node, showCopyActions, scrollable, showInput = true, headerAction }: {
   node: ToolNode;
   compact: boolean;
@@ -2960,31 +2971,53 @@ function IoSurface({ node, showCopyActions, scrollable, showInput = true, header
   headerAction?: ReactNode;
 }) {
   const { t } = useI18n();
-  const input = bounded(formatToolValue(node.input));
+  const inputEntries = showInput ? formatGenericInputEntries(node.input) : null;
+  const rawInput = showInput && !inputEntries ? bounded(formatToolValue(node.input)) : '';
+  const hasInput = Boolean(inputEntries || rawInput);
   const output = bounded(outputText(node));
+  if (!hasInput && !output && !headerAction) return null;
   return (
-    <div className="ai-io-card my-1 ml-1 flex min-w-0 max-w-[calc(100%-4px)] flex-col gap-2" data-ai-tool-view="generic">
-      {showInput && input && (
-        <AiToolTextSection title={t('ai.workspace.tool.inputLabel')} text={input}
-          copyText={showCopyActions ? formatToolValue(node.input) : undefined}
-          copyLabel={t('ai.workspace.tool.copyInput')} scrollable={scrollable} />
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="generic"
+    >
+      {headerAction && (
+        <ToolSurfaceHeader title={toolTitle(node, classifyAiTool(node.name, node.nativeName), t)}>
+          {headerAction}
+        </ToolSurfaceHeader>
       )}
-      {(output || Boolean(headerAction)) && (
-        <div className="ai-io-section min-w-0 shrink-0 overflow-hidden">
-          {(showInput || showCopyActions || Boolean(headerAction)) && (
-            <ToolSurfaceHeader title={t('ai.workspace.tool.outputLabel')} titleClassName={showInput ? 'ai-io-label' : undefined}>
-              {headerAction}
-            </ToolSurfaceHeader>
-          )}
-          {output && (
-            <AiToolContentRegion text={showCopyActions ? outputText(node) : undefined} label={t('ai.workspace.tool.copyOutput')}>
-              <ToolScrollArea className="ai-io-output max-h-65 min-w-0 max-w-full" scrollable={scrollable}>
-                <pre className={cn(AI_CONTENT_CODE_CLASS, 'ai-io-text whitespace-pre-wrap [overflow-wrap:anywhere]')} data-error={node.state === 'failed' || undefined}>
-                  {output}
-                </pre>
-              </ToolScrollArea>
-            </AiToolContentRegion>
-          )}
+      {inputEntries && (
+        <AiToolContentRegion text={showCopyActions ? formatToolValue(node.input) : undefined} label={t('ai.workspace.tool.copyInput')}>
+          <ToolScrollArea className="ai-io-input max-h-65 min-w-0 max-w-full" scrollable={scrollable} label={t('ai.workspace.tool.inputLabel')}>
+            <div className="flex min-w-0 flex-col gap-1 px-3.5 py-2 font-sans text-xs">
+              {inputEntries.map(([key, value]) => (
+                <div key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="shrink-0 text-muted-foreground">{key}</span>
+                  <span className="ai-io-text min-w-0 whitespace-pre-wrap font-mono text-foreground [overflow-wrap:anywhere]">{bounded(value)}</span>
+                </div>
+              ))}
+            </div>
+          </ToolScrollArea>
+        </AiToolContentRegion>
+      )}
+      {rawInput && (
+        <AiToolContentRegion text={showCopyActions ? formatToolValue(node.input) : undefined} label={t('ai.workspace.tool.copyInput')}>
+          <ToolScrollArea className="ai-io-input max-h-65 min-w-0 max-w-full" scrollable={scrollable} label={t('ai.workspace.tool.inputLabel')}>
+            <pre className={cn(AI_CONTENT_CODE_CLASS, 'ai-io-text whitespace-pre-wrap [overflow-wrap:anywhere]')}>
+              {rawInput}
+            </pre>
+          </ToolScrollArea>
+        </AiToolContentRegion>
+      )}
+      {output && (
+        <div className={cn('min-w-0', hasInput && 'border-t border-border/50')}>
+          <AiToolContentRegion text={showCopyActions ? outputText(node) : undefined} label={t('ai.workspace.tool.copyOutput')}>
+            <ToolScrollArea className="ai-io-output max-h-65 min-w-0 max-w-full" scrollable={scrollable} label={t('ai.workspace.tool.outputLabel')}>
+              <pre className={cn(AI_CONTENT_CODE_CLASS, 'ai-io-text whitespace-pre-wrap [overflow-wrap:anywhere]')} data-error={node.state === 'failed' || undefined}>
+                {output}
+              </pre>
+            </ToolScrollArea>
+          </AiToolContentRegion>
         </div>
       )}
     </div>
@@ -3175,7 +3208,9 @@ function formatAppInspectItem(
       ? item.models.filter((entry) => typeof entry === 'string' && entry.trim().length > 0).length
       : 0;
     if (modelCount > 0) {
-      details.push(t('ai.workspace.tool.appInspect.aiProvider.modelCount', { count: modelCount }));
+      details.push(modelCount === 1
+        ? t('ai.workspace.tool.appInspect.aiProvider.modelCountSingle')
+        : t('ai.workspace.tool.appInspect.aiProvider.modelCount', { count: modelCount }));
     }
     if (typeof item.hasApiKey === 'boolean') {
       details.push(t(item.hasApiKey
@@ -3426,6 +3461,26 @@ function extractProposeSkillPayload(node: ToolNode): ProposeSkillPayload | null 
   const summary = node.summary?.trim() || null;
   if (!status && !name && !path && !note && !summary) return null;
   return { status, name, scope, path, note, summary };
+}
+
+function localizedProposeSkillSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  const payload = extractProposeSkillPayload(node);
+  if (!payload) return null;
+  const statusLabel = payload.status === 'saved'
+    ? t('ai.workspace.tool.proposeSkill.saved')
+    : payload.status === 'revision_requested'
+      ? t('ai.workspace.tool.proposeSkill.revisionRequested')
+      : payload.status === 'cancelled'
+        ? t('ai.workspace.tool.proposeSkill.cancelled')
+        : null;
+  const nameLabel = payload.name ? `/${payload.name}` : null;
+  if (statusLabel && nameLabel) {
+    return `${statusLabel}${t('ai.workspace.turnProcess.separator')}${nameLabel}`;
+  }
+  return nameLabel ?? statusLabel;
 }
 
 function ProposeSkillSurface({

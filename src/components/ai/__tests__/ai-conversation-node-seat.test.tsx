@@ -1095,14 +1095,13 @@ describe('AiConversationNodeList', () => {
 
     await user.click(screen.getByRole('button', { name: 'Tool call: Unknown long payload' }));
     const flow = container.querySelector('[data-ai-node-key="tool:narrow"]') as HTMLElement;
-    const card = flow.querySelector('.ai-io-card') as HTMLElement;
+    const card = flow.querySelector('[data-ai-tool-view="generic"]') as HTMLElement;
     const payload = flow.querySelector('.ai-io-text') as HTMLElement;
     expect(flow).toHaveClass('min-w-0');
-    expect(card).toHaveClass('max-w-[calc(100%-4px)]');
-    const sections = card.querySelectorAll(':scope > .ai-io-section');
-    expect(sections).toHaveLength(2);
-    for (const section of sections) expect(section).toHaveClass('min-w-0', 'overflow-hidden');
+    expect(card).toHaveClass('ai-read-block', 'max-w-[calc(100%-4px)]', 'overflow-hidden');
+    expect(card.querySelector('.ai-io-label')).toBeNull();
     expect(card.querySelector('.ai-io-input')).toHaveClass('max-h-65');
+    expect(card.querySelector('.ai-io-output')).toHaveClass('max-h-65');
     expect(card.querySelector('[data-slot="scroll-area-viewport"]')).toHaveStyle({ overflow: 'scroll' });
     expect(payload).toHaveClass('[overflow-wrap:anywhere]');
 
