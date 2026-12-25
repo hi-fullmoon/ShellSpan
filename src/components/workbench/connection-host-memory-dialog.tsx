@@ -393,7 +393,7 @@ export function ConnectionHostMemoryDialog({
                 ) : (
                   <>
                 {staleEntries.length > 0 && (
-                  <Alert variant="warning" surface="plain" size="sm">
+                  <Alert variant="warning" surface="soft" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{t('connection.memory.staleNotice')}</AlertDescription>
                   </Alert>

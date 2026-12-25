@@ -810,7 +810,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                   className="min-h-20 resize-y"
                 />
                 {looksLikeSensitiveAgentNotes(form.agentNotes) ? (
-                  <Alert variant="destructiveSubtle" size="sm">
+                  <Alert variant="destructiveSubtle" surface="soft" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{t('connection.form.agentNotesSensitiveWarning')}</AlertDescription>
                   </Alert>
