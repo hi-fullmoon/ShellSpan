@@ -89,7 +89,7 @@ function BudgetSettings() {
         if (next[0]) savedDefinition = modelDefinitionForSave(next[0], initialDefinition);
       }}
       onDefaultChange={() => undefined} onDiscover={async () => []}
-      onDeclare={async () => undefined} onReset={() => undefined} />
+      onReset={() => undefined} />
   </main>;
 }
 

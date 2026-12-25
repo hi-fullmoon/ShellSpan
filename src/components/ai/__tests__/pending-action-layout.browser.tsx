@@ -17,7 +17,7 @@ export async function mount(locale: Locale) {
   const catalog = (discovering: boolean) => flushSync(() => root.render(<ProviderModelCatalogEditor
     models={[]} defaultModelId="" inherited={false} canReset disabled={false} discovering={discovering}
     onChange={noop} onDefaultChange={noop} onDiscover={async () => undefined}
-    onDeclare={async () => undefined} onReset={noop} />));
+    onReset={noop} />));
   const confirm = (kind: 'deletion' | 'authorization', progress: number | null) => flushSync(() => {
     const authorization = kind === 'authorization';
     root.render(<ConfirmationDialog open onOpenChange={noop}
