@@ -339,6 +339,20 @@ describe('TerminalPane', () => {
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
     const lightAuraBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
+    const activeIdentityBlock = terminalCss.match(/(?:^|\n)\.agent-terminal-lease-identity-active\s*\{[^}]+\}/)?.[0] ?? '';
+    const pillBlock = terminalCss.match(/(?:^|\n)\.agent-terminal-lease-pill\s*\{[^}]+\}/)?.[0] ?? '';
+    const pillDraggingBlock = terminalCss.match(/(?:^|\n)\.agent-terminal-lease-pill\[data-dragging='true'\]\s*\{[^}]+\}/)?.[0] ?? '';
+    const pillWaveBlock = terminalCss.match(/(?:^|\n)\.agent-terminal-lease-pill:not\(\[data-warning='true'\]\)::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const pillWaveKeyframes = terminalCss.match(/@keyframes\s+terminal-agent-lease-wave\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(activeIdentityBlock).not.toContain('animation:');
+    expect(terminalCss).not.toContain('terminal-agent-badge-pulse');
+    expect(pillBlock).toContain('width: var(--agent-lease-pill-width, fit-content)');
+    expect(pillBlock).toContain('transition: width');
+    expect(pillDraggingBlock).toContain('transition: none');
+    expect(pillWaveBlock).toContain('terminal-agent-lease-wave');
+    expect(pillWaveBlock).toContain('pointer-events: none');
+    expect(pillWaveKeyframes).toContain('background-position: 100% 0');
+    expect(pillWaveKeyframes).toContain('background-position: 0% 0');
     const lightBeforeBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
     const lightAfterBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
     const darkBeforeBlock = terminalCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
@@ -474,6 +488,54 @@ describe('TerminalPane', () => {
     fireEvent.doubleClick(nextPill);
     expect(nextPill.style.left).toBe('');
     expect(nextPill.style.top).toBe('');
+  });
+
+  it('stabilizes floating Agent lease bar width across phase transitions without shrinking back and forth', () => {
+    setAgentLease({ terminalOwned: false });
+    const terminal = makeMockTerminal();
+    render(<TerminalPane activeSession={makeSession()} />);
+
+    const bar = screen.getByTestId('agent-terminal-lease-bar');
+    const pill = bar.firstElementChild as HTMLElement;
+    const widthByLabel: Record<string, number> = {
+      'terminal.agentLease.turnRunning': 310,
+      'terminal.agentLease.commandRunning': 340,
+      'terminal.agentLease.commandTyping': 300,
+      'terminal.agentLease.pressEscAgainTakeover': 390,
+    };
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 784, 30));
+    vi.spyOn(pill, 'getBoundingClientRect').mockImplementation(() => {
+      const label = pill.querySelector('.agent-terminal-lease-description')?.textContent ?? '';
+      return new DOMRect(400, 8, widthByLabel[label] ?? 310, 30);
+    });
+
+    // Transitioning to a wider running label expands and raises the turn watermark.
+    act(() => { setAgentLease({ terminalOwned: true }); });
+    expect(pill.style.getPropertyValue('--agent-lease-pill-width')).toBe('340px');
+
+    // Returning to shorter labels keeps the high-watermark width so the pill does not jitter.
+    act(() => { setAgentLease({ terminalOwned: true, commandPhase: 'typing' }); });
+    expect(pill.style.getPropertyValue('--agent-lease-pill-width')).toBe('340px');
+    act(() => { setAgentLease({ terminalOwned: false }); });
+    expect(pill.style.getPropertyValue('--agent-lease-pill-width')).toBe('340px');
+
+    // A transient Escape confirmation widens temporarily without raising the steady watermark.
+    const firstEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => { terminal.getCustomKeyEventHandlers()[0](firstEscape); });
+    expect(pill.style.getPropertyValue('--agent-lease-pill-width')).toBe('390px');
+    // Once takeover is requested (Escape prompt dismissed), width returns to the steady 340px watermark.
+    act(() => { setAgentLease({ terminalOwned: false, takeoverRequested: true }); });
+    expect(pill.style.getPropertyValue('--agent-lease-pill-width')).toBe('340px');
+
+    // Once the lease clears and restarts, the watermark resets for the new turn.
+    act(() => agentTerminalLeaseState.clear('s1', 'operation-1'));
+    act(() => { setAgentLease({ operationId: 'operation-2', terminalOwned: false }); });
+    const nextBar = screen.getByTestId('agent-terminal-lease-bar');
+    const nextPill = nextBar.firstElementChild as HTMLElement;
+    vi.spyOn(nextBar, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 784, 30));
+    vi.spyOn(nextPill, 'getBoundingClientRect').mockReturnValue(new DOMRect(400, 8, 300, 30));
+    act(() => { setAgentLease({ operationId: 'operation-2', terminalOwned: true, commandPhase: 'typing' }); });
+    expect(nextPill.style.getPropertyValue('--agent-lease-pill-width')).toBe('300px');
   });
 
   it('hides the lease bar and aura when visible commands are idle', () => {

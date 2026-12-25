@@ -136,23 +136,56 @@
   );
 }
 
-@keyframes terminal-agent-badge-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--terminal-agent-glow) 36%, transparent);
+@keyframes terminal-agent-lease-wave {
+  0% {
+    background-position: 100% 0;
   }
 
-  60% {
-    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--terminal-agent-glow) 0%, transparent);
+  72%,
+  100% {
+    background-position: 0% 0;
   }
 }
 
 .agent-terminal-lease-pill {
+  isolation: isolate;
+  width: var(--agent-lease-pill-width, fit-content);
   background-color: color-mix(in srgb, var(--app-surface) 93%, var(--terminal-agent-glow));
   border-color: color-mix(in srgb, var(--terminal-agent-glow) 34%, var(--app-border));
   box-shadow:
     0 6px 18px -6px color-mix(in srgb, var(--terminal-agent-glow) 20%, rgb(15 23 42 / 16%)),
     0 1px 3px 0 rgb(15 23 42 / 8%);
+  transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.agent-terminal-lease-pill[data-dragging='true'] {
+  transition: none;
+}
+
+.agent-terminal-lease-pill > * {
+  position: relative;
+  z-index: 1;
+}
+
+.agent-terminal-lease-pill:not([data-warning='true'])::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: 280% 100%;
+  background-position: 100% 0;
+  background-image: linear-gradient(
+    105deg,
+    transparent 40%,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 12%, transparent) 46%,
+    color-mix(in srgb, var(--terminal-agent-glow) 20%, transparent) 50%,
+    color-mix(in srgb, var(--terminal-agent-glow-secondary) 11%, transparent) 54%,
+    transparent 60%
+  );
+  animation: terminal-agent-lease-wave 2.6s cubic-bezier(0.35, 0, 0.25, 1) infinite;
 }
 
 .agent-terminal-lease-pill[data-warning='true'] {
@@ -171,6 +204,17 @@
     0 0 0 1px color-mix(in srgb, var(--terminal-agent-glow) 12%, transparent);
 }
 
+[data-theme='dark'] .agent-terminal-lease-pill:not([data-warning='true'])::before {
+  background-image: linear-gradient(
+    105deg,
+    transparent 40%,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 14%, transparent) 46%,
+    color-mix(in srgb, var(--terminal-agent-glow) 24%, transparent) 50%,
+    color-mix(in srgb, var(--terminal-agent-glow-secondary) 13%, transparent) 54%,
+    transparent 60%
+  );
+}
+
 [data-theme='dark'] .agent-terminal-lease-pill[data-warning='true'] {
   background-color: color-mix(in srgb, var(--app-surface) 88%, var(--app-warning));
   border-color: color-mix(in srgb, var(--app-warning) 44%, var(--app-border));
@@ -182,7 +226,6 @@
 .agent-terminal-lease-identity-active {
   background-color: color-mix(in srgb, var(--terminal-agent-glow) 16%, transparent);
   color: var(--terminal-agent-glow);
-  animation: terminal-agent-badge-pulse 2.2s ease-in-out infinite;
 }
 
 .agent-terminal-lease-identity-waiting {
@@ -260,8 +303,13 @@
     animation: none;
   }
 
-  .agent-terminal-lease-identity-active {
+  .agent-terminal-lease-pill {
+    transition: none;
+  }
+
+  .agent-terminal-lease-pill:not([data-warning='true'])::before {
     animation: none;
+    opacity: 0;
   }
 }
 
