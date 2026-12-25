@@ -1908,9 +1908,12 @@ export default {
 
   'dialog.hostKeyUnknown.title': '未知主机密钥',
   'dialog.hostKeyUnknown.message': '首次连接到 {host}:{port}，请确认指纹：',
+  'dialog.hostKeyUnknown.description': '首次连接此主机，确认以下指纹后将其加入已知主机列表。',
   'dialog.hostKeyMismatch.title': '主机密钥不匹配',
   'dialog.hostKeyMismatch.message': '{host}:{port} 的主机密钥与 known_hosts 中的记录不匹配。',
+  'dialog.hostKeyMismatch.description': '主机密钥与 known_hosts 记录不匹配，可能是服务器重装或存在中间人攻击风险。',
   'dialog.hostKey.fingerprint': '指纹',
+  'dialog.hostKey.copyFingerprint': '复制指纹',
   'dialog.hostKey.trustAndConnect': '信任并连接',
 
   'dialog.credentialPrompt.title': '请输入密码',

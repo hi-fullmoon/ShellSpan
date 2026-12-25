@@ -1908,9 +1908,12 @@ export default {
 
   'dialog.hostKeyUnknown.title': 'Unknown Host Key',
   'dialog.hostKeyUnknown.message': 'First time connecting to {host}:{port}. Please verify the fingerprint:',
+  'dialog.hostKeyUnknown.description': 'First time connecting to this host. Verify the fingerprint below before adding it to known hosts.',
   'dialog.hostKeyMismatch.title': 'Host Key Mismatch',
   'dialog.hostKeyMismatch.message': 'The host key for {host}:{port} does not match the known_hosts record.',
+  'dialog.hostKeyMismatch.description': 'This host key does not match your known_hosts record. The server may have been reinstalled, or this could be a man-in-the-middle attack.',
   'dialog.hostKey.fingerprint': 'Fingerprint',
+  'dialog.hostKey.copyFingerprint': 'Copy fingerprint',
   'dialog.hostKey.trustAndConnect': 'Trust & Connect',
 
   'dialog.credentialPrompt.title': 'Password Required',

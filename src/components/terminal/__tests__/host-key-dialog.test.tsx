@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { HostKeyDialog } from '../host-key-dialog';
 
@@ -22,9 +22,12 @@ describe('HostKeyDialog', () => {
     );
 
     const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveClass('max-w-md', 'data-[size=default]:sm:max-w-md');
     expect(dialog.querySelector('[data-slot="alert-dialog-media"]')).toHaveClass('text-destructive');
+    expect(dialog.querySelector('[data-host-key-details]')).toHaveClass('border-destructive/25');
     const trustButton = screen.getByRole('button', { name: 'dialog.hostKey.trustAndConnect' });
-    expect(trustButton).toHaveClass('bg-destructive');
+    expect(trustButton).toHaveClass('bg-destructive', 'h-8');
+    expect(screen.getByText('prod.example.com:22')).toBeInTheDocument();
     expect(screen.getByText('SHA256:abc123')).toBeInTheDocument();
 
     fireEvent.click(trustButton);
@@ -45,6 +48,43 @@ describe('HostKeyDialog', () => {
 
     const trustButton = screen.getByRole('button', { name: 'dialog.hostKey.trustAndConnect' });
     expect(trustButton).not.toHaveClass('bg-destructive');
+    expect(trustButton).toHaveClass('h-8');
+    expect(screen.getByText('staging.example.com:22')).toBeInTheDocument();
+  });
+
+  it('separates key algorithm badge from SHA256 digest, supports copying, and focuses the dialog instead of the tooltip copy button', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    render(
+      <HostKeyDialog
+        open
+        onClose={vi.fn()}
+        host="175.178.66.45"
+        port={22}
+        fingerprint="ECDSA SHA256:t9X5SmQA8bJe7C7pq/BpPMBZ7li9SJpqTdE5XvXictY"
+        mismatch={false}
+        onTrust={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('ECDSA')).toBeInTheDocument();
+    expect(screen.getByText('SHA256:t9X5SmQA8bJe7C7pq/BpPMBZ7li9SJpqTdE5XvXictY')).toBeInTheDocument();
+    const copyButton = screen.getByRole('button', { name: 'dialog.hostKey.copyFingerprint' });
+    await waitFor(() => {
+      expect(screen.getByRole('alertdialog')).toHaveFocus();
+    });
+    expect(copyButton).not.toHaveFocus();
+    expect(copyButton).toHaveClass('size-6');
+
+    await act(async () => {
+      fireEvent.click(copyButton);
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'SHA256:t9X5SmQA8bJe7C7pq/BpPMBZ7li9SJpqTdE5XvXictY',
+    );
   });
 
   it('locks actions while trusting is in flight and re-enables after failure', async () => {
