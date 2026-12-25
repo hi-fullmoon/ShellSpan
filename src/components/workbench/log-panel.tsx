@@ -84,7 +84,7 @@ type DateFilterOption = (typeof DATE_FILTER_OPTIONS)[number]['key'];
 
 const LOG_LEVELS = ['INFO', 'WARN', 'ERROR', 'DEBUG'] as const;
 type LogLevel = (typeof LOG_LEVELS)[number];
-const LOG_ACTION_ITEM_CLASS = "[&_svg:not([class*='size-'])]:size-3.5 [&>svg]:translate-y-px [&>svg]:stroke-muted-foreground";
+const LOG_ACTION_ITEM_CLASS = "[&_svg:not([class*='size-'])]:size-3.5 [&>svg]:stroke-muted-foreground";
 const LOG_COLUMNS = 'grid-cols-[8.75rem_4.5rem_minmax(0,1fr)] @min-[760px]:grid-cols-[8.75rem_4.5rem_8rem_minmax(0,1fr)]';
 
 function getDaysDifference(dateString: string, today: Date): number {

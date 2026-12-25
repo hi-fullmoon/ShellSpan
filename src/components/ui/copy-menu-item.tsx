@@ -23,7 +23,7 @@ export function CopyMenuItem({ text, label, errorLabel, disabled, icon: Icon = C
     onClick={() => { void copy(text); }}
   >
     {copied ? <Check /> : <Icon />}
-    <CopyFeedbackLabel copied={copied} label={label} className="relative top-px" />
+    <CopyFeedbackLabel copied={copied} label={label} />
     {children}
   </ContextMenuItem>;
 }

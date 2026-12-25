@@ -20,11 +20,11 @@ describe('copy menu feedback', () => {
     </ContextMenu>);
     const copy = screen.getByRole('menuitem', { name: 'Copy text' });
     const labels = [screen.getByText('Open'), screen.getByText('Copy text').parentElement];
-    for (const label of labels) expect(label).toHaveClass('relative', 'top-px');
+    for (const label of labels) expect(label).not.toHaveClass('top-px');
     await act(async () => { fireEvent.click(copy); });
     expect(copy).toHaveAccessibleName('common.copied');
     expect(screen.getByText('common.copied').parentElement).toBe(labels[1]);
-    expect(labels[1]).toHaveClass('relative', 'top-px');
+    expect(labels[1]).not.toHaveClass('top-px');
     expect(writeText).toHaveBeenCalledExactlyOnceWith('complete text');
     expect(screen.getByRole('menu')).toBeVisible();
   });

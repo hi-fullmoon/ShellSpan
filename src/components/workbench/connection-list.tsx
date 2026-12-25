@@ -111,7 +111,7 @@ const AUTH_METHOD_ICONS: Record<ConnectionProfile['authMethod'], React.ElementTy
   keyboardInteractive: ShieldQuestionMarkIcon,
 };
 const CONNECTION_TRANSFER_MENU_ITEM_CLASS =
-  "[&_svg:not([class*='size-'])]:size-3.5 [&>svg]:translate-y-px [&>svg]:text-muted-foreground";
+  "[&_svg:not([class*='size-'])]:size-3.5 [&>svg]:text-muted-foreground";
 // Keep column changes in the same layout pass as AI-panel resizing while scaling columns on wide screens.
 export const ConnectionCardGrid = ({ children }: { children: React.ReactNode }) => (
   <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3">
@@ -119,8 +119,8 @@ export const ConnectionCardGrid = ({ children }: { children: React.ReactNode }) 
   </div>
 );
 const CONNECTION_MENU_ITEM_CLASS =
-  "gap-1 px-2.5 py-1.5 text-xs [&_svg:not([class*='size-'])]:size-3.5 [&>svg]:self-center [&>svg]:translate-y-px text-app-text focus:text-app-primary [&_svg]:text-muted-foreground focus:[&_svg]:text-app-primary";
-const CONNECTION_MENU_DESTRUCTIVE_ITEM_CLASS = "gap-1 px-2.5 py-1.5 text-xs [&_svg:not([class*='size-'])]:size-3.5 [&>svg]:self-center [&>svg]:translate-y-[0.5px]";
+  "gap-1 px-2.5 py-1.5 text-xs [&_svg:not([class*='size-'])]:size-3.5 [&>svg]:self-center text-app-text focus:text-app-primary [&_svg]:text-muted-foreground focus:[&_svg]:text-app-primary";
+const CONNECTION_MENU_DESTRUCTIVE_ITEM_CLASS = "gap-1 px-2.5 py-1.5 text-xs [&_svg:not([class*='size-'])]:size-3.5 [&>svg]:self-center";
 
 export interface ConnectionListProps {
   profiles: ConnectionProfile[];
@@ -670,46 +670,46 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
             <DropdownMenuGroup>
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleToggleFavorite}>
                 <StarIcon className={profile.favorite ? 'fill-current text-app-warning' : undefined} />
-                <span className="relative top-px">{profile.favorite ? t('workbench.connections.unfavorite') : t('workbench.connections.favorite')}</span>
+                {profile.favorite ? t('workbench.connections.unfavorite') : t('workbench.connections.favorite')}
               </DropdownMenuItem>
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleEdit}>
                 <PencilIcon />
-                <span className="relative top-px">{t('common.edit')}</span>
+                {t('common.edit')}
               </DropdownMenuItem>
               {onOpenAgentSecurity && (
                 <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleOpenAgentSecurity}>
                   <ShieldCheckIcon />
-                  <span className="relative top-px">{t('workbench.connections.agentSecurity')}</span>
+                  {t('workbench.connections.agentSecurity')}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleDuplicate}>
                 <CopyIcon />
-                <span className="relative top-px">{t('common.duplicate')}</span>
+                {t('common.duplicate')}
               </DropdownMenuItem>
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className={CONNECTION_MENU_ITEM_CLASS}>
                   <ClipboardCopyIcon />
-                  <span className="relative top-px">{t('workbench.connections.copyInfo')}</span>
+                  {t('workbench.connections.copyInfo')}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent
                   className="w-48 border border-app-border bg-app-surface p-1 text-app-text shadow-[var(--shadow-dialog)] ring-0"
                 >
                   <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('sshCommand'); }}>
                     <TerminalIcon />
-                    <span className="relative top-px">{t('workbench.connections.copySshCommand')}</span>
+                    {t('workbench.connections.copySshCommand')}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('address'); }}>
                     <AtSignIcon />
-                    <span className="relative top-px">{t('workbench.connections.copyAddress')}</span>
+                    {t('workbench.connections.copyAddress')}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('host'); }}>
                     <ServerIcon />
-                    <span className="relative top-px">{t('workbench.connections.copyHost')}</span>
+                    {t('workbench.connections.copyHost')}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator className="mx-0 my-1" />
                   <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('summary'); }}>
                     <FileTextIcon />
-                    <span className="relative top-px">{t('workbench.connections.copySummary')}</span>
+                    {t('workbench.connections.copySummary')}
                   </DropdownMenuItem>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
@@ -718,22 +718,22 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
             <DropdownMenuGroup>
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleOpenHealth}>
                 <HeartPulseIcon />
-                <span className="relative top-px">{t('remoteHealth.open')}</span>
+                {t('remoteHealth.open')}
               </DropdownMenuItem>
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handlePortForward}>
                 <CableIcon />
-                <span className="relative top-px">{t('portForward.open')}</span>
+                {t('portForward.open')}
               </DropdownMenuItem>
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleOverview}>
                 <InfoIcon />
-                <span className="relative top-px">{t('hostOverview.open')}</span>
+                {t('hostOverview.open')}
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator className="mx-0 my-1" />
             <DropdownMenuGroup>
               <DropdownMenuItem variant="destructive" className={CONNECTION_MENU_DESTRUCTIVE_ITEM_CLASS} onClick={handleDelete}>
                 <Trash2Icon />
-                <span className="relative top-px">{t('common.delete')}</span>
+                {t('common.delete')}
               </DropdownMenuItem>
             </DropdownMenuGroup>
           </DropdownMenuContent>

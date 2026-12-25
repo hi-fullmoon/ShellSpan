@@ -126,12 +126,11 @@ function MenuItemOverflowTooltip({
   )
 }
 
-// Font glyphs sit slightly above the center of their line box. Keep the
-// correction on text only, so icons and menu hit areas retain their geometry.
+// Wrap plain text children in a stable label slot without shifting vertical geometry.
 function alignMenuText(children: React.ReactNode) {
   return React.Children.map(children, child =>
     typeof child === "string" || typeof child === "number"
-      ? <span data-slot="menu-item-label" className="relative top-px">{child}</span>
+      ? <span data-slot="menu-item-label">{child}</span>
       : child
   )
 }
@@ -424,7 +423,7 @@ function DropdownMenuShortcut({
     <span
       data-slot="dropdown-menu-shortcut"
       className={cn(
-        "relative top-px ml-auto text-xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
+        "ml-auto text-xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
         className
       )}
       {...props}
