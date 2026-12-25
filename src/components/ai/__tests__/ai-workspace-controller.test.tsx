@@ -1824,6 +1824,44 @@ describe('AiWorkspaceController', () => {
     });
   });
 
+  it('keeps contextSettling true while explicitly opening an uncached workbench session', async () => {
+    const targetView = runningAgentView('ask-workbench-target', 'workbench-ai');
+    let resolveOpen!: (view: AiSessionView) => void;
+    const openPromise = new Promise<AiSessionView>((resolve) => {
+      resolveOpen = resolve;
+    });
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [targetView.summary] })),
+      open: vi.fn(() => openPromise),
+      subscribe: vi.fn(() => () => undefined),
+    });
+
+    const { result } = renderHook(() => useAiSessionController({
+      scope: 'workbench',
+      adapter: agent,
+      active: true,
+    }));
+
+    await waitFor(() => {
+      expect(result.current.sessions).toHaveLength(1);
+    });
+
+    act(() => {
+      result.current.openSession(targetView.summary);
+    });
+    expect(result.current.contextSettling).toBe(true);
+
+    await act(async () => {
+      resolveOpen(targetView);
+      await openPromise;
+    });
+
+    await waitFor(() => {
+      expect(result.current.view?.summary.id).toBe(targetView.summary.id);
+      expect(result.current.contextSettling).toBe(false);
+    });
+  });
+
   it('keeps history errors informational and uses the existing history refresh control', async () => {
     const agent = adapter({
       list: vi.fn()

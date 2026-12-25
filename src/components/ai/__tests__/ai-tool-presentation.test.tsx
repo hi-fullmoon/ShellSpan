@@ -1568,6 +1568,7 @@ describe('AI tool presentation', () => {
 
     const staticPendingCases: readonly AiConversationNodeOf<'tool'>[] = [
       { ...node, key: 'tool:skill-running', name: 'skill', state: 'running', input: { name: 'service-diagnosis' }, output: null },
+      { ...node, key: 'tool:propose-skill-running', name: 'propose_skill', state: 'running', input: { name: 'nginx-502' }, output: null },
       { ...node, key: 'tool:trash-running', name: 'trash_file', state: 'running', input: { path: '/tmp/old.log' }, output: null },
       { ...node, key: 'tool:logs-approval', name: 'query_logs', state: 'approval', input: { service: 'nginx.service' }, output: null },
       { ...node, key: 'tool:transfer-approval', name: 'transfer_file', state: 'approval', input: { direction: 'upload', destinationPath: '/etc/app.conf' }, output: null },
@@ -1578,6 +1579,170 @@ describe('AI tool presentation', () => {
       expect(container.querySelector('.ai-tool-row[data-ai-tool-static]'), pendingCase.key).not.toBeNull();
       unmount();
     }
+
+    const savedProposal: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:propose-skill-saved',
+      name: 'propose_skill',
+      nativeName: 'propose_skill',
+      state: 'succeeded',
+      input: { name: 'nginx-502', scope: 'workspace' },
+      summary: "Saved Skill 'nginx-502' in workspace scope.",
+      output: {
+        status: 'saved',
+        scope: 'workspace',
+        name: 'nginx-502',
+        relativePath: '.shellspan/skills/nginx-502/SKILL.md',
+        fileHash: 'sha256-secret-hash',
+        editedByUser: false,
+      },
+    };
+    const proposalExpanded = render(<AiToolExpandedContent node={savedProposal} />);
+    expect(proposalExpanded.container.querySelector('[data-ai-tool-view="propose-skill"]')).not.toBeNull();
+    expect(proposalExpanded.container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+    expect(proposalExpanded.container.querySelector('.ai-io-card')).toBeNull();
+    expect(proposalExpanded.container.textContent).toContain('/nginx-502');
+    expect(proposalExpanded.container.textContent).toContain('.shellspan/skills/nginx-502/SKILL.md');
+    expect(proposalExpanded.container.textContent).not.toContain('sha256-secret-hash');
+    proposalExpanded.unmount();
+
+    // Offloaded generic/diagnostic/app_inspect/MCP tool results never fall back to IN/OUT raw JSON.
+    const offloadedQueryLogs: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:query-logs-offloaded',
+      name: 'query_logs',
+      nativeName: 'query_logs',
+      state: 'succeeded',
+      input: { service: 'nginx.service', maxEntries: 200 },
+      summary: 'Collected 200 log entries',
+      output: {
+        status: 'ok',
+        service: 'nginx.service',
+        artifactRef: `artifact-${'f'.repeat(32)}`,
+        sizeBytes: 65536,
+        sha256: 'e'.repeat(64),
+        readWith: 'read_tool_result',
+        truncated: true,
+      },
+    };
+    const offloadedLogsView = render(<AiToolExpandedContent node={offloadedQueryLogs} />);
+    expect(offloadedLogsView.container.querySelector('[data-ai-tool-view="stored-output"]')).not.toBeNull();
+    expect(offloadedLogsView.container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+    expect(offloadedLogsView.container.querySelector('.ai-io-card')).toBeNull();
+    expect(offloadedLogsView.container.textContent).toContain('64 KB');
+    expect(offloadedLogsView.container.textContent).not.toContain('read_tool_result');
+    expect(offloadedLogsView.container.textContent).not.toContain('artifact-fff');
+    offloadedLogsView.unmount();
+
+    const emptyMcp: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:mcp-empty',
+      name: 'call_mcp_tool',
+      nativeName: 'call_mcp_tool',
+      state: 'succeeded',
+      input: { serverId: 'docs', toolName: 'ping' },
+      output: null,
+    };
+    const emptyMcpView = render(<AiToolExpandedContent node={emptyMcp} />);
+    expect(emptyMcpView.container.querySelector('[data-ai-tool-view="mcp"]')).not.toBeNull();
+    expect(emptyMcpView.container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+    expect(emptyMcpView.container.querySelector('.ai-io-card')).toBeNull();
+    emptyMcpView.unmount();
+
+    const futureAppInspect: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:app-inspect-future',
+      name: 'app_inspect',
+      nativeName: 'app_inspect',
+      state: 'succeeded',
+      input: { resource: 'customResource' },
+      output: {
+        resource: 'customResource',
+        total: 1,
+        items: [{ id: 'hidden-id-1', displayName: 'Primary Item', status: 'ready' }],
+      },
+    };
+    const futureInspectView = render(<AiToolExpandedContent node={futureAppInspect} />);
+    expect(futureInspectView.container.querySelector('[data-ai-tool-view="appInspect"]')).not.toBeNull();
+    expect(futureInspectView.container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+    expect(futureInspectView.container.textContent).toContain('Primary Item');
+    expect(futureInspectView.container.textContent).not.toContain('hidden-id-1');
+    futureInspectView.unmount();
+  });
+
+  it('does not render pre-execution input explanation as a failure diagnostic when no tool result arrived', () => {
+    const cases: readonly AiConversationNodeOf<'tool'>[] = [
+      {
+        ...node,
+        key: 'tool:stopped-diagnostic',
+        name: 'inspect_service',
+        nativeName: 'inspect_service',
+        state: 'failed',
+        input: { service: 'nginx.service', explanation: 'Inspect nginx service status before reload.' },
+        summary: 'Inspect nginx service status before reload.',
+        output: null,
+        error: null,
+      },
+      {
+        ...node,
+        key: 'tool:stopped-structured',
+        name: 'transfer_file',
+        nativeName: 'transfer_file',
+        state: 'failed',
+        input: {
+          direction: 'upload',
+          sourcePath: 'local.conf',
+          destinationPath: '/etc/nginx/local.conf',
+          explanation: 'Upload generated config to remote host.',
+        },
+        summary: 'Upload generated config to remote host.',
+        output: null,
+        error: null,
+      },
+      {
+        ...node,
+        key: 'tool:rejected-before-result',
+        name: 'trash_file',
+        nativeName: 'trash_file',
+        state: 'rejected',
+        input: { path: 'tmp.txt', explanation: 'Move temporary file to trash.' },
+        summary: 'Move temporary file to trash.',
+        output: null,
+        error: null,
+      },
+    ];
+
+    for (const item of cases) {
+      const { container, unmount } = render(<AiToolExpandedContent node={item} />);
+      expect(container.querySelector('[data-ai-tool-view="error"]')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('strips search root prefix even when match path and rootPath mix Windows verbatim and backslash forms', () => {
+    const searchNode: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:search-win-mixed',
+      name: 'search_text',
+      nativeName: 'search_text',
+      state: 'succeeded',
+      input: { path: '.', query: 'hello' },
+      output: {
+        rootPath: 'C:\\Users\\zhengbiwen\\cool-page',
+        matches: [
+          {
+            path: '\\\\?\\C:\\Users\\zhengbiwen\\cool-page\\src\\index.ts',
+            line: 12,
+            preview: 'const greeting = "hello";',
+          },
+        ],
+      },
+    };
+    const { container, unmount } = render(<AiToolExpandedContent node={searchNode} />);
+    expect(container.textContent).toContain('src/index.ts');
+    expect(container.textContent).not.toContain('\\\\?\\');
+    expect(container.textContent).not.toContain('C:/Users/zhengbiwen/cool-page/src/index.ts');
+    unmount();
   });
 });
 

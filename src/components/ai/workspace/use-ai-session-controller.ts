@@ -787,8 +787,9 @@ export function useAiSessionController({
   // Do not compare the new terminal's owner with the previous (or empty) composer.
   const waitingForTerminalRestore = !view && completedRestore !== automaticRestore.current
     && Boolean(retainedTerminalConversationId || (terminalOccupancy && automaticRestore.current.eligible));
+  const openingExplicitSession = Boolean(openedSessionId && !view && openFailedSessionId !== openedSessionId);
   const terminalSessionRestoring = scope === 'terminal' && (workspaceChanging
-    || Boolean(openedSessionId && !view && openFailedSessionId !== openedSessionId)
+    || openingExplicitSession
     || waitingForTerminalRestore);
   const currentAgentTarget = view?.snapshot.value.header.target;
   const sameSandboxTarget = scope === 'workbench'
@@ -3226,7 +3227,7 @@ export function useAiSessionController({
     view: displayView,
     restoringSession: scope === 'workbench' && !agentWorkspaceMode && canRestoreWorkbench && !displayView
       && automaticRestore.current.eligible && completedRestore !== automaticRestore.current,
-    contextSettling: workspaceChanging || terminalSessionRestoring
+    contextSettling: workspaceChanging || terminalSessionRestoring || openingExplicitSession
       || (scope === 'workbench' && !agentWorkspaceMode && canRestoreWorkbench && !displayView
         && automaticRestore.current.eligible && completedRestore !== automaticRestore.current),
     answerQuestion: async (input) => {

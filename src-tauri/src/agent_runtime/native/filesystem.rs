@@ -217,11 +217,12 @@ pub(super) fn preview_file_call_native(
     match call.tool_name.as_str() {
         "trash_file" => {
             let path = validate_trash_file(call)?;
+            let public_path = public_file_path(&call.target, &path.to_string_lossy());
             Ok(AgentCallPreviewNative {
                 tool_name: call.tool_name.clone(),
                 target_id: call.target.target_id().to_string(),
                 summary: "Move one digest-checked regular file to the system trash. Restore using the operating system trash; no permanent-delete fallback.".into(),
-                path: Some(path.to_string_lossy().into_owned()),
+                path: Some(public_path),
                 diff: None,
             })
         }
@@ -235,6 +236,7 @@ pub(super) fn preview_file_call_native(
                 known_hosts_path,
                 &operation,
             )?;
+            let public_path = public_file_path(&call.target, &preview.path);
             Ok(AgentCallPreviewNative {
                 tool_name: call.tool_name.clone(),
                 target_id: call.target.target_id().to_string(),
@@ -245,9 +247,9 @@ pub(super) fn preview_file_call_native(
                     } else {
                         "Create"
                     },
-                    preview.path
+                    public_path
                 ),
-                path: Some(preview.path),
+                path: Some(public_path),
                 diff: preview.diff,
             })
         }
@@ -259,11 +261,12 @@ pub(super) fn preview_file_call_native(
                 known_hosts_path,
                 &operation,
             )?;
+            let public_path = public_file_path(&call.target, &preview.path);
             Ok(AgentCallPreviewNative {
                 tool_name: call.tool_name.clone(),
                 target_id: call.target.target_id().to_string(),
-                summary: format!("Apply the exact reviewed diff to {}.", preview.path),
-                path: Some(preview.path),
+                summary: format!("Apply the exact reviewed diff to {}.", public_path),
+                path: Some(public_path),
                 diff: Some(preview.diff),
             })
         }
@@ -558,7 +561,7 @@ fn execute_list_directory(
         serde_json::from_value(context.call.arguments.clone())
             .map_err(|error| format!("Invalid list_directory arguments: {error}"))?;
     let managed_root = managed_sandbox_root(context.checkpoint_root, &context.call.target);
-    let (path, mut entries) = list_target_directory(
+    let (observed_path, mut entries) = list_target_directory(
         &context.call.target,
         &arguments.path,
         arguments.include_hidden.unwrap_or(false),
@@ -568,6 +571,9 @@ fn execute_list_directory(
         context.known_hosts_path,
         operation,
     )?;
+    for entry in &mut entries {
+        entry.path = public_file_path(&context.call.target, &entry.path);
+    }
     entries.sort_by(|left, right| left.path.cmp(&right.path));
     let digest = listing_digest(&entries)?;
     let offset = decode_cursor(arguments.cursor.as_deref(), &digest)?;
@@ -589,17 +595,18 @@ fn execute_list_directory(
     }
     let next_cursor = (end < entries.len()).then(|| encode_cursor(end, &digest));
     let page = entries[offset..end].to_vec();
+    let public_path = public_file_path(&context.call.target, &observed_path);
     Ok(FileToolOutputNative {
         summary: "Listed one bounded native directory page.".into(),
         data: json!({
-            "path": path,
+            "path": public_path,
             "entries": page,
             "nextCursor": next_cursor,
             "sensitive": page.iter().any(|entry| entry.sensitive),
             "untrusted": true
         }),
         truncated: next_cursor.is_some(),
-        paths: vec![path],
+        paths: vec![observed_path],
     })
 }
 
@@ -611,7 +618,7 @@ fn execute_search_text(
         serde_json::from_value(context.call.arguments.clone())
             .map_err(|error| format!("Invalid search_text arguments: {error}"))?;
     let managed_root = managed_sandbox_root(context.checkpoint_root, &context.call.target);
-    let (root, mut matches, bounds_hit) = search_target(
+    let (observed_root, mut matches, bounds_hit) = search_target(
         &context.call.target,
         &arguments,
         managed_root.as_deref(),
@@ -620,6 +627,9 @@ fn execute_search_text(
         context.known_hosts_path,
         operation,
     )?;
+    for item in &mut matches {
+        item.path = public_file_path(&context.call.target, &item.path);
+    }
     matches.sort_by(|left, right| {
         left.path
             .cmp(&right.path)
@@ -647,10 +657,11 @@ fn execute_search_text(
     let next_cursor = (end < matches.len()).then(|| encode_cursor(end, &digest));
     let page = matches[offset..end].to_vec();
     let truncated = bounds_hit || next_cursor.is_some();
+    let public_root = public_file_path(&context.call.target, &observed_root);
     Ok(FileToolOutputNative {
         summary: "Completed a bounded native text search.".into(),
         data: json!({
-            "rootPath": root,
+            "rootPath": public_root,
             "matches": page,
             "nextCursor": next_cursor,
             "truncated": truncated,
@@ -658,7 +669,7 @@ fn execute_search_text(
             "untrusted": true
         }),
         truncated,
-        paths: vec![root],
+        paths: vec![observed_root],
     })
 }
 
@@ -6528,6 +6539,54 @@ mod tests {
             target: target.clone(),
             capability_id: "edit".into(),
         };
+        let call_preview =
+            preview_file_call_native(&patch_call, &database, &credentials, &known_hosts, None)
+                .unwrap();
+        assert_eq!(call_preview.path.as_deref(), Some(expected_path.as_str()));
+        assert!(!call_preview.summary.contains(r"\\?\"));
+
+        let list_call = AgentToolCallNative {
+            request_id: "req-list".into(),
+            call_id: "call-list".into(),
+            tool_name: "list_directory".into(),
+            arguments: json!({ "path": "." }),
+            target: target.clone(),
+            capability_id: "read".into(),
+        };
+        let listed_dir = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-win-e2e",
+            call: &list_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts,
+            checkpoint_root: checkpoint_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(listed_dir.data["entries"][0]["path"], json!(expected_path));
+
+        let search_call = AgentToolCallNative {
+            request_id: "req-search".into(),
+            call_id: "call-search".into(),
+            tool_name: "search_text".into(),
+            arguments: json!({ "path": ".", "query": "before" }),
+            target: target.clone(),
+            capability_id: "read".into(),
+        };
+        let searched = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-win-e2e",
+            call: &search_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts,
+            checkpoint_root: checkpoint_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(searched.data["matches"][0]["path"], json!(expected_path));
+
         let patched = execute_file_tool_native(FileExecutionContextNative {
             task_id: "task-win-e2e",
             call: &patch_call,

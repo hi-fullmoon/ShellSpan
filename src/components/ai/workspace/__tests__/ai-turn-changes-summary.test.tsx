@@ -94,8 +94,8 @@ describe('AiTurnChangesSummary', () => {
       callId: 'call-win-1',
       name: 'write_file',
       nativeName: 'write_file',
-      input: { path: 'C:/Users/zhengbiwen/cool-page/index.html', content: '<h1>a</h1>\n' },
-      output: { path: 'C:/Users/zhengbiwen/cool-page/index.html', written: true },
+      input: { path: 'C:\\Users\\zhengbiwen\\cool-page\\index.html', content: '<h1>a</h1>\n' },
+      output: { path: 'C:\\Users\\zhengbiwen\\cool-page\\index.html', written: true },
     });
     const patchTool = makeTool({
       key: 'tool:win-2',
@@ -105,6 +105,7 @@ describe('AiTurnChangesSummary', () => {
     });
     const summary = summarizeTurnFileChanges(makeProcess({ children: [writeTool, patchTool] }));
     expect(summary?.files).toHaveLength(1);
+    expect(summary?.files[0]?.path).toBe('C:/Users/zhengbiwen/cool-page/index.html');
     expect(summary?.files[0]?.tools).toHaveLength(2);
   });
 

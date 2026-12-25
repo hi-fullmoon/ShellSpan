@@ -23,7 +23,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiConversationNode, AiConversationNodeOf } from '@/lib/ai/conversation-node';
-import { stripWindowsVerbatimPath } from '@/lib/path-utils';
+import { formatDisplayLocalPath, stripWindowsVerbatimPath } from '@/lib/path-utils';
 import { cn } from '@/lib/utils';
 import { AiHeaderIconButton } from './ai-header-icon-button';
 import {
@@ -293,7 +293,7 @@ export function summarizeTurnFileChanges(
     }
     const toolAliases = collectToolPathKeys(child);
     for (const entry of extractToolFileChanges(child)) {
-      const entryPath = stripWindowsVerbatimPath(entry.path);
+      const entryPath = formatDisplayLocalPath(entry.path);
       const existing = merged.get(entryPath);
       if (!existing) {
         merged.set(entryPath, {
@@ -445,7 +445,7 @@ const CONFIG_EXTENSIONS = new Set([
 ]);
 
 export function splitFilePath(path: string): { basename: string; directory: string | null } {
-  const displayPath = stripWindowsVerbatimPath(path);
+  const displayPath = formatDisplayLocalPath(path);
   const normalized = displayPath.replace(/\\/g, '/');
   const lastSlash = normalized.lastIndexOf('/');
   if (lastSlash < 0) return { basename: displayPath, directory: null };
@@ -484,7 +484,7 @@ const TurnChangedFileItem = memo(function TurnChangedFileItem({
       <button
         type="button"
         className="ai-turn-changes-file flex h-8 w-full min-w-0 items-center justify-between gap-3 px-3.5 text-left"
-        aria-label={t('ai.workspace.turnChanges.openDiff', { path: stripWindowsVerbatimPath(file.path) })}
+        aria-label={t('ai.workspace.turnChanges.openDiff', { path: formatDisplayLocalPath(file.path) })}
         onClick={() => onSelect(file)}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -706,7 +706,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
               <button
                 type="button"
                 className="ai-turn-changes-review-trigger flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-3.5 text-left"
-                aria-label={t('ai.workspace.turnChanges.openDiff', { path: stripWindowsVerbatimPath(file.path) })}
+                aria-label={t('ai.workspace.turnChanges.openDiff', { path: formatDisplayLocalPath(file.path) })}
                 aria-expanded={expanded}
               />
             )}

@@ -432,6 +432,51 @@ it.each([
     rerender(<AiConversation nodes={staleRunningNodes} status="waiting" throughSeq={3} />);
     expect(container.querySelector('[data-tool-state="running"]')).toBeNull();
     expect(container.querySelector('[data-tool-state="uncertain"]')).not.toBeNull();
+
+    // 3. While an approved tool is actively executing under toolApprovalPending, or
+    // awaiting explicit resume under authorizedCallRecoveryAvailable, waiting status
+    // must not downgrade the tool to uncertain or failed.
+    rerender(
+      <AiConversation
+        nodes={staleRunningNodes}
+        status="waiting"
+        statusReason="toolApprovalPending"
+        throughSeq={3}
+      />,
+    );
+    expect(container.querySelector('[data-tool-state="running"]')).not.toBeNull();
+    expect(container.querySelector('[data-tool-state="uncertain"]')).toBeNull();
+    expect(container.querySelector('[data-tool-state="failed"]')).toBeNull();
+
+    const approvedBeforeDispatchEvents = [
+      ...runningEvents.slice(0, 3),
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 3,
+        timeUnixMs: 1_700_000_000_250,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'tool/approval' as const,
+        data: {
+          requestId: 'req-1',
+          callId: 'call-eval',
+          approvalId: 'appr-1',
+          status: 'approved' as const,
+          risk: 'externalSideEffect' as const,
+        },
+      },
+    ];
+    rerender(
+      <AiConversation
+        nodes={projectAgentChatNodes(approvedBeforeDispatchEvents)}
+        status="waiting"
+        statusReason="authorizedCallRecoveryAvailable"
+        throughSeq={3}
+      />,
+    );
+    expect(container.querySelector('[data-tool-state="failed"]')).toBeNull();
+    expect(container.querySelector('[data-tool-state="running"]')).not.toBeNull();
     unmount();
   },
 );

@@ -216,9 +216,15 @@ export interface AiConversationProps {
   readonly onLoadOlder?: () => void;
 }
 
+const ACTIVE_WAITING_TOOL_REASONS = new Set([
+  'toolApprovalPending',
+  'authorizedCallRecoveryAvailable',
+]);
+
 function normalizeInactiveProcessNode<Node extends AiConversationNode>(
   node: Node,
   status: AiSessionStatus,
+  statusReason?: string | null,
 ): Node {
   if (status === 'running') return node;
   if (node.kind === 'compaction' && node.state === 'running') {
@@ -226,6 +232,9 @@ function normalizeInactiveProcessNode<Node extends AiConversationNode>(
   }
   if (node.kind === 'tool') {
     if (status === 'waiting') {
+      if (statusReason && ACTIVE_WAITING_TOOL_REASONS.has(statusReason)) {
+        return node;
+      }
       return node.state === 'running'
         ? { ...node, state: settleUnsettledToolState(node) }
         : node;
@@ -278,11 +287,11 @@ export const AiConversation = memo(function AiConversation({
     () =>
       projectedNodes.flatMap((node): AiConversationNode[] => {
         if (node.kind !== 'turnProcess') {
-          return [normalizeInactiveProcessNode(node, status)];
+          return [normalizeInactiveProcessNode(node, status, statusReason)];
         }
         let changed = false;
         const normalizedChildren = node.children.map((child) => {
-          const normalized = normalizeInactiveProcessNode(child, status);
+          const normalized = normalizeInactiveProcessNode(child, status, statusReason);
           if (normalized !== child) changed = true;
           return normalized;
         });
@@ -305,7 +314,7 @@ export const AiConversation = memo(function AiConversation({
           ...compactions,
         ];
       }),
-    [projectedNodes, status],
+    [projectedNodes, status, statusReason],
   );
   const running = status === 'running' || status === 'waiting';
   const submitting = allNodes.some(node => node.kind === 'userMessage'

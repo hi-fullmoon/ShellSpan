@@ -298,6 +298,59 @@ describe('App control tool presentation', () => {
       rerender(
         <AiToolRow
           node={createToolNode({
+            key: 'tool-inspect-ai-providers',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            summary: 'Inspected 2 of 2 configured AI providers',
+            input: { resource: 'aiProviders', limit: 50 },
+            output: {
+              resource: 'aiProviders',
+              total: 2,
+              items: [
+                {
+                  id: 'route-be6e2b7c-95ba-4b6a-9638-cecf3347d725',
+                  displayName: 'OpenRouter',
+                  presetId: 'openrouter',
+                  adapterId: 'chat-completions',
+                  baseUrl: 'https://openrouter.ai/api/v1',
+                  defaultModel: 'z-ai/glm-5.3:free',
+                  hasApiKey: true,
+                  isDefaultRoute: false,
+                  models: ['google/gemma-4-26b-a4b-it:free', 'z-ai/glm-5.3:free'],
+                },
+                {
+                  id: 'route-default-1',
+                  displayName: 'MiniMax',
+                  presetId: 'minimax',
+                  adapterId: 'chat-completions',
+                  baseUrl: 'https://api.minimax.chat/v1',
+                  defaultModel: 'MiniMax-M4',
+                  hasApiKey: false,
+                  isDefaultRoute: true,
+                  models: ['MiniMax-M4'],
+                },
+              ],
+            },
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('AI 模型服务（2 项）');
+      expect(container.querySelector('[data-ai-tool-view="appInspect"]')).not.toBeNull();
+      expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+      expect(container.querySelector('.ai-io-card')).toBeNull();
+      expect(container.textContent).toContain('OpenRouter');
+      expect(container.textContent).toContain('z-ai/glm-5.3:free');
+      expect(container.textContent).toContain('2 个模型');
+      expect(container.textContent).toContain('已配置密钥');
+      expect(container.textContent).toContain('MiniMax');
+      expect(container.textContent).toContain('默认');
+      expect(container.textContent).toContain('未配置密钥');
+      expect(container.textContent).not.toContain('route-be6e2b7c');
+      expect(container.textContent).not.toContain('chat-completions');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
             key: 'tool-inspect-empty',
             name: 'app_inspect',
             title: 'Inspect ShellSpan workspace',
