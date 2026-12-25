@@ -185,6 +185,34 @@ export function useConversationHistory(
     }));
   }, [alignToTurn, allNodes, endIndex, maxWindowNodes, pageSize, startIndex]);
 
+  const jumpToNode = useCallback((nodeKey: string): boolean => {
+    const targetIndex = allNodes.findIndex((node) => node.key === nodeKey);
+    if (targetIndex < 0) return false;
+    if (targetIndex >= startIndex && targetIndex < endIndex) return false;
+    const rawStart = Math.max(0, targetIndex - 4);
+    const nextStart = alignToTurn && rawStart > 0
+      ? alignHistoryStartToTurnBoundary(allNodes, rawStart)
+      : rawStart;
+    let nextEnd = allNodes.length;
+    if (maxWindowNodes !== undefined && allNodes.length - nextStart > maxWindowNodes) {
+      const targetEnd = Math.min(allNodes.length, nextStart + maxWindowNodes);
+      const minEnd = Math.min(allNodes.length, Math.max(targetIndex + 1, nextStart + pageSize));
+      const alignedEnd = alignToTurn
+        ? alignHistoryEndToTurnBoundary(allNodes, targetEnd, minEnd)
+        : targetEnd;
+      nextEnd = alignedEnd > targetIndex ? alignedEnd : minEnd;
+    }
+    setHistory((current) => ({
+      ...current,
+      firstKey: nextStart === 0 ? null : allNodes[nextStart].key,
+      endKey: nextEnd < allNodes.length ? allNodes[nextEnd].key : null,
+      following: false,
+      expanded: true,
+      pendingAnchor: null,
+    }));
+    return true;
+  }, [alignToTurn, allNodes, endIndex, maxWindowNodes, pageSize, startIndex]);
+
   const hasNewer = endIndex < allNodes.length;
-  return { nodes, startIndex, endIndex, hasNewer, saveAnchor, revealOlder, revealNewer, resumeFollowing };
+  return { nodes, startIndex, endIndex, hasNewer, saveAnchor, revealOlder, revealNewer, resumeFollowing, jumpToNode };
 }

@@ -242,6 +242,7 @@ export interface AiWorkspaceRootProps {
   readonly headerBadge?: React.ReactNode;
   readonly headerContextControl?: React.ReactNode;
   readonly hideHistory?: boolean;
+  readonly showTurnNavigation?: boolean;
   readonly mode?: 'ask' | 'agent';
   readonly imageControls?: React.ReactNode;
   readonly onPasteImages?: (files: File[]) => void | Promise<void>;
@@ -384,6 +385,7 @@ export function AiWorkspaceRoot({
   headerBadge,
   headerContextControl,
   hideHistory = false,
+  showTurnNavigation = false,
   imageControls, onPasteImages, hasImages, imageBusy, imageSubmissionId, imageLocked,
   submissionContext,
   view,
@@ -1451,6 +1453,7 @@ export function AiWorkspaceRoot({
               canLoadOlder={view?.canLoadOlder}
               loadingOlder={loadingOlder}
               onLoadOlder={onLoadOlder}
+              showTurnNavigation={showTurnNavigation}
             />
             </AiMessageRewindContext.Provider>
             </AiTurnChangesExternalContext.Provider>

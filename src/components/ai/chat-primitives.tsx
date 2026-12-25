@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -36,6 +37,15 @@ import { MessageLayoutContext } from './message-layout-context';
 import { useTurnScrollTransition } from './workspace/use-turn-scroll-transition';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 
+export interface MessageScrollerHandle {
+  readonly scrollToItem: (itemId: string, options?: { readonly behavior?: ScrollBehavior }) => boolean;
+}
+
+export interface MessageScrollerVisibleNode {
+  readonly nodeKey: string;
+  readonly atBottom: boolean;
+}
+
 interface MessageScrollerProps {
   children: React.ReactNode;
   header?: React.ReactNode;
@@ -49,7 +59,9 @@ interface MessageScrollerProps {
   ariaLabel?: string;
   initialAnchor?: AiScrollAnchor;
   onAnchorChange?: (anchor: AiScrollAnchor) => void;
+  onVisibleNodeChange?: (visible: MessageScrollerVisibleNode) => void;
   onFollowLatest?: () => void;
+  scrollerRef?: React.Ref<MessageScrollerHandle>;
   hasOlder?: boolean;
   hasNewer?: boolean;
   loadingOlder?: boolean;
@@ -187,7 +199,9 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   ariaLabel,
   initialAnchor,
   onAnchorChange,
+  onVisibleNodeChange,
   onFollowLatest,
+  scrollerRef,
   hasOlder = false,
   hasNewer = false,
   loadingOlder = false,
@@ -242,6 +256,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const wheelScrollStartRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number | null>(null);
   const lastAutoLoadAtRef = useRef<number>(0);
+  const programmaticJumpUntilRef = useRef<number>(0);
   const wasHiddenRef = useRef(false);
   const hiddenScrollTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -474,6 +489,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const handlePointerDown = useCallback(() => {
     wheelScrollStartRef.current = null;
     smoothFollowInFlightRef.current = false;
+    programmaticJumpUntilRef.current = 0;
     if (modeRef.current === 'anchored') setFollowIntent(false);
     interruptRestore();
     resumeFollowOnScrollRef.current = false;
@@ -517,7 +533,15 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     const previousScrollTop = lastScrollTopRef.current;
     lastScrollTopRef.current = viewport?.scrollTop ?? null;
     let autoLoaded = false;
-    if (positionReady && viewport && viewport.clientHeight > 0 && previousScrollTop !== null && !smoothFollowInFlightRef.current) {
+    const inProgrammaticJump = performance.now() < programmaticJumpUntilRef.current;
+    if (
+      positionReady
+      && viewport
+      && viewport.clientHeight > 0
+      && previousScrollTop !== null
+      && !smoothFollowInFlightRef.current
+      && !inProgrammaticJump
+    ) {
       const now = performance.now();
       if (now - lastAutoLoadAtRef.current >= AUTO_LOAD_COOLDOWN_MS) {
         const content = contentRef.current;
@@ -602,6 +626,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   }, [generating, hasNewer, hasOlder, hasTranscriptSelection, loadingOlder, onAutoLoadNewer, onAutoLoadOlder, pauseForSelection, positionReady, preserveHistoryPosition, scrollToEnd, scrollToMessage, setFollowIntent, updateBottomVisibility]);
 
   const handleWheelCapture = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    programmaticJumpUntilRef.current = 0;
     if (pauseForSelection()) return;
     const viewport = viewportRef.current;
     if (viewport && Math.abs(event.deltaX) > Math.abs(event.deltaY)
@@ -690,7 +715,72 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     commitMessageLayout();
   }, [children, followKey, commitMessageLayout, setScrollMode, turnAnchorKey]);
 
+  const lastVisibleNodeRef = useRef<MessageScrollerVisibleNode | null>(null);
+  const reportVisibleNode = useCallback(() => {
+    if (!onVisibleNodeChange) return;
+    const scrollport = viewportRef.current;
+    const content = contentRef.current;
+    if (!scrollport || !content) return;
+    const viewportRect = scrollport.getBoundingClientRect();
+    const probeOffset = Math.min(48, Math.max(12, viewportRect.height * 0.1));
+    const probeTop = viewportRect.top + probeOffset;
+    let matchedKey: string | null = null;
+    let firstVisibleKey: string | null = null;
+    for (const row of content.children) {
+      if (!row.hasAttribute('data-message-id')) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.height === 0 || rect.bottom <= viewportRect.top) continue;
+      const nodeKey = row.querySelector<HTMLElement>('[data-ai-node-key]')?.dataset.aiNodeKey;
+      if (!nodeKey) continue;
+      if (firstVisibleKey === null) firstVisibleKey = nodeKey;
+      if (rect.bottom > probeTop) {
+        matchedKey = nodeKey;
+        break;
+      }
+    }
+    const nodeKey = matchedKey ?? firstVisibleKey;
+    if (!nodeKey) return;
+    const next: MessageScrollerVisibleNode = {
+      nodeKey,
+      atBottom: isNearBottom(scrollport),
+    };
+    const previous = lastVisibleNodeRef.current;
+    if (previous && previous.nodeKey === next.nodeKey && previous.atBottom === next.atBottom) {
+      return;
+    }
+    lastVisibleNodeRef.current = next;
+    onVisibleNodeChange(next);
+  }, [onVisibleNodeChange]);
+
+  useImperativeHandle(scrollerRef, () => ({
+    scrollToItem(itemId, options) {
+      const content = contentRef.current;
+      if (!content) return false;
+      const targetRow = Array.from(content.children).find(
+        (row): row is HTMLElement => row instanceof HTMLElement && row.dataset.messageId === itemId,
+      );
+      if (!targetRow) return false;
+      if (hasTranscriptSelection()) window.getSelection()?.removeAllRanges();
+      selectionPausedRef.current = false;
+      interruptRestore();
+      smoothFollowInFlightRef.current = false;
+      wheelScrollStartRef.current = null;
+      pointerScrollStartRef.current = null;
+      resumeFollowOnScrollRef.current = false;
+      setFollowIntent(false);
+      suppressProgrammaticFollowRef.current = true;
+      const prefersReduced = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior = prefersReduced ? 'instant' : (options?.behavior ?? 'smooth');
+      programmaticJumpUntilRef.current = performance.now() + (behavior === 'smooth' ? 650 : 120);
+      scrollToMessage(itemId, { align: 'start', behavior });
+      return true;
+    },
+  }), [hasTranscriptSelection, interruptRestore, scrollToMessage, setFollowIntent]);
+
   const readAnchor = useCallback(() => {
+    reportVisibleNode();
     const scrollport = viewportRef.current;
     if (!scrollport) return;
     const content = contentRef.current;
@@ -710,7 +800,12 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       });
       break;
     }
-  }, [onAnchorChange]);
+  }, [onAnchorChange, reportVisibleNode]);
+
+  useLayoutEffect(() => {
+    if (!positionReady || !onVisibleNodeChange) return;
+    reportVisibleNode();
+  }, [children, followKey, onVisibleNodeChange, positionReady, reportVisibleNode]);
 
   useLayoutEffect(() => {
     const scrollport = viewportRef.current;
@@ -787,6 +882,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
         onWheelCapture={handleWheelCapture}
         onWheel={interruptRestore}
         onTouchMove={() => {
+          programmaticJumpUntilRef.current = 0;
           setFollowIntent(false);
           resumeFollowOnScrollRef.current = false;
           suppressProgrammaticFollowRef.current = false;

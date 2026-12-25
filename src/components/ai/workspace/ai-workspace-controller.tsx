@@ -1086,6 +1086,7 @@ export function AiWorkspaceController({
       headerSessionActions={sandboxSyncAction}
       headerActions={headerActions}
       hideHistory={agentWorkspaceMode && agentWorkspaceSidebarOpen}
+      showTurnNavigation={agentWorkspaceMode}
       headerBadge={session?.header.target ? (
         <SandboxStatusBadge
           sessionId={session.header.sessionId}
