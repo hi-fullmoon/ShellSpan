@@ -897,25 +897,25 @@ try {
   const dragHandle = await dragDescription.boundingBox();
   await page.mouse.move(dragHandle.x + dragHandle.width / 2, dragHandle.y + dragHandle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(dragHandle.x + dragHandle.width / 2 + 120, dragHandle.y + dragHandle.height / 2 + 140, { steps: 6 });
+  await page.mouse.move(dragHandle.x + dragHandle.width / 2 - 120, dragHandle.y + dragHandle.height / 2 + 140, { steps: 6 });
   await page.mouse.up();
   const afterDrag = await readDragGeometry();
-  assert.ok(afterDrag.left > beforeDrag.left + 80, 'Dragging the floating lease bar must move it horizontally');
+  assert.ok(afterDrag.left < beforeDrag.left - 80, 'Dragging the floating lease bar must move it horizontally');
   assert.ok(afterDrag.top > beforeDrag.top + 100, 'Dragging the floating lease bar must move it vertically');
   assert.ok(
     afterDrag.left >= afterDrag.hostLeft && afterDrag.right <= afterDrag.hostRight
       && afterDrag.top >= afterDrag.hostTop && afterDrag.bottom <= afterDrag.hostBottom,
     'Dragged floating lease bar must stay within terminal bounds',
   );
-  // Drag far beyond bottom-right and confirm clamping, then shrink viewport and confirm re-clamping.
+  // Drag far beyond bottom-left and confirm clamping, then shrink viewport and confirm re-clamping.
   const movedHandle = await dragDescription.boundingBox();
   await page.mouse.move(movedHandle.x + movedHandle.width / 2, movedHandle.y + movedHandle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(movedHandle.x + 800, movedHandle.y + 800, { steps: 4 });
+  await page.mouse.move(movedHandle.x - 800, movedHandle.y + 800, { steps: 4 });
   await page.mouse.up();
   const clampedWide = await readDragGeometry();
   assert.ok(
-    clampedWide.right <= clampedWide.hostRight - 7 && clampedWide.bottom <= clampedWide.hostBottom - 7,
+    clampedWide.left >= clampedWide.hostLeft + 7 && clampedWide.bottom <= clampedWide.hostBottom - 7,
     'Floating lease bar must clamp to terminal bounds on excessive drag',
   );
   await page.setViewportSize({ width: 320, height: 800 });

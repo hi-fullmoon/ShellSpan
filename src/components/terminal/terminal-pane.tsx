@@ -96,12 +96,12 @@ function measureFloatingBarBounds(
   ) {
     return null;
   }
-  const horizontalSlack = Math.floor(Math.max(0, (barRect.width - pillRect.width) / 2));
+  const horizontalSlack = Math.floor(Math.max(0, barRect.width - pillRect.width));
   const topInset = Math.max(0, barRect.top - hostRect.top);
   const maxY = Math.floor(Math.max(0, hostRect.bottom - topInset - barRect.top - pillRect.height));
   return {
     minX: -horizontalSlack,
-    maxX: horizontalSlack,
+    maxX: 0,
     minY: 0,
     maxY,
   };
@@ -309,7 +309,11 @@ const AgentTerminalStatusBar: React.FC<{
   const identity = (
     <span className={cn(
       'grid size-5 shrink-0 place-items-center rounded-md',
-      warningIdentity ? 'bg-app-warning/15 text-app-warning' : 'bg-app-surface-muted/60 text-app-primary/80',
+      warningIdentity
+        ? 'bg-app-warning/15 text-app-warning'
+        : lease.waitingForUserAction
+          ? 'agent-terminal-lease-identity-waiting'
+          : 'agent-terminal-lease-identity-active',
     )}
       data-testid="agent-terminal-lease-identity">
       {warningIdentity
@@ -337,10 +341,10 @@ const AgentTerminalStatusBar: React.FC<{
         </Tooltip>
       </TooltipProvider>
       <div className="flex min-w-0 flex-col @max-[220px]/terminal-lease:hidden @min-[420px]/terminal-lease:flex-row @min-[420px]/terminal-lease:items-center @min-[420px]/terminal-lease:gap-1.5" aria-hidden="true">
-        <div className="agent-terminal-lease-description truncate text-xs leading-3.5 font-semibold text-app-text/85">
+        <div className="agent-terminal-lease-description truncate text-xs leading-3.5 font-semibold text-app-text">
           {activityLabel}
         </div>
-        <div className="flex min-w-0 items-center gap-1 text-[11px] leading-3 text-app-text-soft/85">
+        <div className="flex min-w-0 items-center gap-1 text-[11px] leading-3 text-app-text-soft">
           <span className={cn('truncate', inputLocked && 'hidden @min-[520px]/terminal-lease:inline')}>{modeLabel}</span>
           {inputLabel && <>
             <span className={cn(inputLocked && 'hidden @min-[520px]/terminal-lease:inline')}>·</span>
@@ -417,7 +421,7 @@ const AgentTerminalStatusBar: React.FC<{
     <div
       ref={barRef}
       className={cn(
-        '@container/terminal-lease pointer-events-none absolute inset-x-2 z-20 flex justify-center',
+        '@container/terminal-lease pointer-events-none absolute inset-x-2 z-20 flex justify-end',
         searchOpen ? 'top-14' : 'top-2',
       )}
       data-testid="agent-terminal-lease-bar"
@@ -430,11 +434,12 @@ const AgentTerminalStatusBar: React.FC<{
         ref={pillRef}
         style={pillStyle}
         data-dragging={isDragging || undefined}
+        data-warning={warningIdentity || undefined}
         onPointerDown={handlePillPointerDown}
         onLostPointerCapture={(event) => finishDrag(event.pointerId)}
         onDoubleClick={handlePillDoubleClick}
         className={cn(
-          'pointer-events-auto relative flex w-fit max-w-full min-w-0 touch-none select-none items-center gap-1.5 overflow-hidden rounded-lg border border-app-border/45 bg-app-surface/55 p-1 shadow-xs backdrop-blur-md transition-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out',
+          'agent-terminal-lease-pill pointer-events-auto relative flex w-fit max-w-full min-w-0 touch-none select-none items-center gap-2 overflow-hidden rounded-lg border py-1 pr-1 pl-1.5 shadow-md transition-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out',
           isDragging ? 'cursor-grabbing' : 'cursor-default',
         )}
       >
@@ -456,9 +461,9 @@ const AgentTerminalStatusBar: React.FC<{
           )}
           <Button
             type="button"
-            variant="secondary"
+            variant="soft"
             size="xs"
-            className="agent-terminal-takeover max-w-full truncate bg-secondary/65 text-secondary-foreground/85 hover:bg-secondary/85"
+            className="agent-terminal-takeover max-w-full truncate"
             disabled={lease.takeoverRequested}
             aria-busy={lease.takeoverRequested || undefined}
             onClick={lease.requestTakeover}
