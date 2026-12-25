@@ -68,4 +68,24 @@ describe('SftpBookmarkMenu', () => {
     expect(onToggleCurrentBookmark).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('renders a compact centered non-selectable empty state when there are no bookmarks', () => {
+    render(
+      <SftpBookmarkMenu
+        open
+        x={100}
+        y={100}
+        bookmarks={[]}
+        currentPath="/srv/app"
+        isCurrentPathBookmarked={false}
+        onToggleCurrentBookmark={vi.fn()}
+        onNavigate={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const empty = screen.getByText('sftp.bookmark.empty');
+    expect(empty).toHaveAttribute('data-slot', 'sftp-bookmark-empty');
+    expect(empty).toHaveClass('cursor-default', 'select-none', 'text-center', 'text-[11px]', 'leading-4', 'text-muted-foreground/75');
+  });
 });

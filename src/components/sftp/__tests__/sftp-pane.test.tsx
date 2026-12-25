@@ -1113,6 +1113,32 @@ describe('SftpPane', () => {
     expect(screen.getByText('1/2')).toBeInTheDocument();
   });
 
+  it('renders a compact centered non-selectable empty state in the bookmarks submenu when empty', async () => {
+    const connection = createConnection();
+    connection.remotePath = '/remote';
+    connection.remoteBookmarks.remote = [];
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        actions={createMockActions()}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'sftp.bookmarks' }));
+
+    const empty = await screen.findByText('sftp.bookmark.empty');
+    expect(empty).toHaveAttribute('data-slot', 'sftp-bookmark-empty');
+    expect(empty).toHaveClass('cursor-default', 'select-none', 'text-center', 'text-[11px]', 'leading-4', 'text-muted-foreground/75');
+    const separator = empty.closest('[data-slot="dropdown-menu-sub-content"]')
+      ?.querySelector('[data-slot="dropdown-menu-separator"]');
+    expect(separator).toHaveAttribute('data-inset', 'true');
+  });
+
   it('shows the target path and action label on system drop overlay', () => {
     const connection = createConnection();
     connection.remotePath = '/var/www/app';

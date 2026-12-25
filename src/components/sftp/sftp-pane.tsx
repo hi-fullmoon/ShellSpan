@@ -911,7 +911,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 </DropdownMenuItem>
                 {!isLocal && (
                   <>
-                    <DropdownMenuSeparator />
+                    <DropdownMenuSeparator inset />
                     <DropdownMenuItem size="sm" className="[&_svg:not([class*='size-'])]:size-3.5" onClick={() => void actions.onUploadFiles()}>
                       <UploadIcon aria-hidden="true" />
                       {t('sftp.contextMenu.uploadFile')}
@@ -988,11 +988,14 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                             ? t('sftp.contextMenu.bookmark.remove')
                             : t('sftp.contextMenu.bookmark.add')}
                         </DropdownMenuItem>
-                        <DropdownMenuSeparator />
+                        <DropdownMenuSeparator inset />
                       </>
                     )}
                     {bookmarks.length === 0 ? (
-                      <div className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                      <div
+                        data-slot="sftp-bookmark-empty"
+                        className="cursor-default select-none px-2.5 py-2 text-center text-[11px] leading-4 text-muted-foreground/75"
+                      >
                         {t('sftp.bookmark.empty')}
                       </div>
                     ) : (
