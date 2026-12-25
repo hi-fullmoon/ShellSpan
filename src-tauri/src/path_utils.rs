@@ -144,12 +144,12 @@ mod tests {
                 .iter()
                 .all(|event| event.version == crate::agent_runtime::AGENT_SESSION_EVENT_VERSION));
             assert!(root
-                .join("agent-runtime/sessions")
+                .join("agent/sessions")
                 .join(format!("{id}.jsonl"))
                 .is_file());
-            assert!(root.join("agent-runtime/archives").is_dir());
+            assert!(root.join("agent/archives").is_dir());
             assert!(root
-                .join("agent-runtime/artifacts")
+                .join("agent/artifacts")
                 .join(id)
                 .join(format!("{}.bin", metadata.artifact_id))
                 .is_file());

@@ -780,7 +780,7 @@ fn models_config_file_migrates_legacy_db_syncs_schema_and_fails_safe_on_bad_json
     assert!(layout.models_schema_path().exists());
     assert!(layout.models_config_path().exists());
     let migrated_raw = std::fs::read_to_string(layout.models_config_path()).unwrap();
-    assert!(migrated_raw.contains("\"$schema\": \"./models.schema.json\""));
+    assert!(migrated_raw.contains("\"$schema\": \"./cache/models.schema.json\""));
     assert!(migrated_raw.contains("1048576"));
     // Sparse file should NOT embed protocol compat boilerplate.
     assert!(!migrated_raw.contains("reasoningEncoding"));

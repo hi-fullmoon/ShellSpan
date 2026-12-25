@@ -1556,7 +1556,8 @@ impl NativeToolEngine {
                     return Ok(());
                 }
                 let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
-                let managed = [root.join("agent-runtime/scratch"), root.join("tmp")];
+                let layout = crate::storage_layout::StorageLayout::new(&root);
+                let managed = [layout.agent_scratch_dir(), layout.tmp_dir()];
                 if scope.paths.iter().any(|path| {
                     let path = Path::new(path);
                     let resolved = matches!(call.target, AgentToolTargetNative::Local { .. })
@@ -2806,8 +2807,8 @@ mod tests {
             step_id: "step".into(),
         };
         for relative in [
-            "tmp/0123456789abcdef/owner.ps1",
-            "agent-runtime/scratch/records/owner.json",
+            "tmp/agent/0123456789abcdef/owner.ps1",
+            "agent/scratch/owner.json",
         ] {
             let file = data_root.join(relative);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();

@@ -36,9 +36,9 @@ impl Installation {
             .truncate(false)
             .read(true)
             .write(true)
-            .open(directory.join("messages.lock"))?;
+            .open(directory.join(".petdex.lock"))?;
         lock.try_lock().map_err(io::Error::other)?;
-        let path = directory.join("messages.json");
+        let path = directory.join("petdex.json");
         let record = match File::open(&path) {
             Ok(file) => {
                 let mut bytes = Vec::new();

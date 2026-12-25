@@ -416,7 +416,7 @@ fn message(id: &str, content: &str) -> AgentInboxMessage {
 }
 
 fn log_path(root: &tempfile::TempDir) -> PathBuf {
-    root.path().join("agent-runtime/sessions/session-1.jsonl")
+    root.path().join("agent/sessions/session-1.jsonl")
 }
 
 fn begin_prepared_request(store: &AgentSessionStore) -> crate::llm::runtime::RequestSnapshot {
@@ -551,7 +551,7 @@ fn execution_surface_is_persisted_in_session_created_and_restored_from_header() 
 #[test]
 fn pre_surface_semantics_v1_sessions_restore_frozen_values_without_rewrite() {
     let root = tempfile::tempdir().unwrap();
-    let sessions_root = root.path().join("agent-runtime/sessions");
+    let sessions_root = root.path().join("agent/sessions");
     fs::create_dir_all(&sessions_root).unwrap();
     let fixtures = [
         (
@@ -1871,10 +1871,7 @@ fn ended_logs_archive_as_read_only_and_reload_from_the_archive_root() {
     let archived = store.archive("session-1").unwrap();
     assert!(archived.archived);
     assert!(!log_path(&root).exists());
-    assert!(root
-        .path()
-        .join("agent-runtime/archives/session-1.jsonl")
-        .is_file());
+    assert!(root.path().join("agent/archives/session-1.jsonl").is_file());
     assert!(store
         .append(
             "session-1",
@@ -1905,7 +1902,7 @@ fn only_archived_logs_can_be_permanently_deleted() {
 
     store.cancel("session-1").unwrap();
     store.archive("session-1").unwrap();
-    let archived_path = root.path().join("agent-runtime/archives/session-1.jsonl");
+    let archived_path = root.path().join("agent/archives/session-1.jsonl");
     assert!(archived_path.is_file());
 
     store.delete_archived("session-1").unwrap();
@@ -1922,7 +1919,7 @@ fn versioned_directories_are_ignored_without_migration_or_compatibility_reads() 
     let (source_root, source) = configured();
     create(&source);
     let root = tempfile::tempdir().unwrap();
-    let previous_root = root.path().join("agent-runtime/sessions-v5");
+    let previous_root = root.path().join("agent/sessions-v5");
     fs::create_dir_all(&previous_root).unwrap();
     let previous_path = previous_root.join("session-1.jsonl");
     let sentinel = fs::read(log_path(&source_root)).unwrap();
@@ -1932,7 +1929,7 @@ fn versioned_directories_are_ignored_without_migration_or_compatibility_reads() 
     store.configure(root.path().to_path_buf()).unwrap();
     assert_eq!(fs::read(&previous_path).unwrap(), sentinel);
     assert!(store.snapshot("session-1").is_err());
-    assert!(root.path().join("agent-runtime/sessions").is_dir());
+    assert!(root.path().join("agent/sessions").is_dir());
 }
 
 #[test]
@@ -2993,7 +2990,7 @@ fn startup_discards_and_audits_only_an_uncommitted_bad_tail() {
     );
     assert!(root
         .path()
-        .join("agent-runtime/sessions")
+        .join("agent/sessions")
         .read_dir()
         .unwrap()
         .any(|entry| entry
@@ -3253,7 +3250,7 @@ fn persisted_directories_and_logs_are_private() {
     let (root, store) = configured();
     create(&store);
     assert_eq!(
-        fs::metadata(root.path().join("agent-runtime/sessions"))
+        fs::metadata(root.path().join("agent/sessions"))
             .unwrap()
             .permissions()
             .mode()
@@ -3280,8 +3277,7 @@ fn startup_quarantines_log_symlinks_without_following_them() {
     fs::set_permissions(&external, fs::Permissions::from_mode(0o644)).unwrap();
     symlink(
         &external,
-        root.path()
-            .join("agent-runtime/sessions/session-link.jsonl"),
+        root.path().join("agent/sessions/session-link.jsonl"),
     )
     .unwrap();
 
@@ -3506,7 +3502,7 @@ fn list_page_reports_last_event_timestamp_as_updated_at_unix_ms() {
     );
 
     // Verify deterministic distinct created_at vs last-event timestamps across replay.
-    let session_dir = root.path().join("agent-runtime/sessions");
+    let session_dir = root.path().join("agent/sessions");
     let created_event = AgentSessionEvent::new(
         "session-2".into(),
         0,

@@ -935,7 +935,7 @@ mod tests {
     #[test]
     fn artifact_format_initializes_an_existing_empty_directory() {
         let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         fs::create_dir_all(&directory).unwrap();
         let store = AgentArtifactStore::default();
         store.configure(root.path()).unwrap();
@@ -962,7 +962,7 @@ mod tests {
             .unwrap();
         let artifact = original.path_for_test("session-1", &metadata.artifact_id);
         let bytes = fs::read(&artifact).unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         let manifest = directory.join("format.json");
         let saved_manifest = root.path().join("saved-format.json");
         fs::rename(&manifest, &saved_manifest).unwrap();
@@ -991,7 +991,7 @@ mod tests {
     #[test]
     fn missing_artifact_format_rejects_even_empty_session_directories() {
         let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         fs::create_dir_all(directory.join("session-1")).unwrap();
         assert_eq!(
             AgentArtifactStore::default()
@@ -1008,7 +1008,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = AgentArtifactStore::default();
         store.configure(root.path()).unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         let manifest = directory.join("format.json");
         let encoded = fs::read(&manifest).unwrap();
         assert_eq!(
@@ -1052,7 +1052,7 @@ mod tests {
         AgentArtifactStore::default()
             .configure(root.path())
             .unwrap();
-        let manifest = root.path().join("agent-runtime/artifacts/format.json");
+        let manifest = root.path().join("agent/artifacts/format.json");
         for encoded in [
             serde_json::to_vec(&serde_json::json!({"version": 255})).unwrap(),
             b"{}".to_vec(),
@@ -1071,7 +1071,7 @@ mod tests {
     #[test]
     fn artifact_format_rejects_symlinks() {
         let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         fs::create_dir_all(&directory).unwrap();
         let outside = root.path().join("outside.json");
         let encoded = serde_json::to_vec(&serde_json::json!({"version": 2})).unwrap();
@@ -1103,7 +1103,7 @@ mod tests {
             }
         });
         let format: ArtifactStoreFormat = serde_json::from_slice(
-            &fs::read(root.path().join("agent-runtime/artifacts/format.json")).unwrap(),
+            &fs::read(root.path().join("agent/artifacts/format.json")).unwrap(),
         )
         .unwrap();
         assert_eq!(format.version, ARTIFACT_STORE_VERSION);
@@ -1178,7 +1178,7 @@ mod tests {
     #[test]
     fn os_metadata_files_are_ignored_in_artifact_root_and_session_directories() {
         let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join(".DS_Store"), b"finder-metadata").unwrap();
         fs::write(directory.join("Thumbs.db"), b"explorer-metadata").unwrap();
@@ -1208,11 +1208,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = AgentArtifactStore::default();
         store.configure(root.path()).unwrap();
-        fs::write(
-            root.path().join("agent-runtime/artifacts/stray.txt"),
-            b"unexpected",
-        )
-        .unwrap();
+        fs::write(root.path().join("agent/artifacts/stray.txt"), b"unexpected").unwrap();
 
         assert_eq!(
             AgentArtifactStore::default()
@@ -1230,7 +1226,7 @@ mod tests {
         store.configure(root.path()).unwrap();
         let outside = root.path().join("outside.bin");
         fs::write(&outside, b"outside").unwrap();
-        let directory = root.path().join("agent-runtime/artifacts");
+        let directory = root.path().join("agent/artifacts");
         std::os::unix::fs::symlink(&outside, directory.join(".DS_Store")).unwrap();
 
         assert_eq!(

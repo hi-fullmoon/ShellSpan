@@ -12,11 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SCHEMA_VERSION: i64 = 2;
-const STATE_DIR: &str = "state";
-const TERMINAL_STATE_DIR: &str = "terminal";
-const SUBMISSIONS_DIR: &str = "submissions";
-const INITIALIZED_FILE: &str = "submissions.initialized";
-const INITIALIZED_BYTES: &[u8] = b"shellspan.terminal-submissions.sqlite/2\n";
+const INITIALIZED_BYTES: &[u8] = b"shellspan.terminal-journal.sqlite/2\n";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -106,46 +102,41 @@ impl SubmissionJournal {
             }
             _ => {}
         }
-        // Refuse competing or unmigrated journal namespaces instead of creating
-        // an empty ledger that could permit replay. No foreign record is migrated.
-        match fs::read_dir(app_root) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry.map_err(io_error)?;
-                    if entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| name.starts_with("terminal-submissions"))
-                    {
-                        return Err("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED".into());
-                    }
-                }
+        let layout = crate::storage_layout::StorageLayout::new(app_root);
+        let data_dir = layout.data_dir();
+        let raw_db_path = layout.terminal_journal_path();
+        let raw_init_path = layout.terminal_journal_initialized_path();
+        let journal_db_name = raw_db_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(invalid)?;
+        let init_file_name = raw_init_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(invalid)?;
+        match fs::symlink_metadata(&data_dir) {
+            Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+                return Err(invalid());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(error)),
-        }
-        let state_parent = app_root.join(STATE_DIR);
-        let state_root = state_parent.join(TERMINAL_STATE_DIR);
-        for ancestor in [&state_parent, &state_root] {
-            match fs::symlink_metadata(ancestor) {
-                Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
-                    return Err(invalid());
-                }
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(io_error(error));
-                }
-                _ => {}
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(io_error(error));
             }
+            _ => {}
         }
-        match fs::read_dir(&state_root) {
+        // Refuse competing journal namespaces instead of creating an empty
+        // ledger that could permit replay. No foreign record is migrated.
+        match fs::read_dir(&data_dir) {
             Ok(entries) => {
                 for entry in entries {
                     let entry = entry.map_err(io_error)?;
                     if entry.file_name().to_str().is_some_and(|name| {
-                        (name.starts_with(SUBMISSIONS_DIR)
+                        (name.starts_with("terminal-journal")
                             || name.starts_with("terminal-submissions"))
-                            && name != SUBMISSIONS_DIR
-                            && name != INITIALIZED_FILE
+                            && name != journal_db_name
+                            && name != "terminal-journal.db-wal"
+                            && name != "terminal-journal.db-shm"
+                            && name != "terminal-journal.db-journal"
+                            && name != init_file_name
                     }) {
                         return Err("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED".into());
                     }
@@ -154,9 +145,8 @@ impl SubmissionJournal {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(io_error(error)),
         }
-        let initialized = read_initialization_marker(&state_root)?;
-        let directory = state_root.join(SUBMISSIONS_DIR);
-        let new_namespace = match fs::symlink_metadata(&directory) {
+        let initialized = read_initialization_marker(&data_dir)?;
+        let new_namespace = match fs::symlink_metadata(&raw_db_path) {
             Ok(_) => false,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
             Err(error) => return Err(io_error(error)),
@@ -165,13 +155,18 @@ impl SubmissionJournal {
             if initialized {
                 return Err(unavailable());
             }
-            fs::create_dir_all(&state_root).map_err(io_error)?;
-            // Persist outside the ledger directory before creating it. A crash
-            // or later loss must leave a refusal, not a fresh empty namespace.
-            write_initialization_marker(&state_root)?;
-            fs::create_dir(&directory).map_err(io_error)?;
+            fs::create_dir_all(&data_dir).map_err(io_error)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700))
+                    .map_err(io_error)?;
+            }
+            // Persist the sentinel before creating the database. A crash or
+            // later loss must leave a refusal, not a fresh empty namespace.
+            write_initialization_marker(&data_dir)?;
         }
-        if !fs::symlink_metadata(&directory)
+        if !fs::symlink_metadata(&data_dir)
             .map_err(io_error)?
             .file_type()
             .is_dir()
@@ -180,33 +175,21 @@ impl SubmissionJournal {
         }
         // Resolve trusted parent aliases (notably macOS /var -> /private/var)
         // before SQLite's NOFOLLOW protection checks the complete database path.
-        let directory = fs::canonicalize(directory).map_err(io_error)?;
+        let data_dir = fs::canonicalize(data_dir).map_err(io_error)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             if !new_namespace
-                && fs::metadata(&directory)
+                && fs::metadata(&data_dir)
                     .map_err(io_error)?
                     .permissions()
                     .readonly()
             {
                 return Err(unavailable());
             }
-            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+            fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
         }
-        // No JSON journal was released. A pre-release prototype record must not
-        // be silently ignored or converted into permission to replay.
-        if fs::read_dir(&directory).map_err(io_error)?.any(|entry| {
-            entry.is_ok_and(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .ends_with(".intent.json")
-            })
-        }) {
-            return Err("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED".into());
-        }
-        let path = directory.join("intentions.sqlite");
+        let path = data_dir.join(journal_db_name);
         {
             let root = self.root.lock().map_err(|_| unavailable())?;
             if let Some(existing) = root.as_ref() {
@@ -282,7 +265,7 @@ impl SubmissionJournal {
         };
         if version == 1 {
             if !initialized {
-                write_initialization_marker(&state_root)?;
+                write_initialization_marker(&data_dir)?;
             }
             connection
                 .pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -292,11 +275,9 @@ impl SubmissionJournal {
             let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
         }
         #[cfg(unix)]
-        for parent in [&directory, &state_root] {
-            fs::File::open(parent)
-                .and_then(|file| file.sync_all())
-                .map_err(io_error)?;
-        }
+        fs::File::open(&data_dir)
+            .and_then(|file| file.sync_all())
+            .map_err(io_error)?;
         let mut root = self.root.lock().map_err(|_| unavailable())?;
         if let Some(existing) = root.as_ref() {
             return if existing == &path {
@@ -334,8 +315,8 @@ impl SubmissionJournal {
             .map_err(|_| unavailable())?
             .clone()
             .ok_or_else(unavailable)?;
-        let app_root = path.parent().and_then(Path::parent).ok_or_else(invalid)?;
-        if !read_initialization_marker(app_root)? {
+        let data_dir = path.parent().ok_or_else(invalid)?;
+        if !read_initialization_marker(data_dir)? {
             *cached = None;
             return Err(unavailable());
         }
@@ -522,11 +503,7 @@ impl SubmissionJournal {
         let Some(app_root) = configured else {
             return Ok(None);
         };
-        let path = app_root
-            .join(STATE_DIR)
-            .join(TERMINAL_STATE_DIR)
-            .join(SUBMISSIONS_DIR)
-            .join("intentions.sqlite");
+        let path = crate::storage_layout::StorageLayout::new(&app_root).terminal_journal_path();
         Ok(path.exists().then_some(path))
     }
 
@@ -641,8 +618,12 @@ fn validate_schema(connection: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn read_initialization_marker(app_root: &Path) -> Result<bool, String> {
-    let path = app_root.join(INITIALIZED_FILE);
+fn initialization_marker_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(crate::storage_layout::TERMINAL_JOURNAL_INITIALIZED_FILE)
+}
+
+fn read_initialization_marker(data_dir: &Path) -> Result<bool, String> {
+    let path = initialization_marker_path(data_dir);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(io_error(error)),
@@ -675,7 +656,7 @@ fn read_initialization_marker(app_root: &Path) -> Result<bool, String> {
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.mode() & 0o077 != 0
-            || metadata.uid() != fs::metadata(app_root).map_err(io_error)?.uid()
+            || metadata.uid() != fs::metadata(data_dir).map_err(io_error)?.uid()
         {
             return Err(invalid());
         }
@@ -690,7 +671,7 @@ fn read_initialization_marker(app_root: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-fn write_initialization_marker(app_root: &Path) -> Result<(), String> {
+fn write_initialization_marker(data_dir: &Path) -> Result<(), String> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -699,12 +680,12 @@ fn write_initialization_marker(app_root: &Path) -> Result<(), String> {
         options.mode(0o600);
     }
     let mut file = options
-        .open(app_root.join(INITIALIZED_FILE))
+        .open(initialization_marker_path(data_dir))
         .map_err(io_error)?;
     file.write_all(INITIALIZED_BYTES).map_err(io_error)?;
     file.sync_all().map_err(io_error)?;
     #[cfg(unix)]
-    fs::File::open(app_root)
+    fs::File::open(data_dir)
         .and_then(|directory| directory.sync_all())
         .map_err(io_error)?;
     Ok(())

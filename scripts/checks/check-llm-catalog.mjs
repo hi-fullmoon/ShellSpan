@@ -55,9 +55,9 @@ assert.deepEqual(
   'catalog-overrides.schema.json preset keys must match static presets in catalog.json',
 );
 for (const validFixture of [
-  { $schema: './models.schema.json', schemaVersion: 1, presets: {} },
+  { $schema: './cache/models.schema.json', schemaVersion: 1, presets: {} },
   {
-    $schema: './models.schema.json',
+    $schema: './cache/models.schema.json',
     schemaVersion: 1,
     presets: {
       minimax: {

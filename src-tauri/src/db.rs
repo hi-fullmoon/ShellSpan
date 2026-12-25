@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 const CURRENT_SCHEMA_VERSION: i32 = 11;
 const MAX_SFTP_ORPHANS_PER_HOST: i64 = 200;
 const MAX_SFTP_ORPHANS_GLOBAL: i64 = 1000;
-pub(crate) const DATABASE_FILE_NAME: &str = "shellspan-main.db";
+pub(crate) const DATABASE_FILE_NAME: &str = "main.db";
 const TERMINAL_WORKSPACE_VERSION: u64 = 1;
 const MAX_TERMINAL_WORKSPACE_BYTES: usize = 1024 * 1024;
 const MAX_TERMINAL_WORKSPACE_SESSIONS: usize = 100;

@@ -14,7 +14,7 @@ const producer=JSON.parse(readFileSync(resolve(root,`artifacts/tests/native-inpu
 const destination=resolve(root,`artifacts/tests/native-input/integration/app-${version}`,new Date().toISOString().replaceAll(':','-'));
 for(const name of ['home','data'])mkdirSync(resolve(destination,name),{recursive:true,mode:0o700});
 const originalHome=process.env.HOME;
-const sourcePath=['.shellspan-dev','.shellspan'].map(name=>resolve(originalHome,name,'shellspan-main.db')).find(existsSync);
+const sourcePath=['.shellspan-dev','.shellspan'].map(name=>resolve(originalHome,name,'data','main.db')).find(existsSync);
 assert(sourcePath,'A real configured model route with a credential reference is required');
 const source=new DatabaseSync(sourcePath,{readOnly:true});
 const row=source.prepare("SELECT value FROM preferences WHERE key='llm.routes.v1'").get();

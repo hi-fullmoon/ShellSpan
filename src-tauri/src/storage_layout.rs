@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "windows", test))]
 use std::time::{Duration, SystemTime};
 
+pub(crate) const TERMINAL_JOURNAL_INITIALIZED_FILE: &str = "terminal-journal.init";
+
 #[cfg(any(target_os = "windows", test))]
 const STAGING_ENTRY_GRACE_PERIOD: Duration = Duration::from_secs(5 * 60);
 
@@ -31,7 +33,7 @@ impl StorageLayout {
     }
 
     pub(crate) fn models_schema_path(&self) -> PathBuf {
-        self.root.join("models.schema.json")
+        self.cache_dir().join("models.schema.json")
     }
 
     pub(crate) fn data_dir(&self) -> PathBuf {
@@ -50,83 +52,75 @@ impl StorageLayout {
         self.data_dir().join("known_hosts")
     }
 
-    pub(crate) fn agent_runtime_dir(&self) -> PathBuf {
-        self.root.join("agent-runtime")
+    pub(crate) fn terminal_journal_path(&self) -> PathBuf {
+        self.data_dir().join("terminal-journal.db")
     }
 
-    pub(crate) fn agent_sessions_dir(&self) -> PathBuf {
-        self.agent_runtime_dir().join("sessions")
+    pub(crate) fn terminal_journal_initialized_path(&self) -> PathBuf {
+        self.data_dir().join(TERMINAL_JOURNAL_INITIALIZED_FILE)
     }
 
-    pub(crate) fn agent_archives_dir(&self) -> PathBuf {
-        self.agent_runtime_dir().join("archives")
-    }
-
-    pub(crate) fn agent_images_dir(&self) -> PathBuf {
-        self.agent_runtime_dir().join("images")
-    }
-
-    pub(crate) fn agent_artifacts_dir(&self) -> PathBuf {
-        self.agent_runtime_dir().join("artifacts")
-    }
-
-    pub(crate) fn agent_checkpoints_dir(&self) -> PathBuf {
-        self.agent_runtime_dir().join("checkpoints")
-    }
-
-    pub(crate) fn agent_scratch_dir(&self) -> PathBuf {
-        self.agent_runtime_dir().join("scratch")
-    }
-
-    pub(crate) fn state_dir(&self) -> PathBuf {
-        self.root.join("state")
-    }
-
-    pub(crate) fn terminal_state_dir(&self) -> PathBuf {
-        self.state_dir().join("terminal")
-    }
-
-    pub(crate) fn terminal_submissions_dir(&self) -> PathBuf {
-        self.terminal_state_dir().join("submissions")
-    }
-
-    pub(crate) fn terminal_submissions_initialized_path(&self) -> PathBuf {
-        self.terminal_state_dir().join("submissions.initialized")
-    }
-
-    pub(crate) fn petdex_state_dir(&self) -> PathBuf {
-        self.state_dir().join("petdex")
-    }
-
+    #[allow(dead_code)]
     pub(crate) fn petdex_messages_path(&self) -> PathBuf {
-        self.petdex_state_dir().join("messages.json")
+        self.data_dir().join("petdex.json")
     }
 
     #[allow(dead_code)]
     pub(crate) fn petdex_lock_path(&self) -> PathBuf {
-        self.petdex_state_dir().join("messages.lock")
+        self.data_dir().join(".petdex.lock")
+    }
+
+    pub(crate) fn agent_dir(&self) -> PathBuf {
+        self.root.join("agent")
+    }
+
+    pub(crate) fn agent_sessions_dir(&self) -> PathBuf {
+        self.agent_dir().join("sessions")
+    }
+
+    pub(crate) fn agent_archives_dir(&self) -> PathBuf {
+        self.agent_dir().join("archives")
+    }
+
+    pub(crate) fn agent_images_dir(&self) -> PathBuf {
+        self.agent_dir().join("images")
+    }
+
+    pub(crate) fn agent_artifacts_dir(&self) -> PathBuf {
+        self.agent_dir().join("artifacts")
+    }
+
+    pub(crate) fn agent_checkpoints_dir(&self) -> PathBuf {
+        self.agent_dir().join("checkpoints")
+    }
+
+    pub(crate) fn agent_scratch_dir(&self) -> PathBuf {
+        self.agent_dir().join("scratch")
     }
 
     pub(crate) fn cache_dir(&self) -> PathBuf {
         self.root.join("cache")
     }
 
+    #[allow(dead_code)]
     pub(crate) fn conpty_cache_dir(&self) -> PathBuf {
         self.cache_dir().join("conpty")
     }
 
+    #[allow(dead_code)]
     pub(crate) fn editors_cache_dir(&self) -> PathBuf {
         self.cache_dir().join("editors")
     }
 
     pub(crate) fn open_cache_dir(&self) -> PathBuf {
-        self.cache_dir().join("open-cache")
+        self.cache_dir().join("open")
     }
 
     pub(crate) fn sandboxes_dir(&self) -> PathBuf {
         self.root.join("sandboxes")
     }
 
+    #[allow(dead_code)]
     pub(crate) fn legacy_windows_sandboxes_dir(&self) -> PathBuf {
         self.root.join("windows-agent-workspaces")
     }
@@ -211,38 +205,30 @@ mod tests {
         let layout = StorageLayout::new(root);
 
         assert_eq!(layout.data_dir(), root.join("data"));
-        assert_eq!(
-            layout.main_db_path(),
-            root.join("data").join("shellspan-main.db")
-        );
+        assert_eq!(layout.main_db_path(), root.join("data").join("main.db"));
         assert_eq!(
             layout.frontend_state_db_path(),
-            root.join("data").join("frontend-state.db")
+            root.join("data").join("ui-state.db")
         );
         assert_eq!(layout.known_hosts_path(), root.join("data/known_hosts"));
         assert_eq!(
+            layout.terminal_journal_path(),
+            root.join("data/terminal-journal.db")
+        );
+        assert_eq!(
+            layout.terminal_journal_initialized_path(),
+            root.join("data/terminal-journal.init")
+        );
+        assert_eq!(layout.petdex_messages_path(), root.join("data/petdex.json"));
+        assert_eq!(layout.petdex_lock_path(), root.join("data/.petdex.lock"));
+        assert_eq!(layout.agent_dir(), root.join("agent"));
+        assert_eq!(
             layout.agent_checkpoints_dir(),
-            root.join("agent-runtime/checkpoints")
-        );
-        assert_eq!(
-            layout.terminal_submissions_dir(),
-            root.join("state/terminal/submissions")
-        );
-        assert_eq!(
-            layout.terminal_submissions_initialized_path(),
-            root.join("state/terminal/submissions.initialized")
-        );
-        assert_eq!(
-            layout.petdex_messages_path(),
-            root.join("state/petdex/messages.json")
-        );
-        assert_eq!(
-            layout.petdex_lock_path(),
-            root.join("state/petdex/messages.lock")
+            root.join("agent/checkpoints")
         );
         assert_eq!(layout.conpty_cache_dir(), root.join("cache/conpty"));
         assert_eq!(layout.editors_cache_dir(), root.join("cache/editors"));
-        assert_eq!(layout.open_cache_dir(), root.join("cache/open-cache"));
+        assert_eq!(layout.open_cache_dir(), root.join("cache/open"));
         assert_eq!(layout.sandboxes_dir(), root.join("sandboxes"));
         assert_eq!(
             layout.legacy_windows_sandboxes_dir(),
@@ -253,7 +239,10 @@ mod tests {
         assert_eq!(layout.skills_dir(), root.join("skills"));
         assert_eq!(layout.logs_dir(), root.join("logs"));
         assert_eq!(layout.models_config_path(), root.join("models.json"));
-        assert_eq!(layout.models_schema_path(), root.join("models.schema.json"));
+        assert_eq!(
+            layout.models_schema_path(),
+            root.join("cache/models.schema.json")
+        );
     }
 
     #[test]

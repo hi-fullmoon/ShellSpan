@@ -2912,7 +2912,7 @@ async fn large_native_results_become_verified_redacted_artifacts() {
 
     std::fs::remove_file(
         root.path()
-            .join("agent-runtime/artifacts/session-large-result")
+            .join("agent/artifacts/session-large-result")
             .join(format!("{}.bin", artifact.metadata.artifact_id)),
     )
     .unwrap();
@@ -3054,7 +3054,7 @@ async fn bound_terminal_result_is_redacted_before_model_context_and_session_pers
     assert!(!events.contains("top-secret-native-value"));
     let persisted = std::fs::read_to_string(
         root.path()
-            .join("agent-runtime")
+            .join("agent")
             .join("sessions")
             .join("session-visible-secret.jsonl"),
     )
@@ -5520,11 +5520,11 @@ async fn restart_preserves_waiting_open_model_request_after_request_start() {
     // Simulate process crash while the HTTP model request is in flight: copy
     // the persisted JSONL into a fresh storage root without cancelling first.
     let crashed = tempfile::tempdir().unwrap();
-    let crashed_sessions = crashed.path().join("agent-runtime/sessions");
+    let crashed_sessions = crashed.path().join("agent/sessions");
     std::fs::create_dir_all(&crashed_sessions).unwrap();
     std::fs::copy(
         root.path()
-            .join("agent-runtime/sessions/session-open-request-gate.jsonl"),
+            .join("agent/sessions/session-open-request-gate.jsonl"),
         crashed_sessions.join("session-open-request-gate.jsonl"),
     )
     .unwrap();

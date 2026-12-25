@@ -99,7 +99,7 @@ fn scratch_roots_are_private_outside_project_and_isolated_by_session() {
         .path()
         .canonicalize()
         .unwrap()
-        .join("agent-runtime/scratch");
+        .join("agent/scratch");
     assert_eq!(
         Path::new(&first.root).canonicalize().unwrap(),
         work.root
@@ -126,12 +126,8 @@ fn scratch_roots_are_private_outside_project_and_isolated_by_session() {
     assert_eq!(Path::new(&child.root).file_name().unwrap().len(), 16);
     assert!(!directory.join("workspaces").exists());
     let record: serde_json::Value = serde_json::from_slice(
-        &fs::read(
-            directory
-                .join("records")
-                .join(format!("{}.json", key("parent", &work.target).unwrap())),
-        )
-        .unwrap(),
+        &fs::read(directory.join(format!("{}.json", key("parent", &work.target).unwrap())))
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(record["version"], 1);
@@ -226,7 +222,7 @@ fn scratch_metadata_staging_cannot_follow_symlinks() {
     let work = Workspace::new();
     let _lease = work.acquire("staging-links");
     let state = work.store.state.lock().unwrap();
-    let pending = state.root.join("pending");
+    let pending = state.root.join(".pending");
     fs::rename(&pending, state.root.join("pending-original")).unwrap();
     let project = Path::new(work.target.cwd.as_ref().unwrap());
     std::os::unix::fs::symlink(project, pending).unwrap();
@@ -379,7 +375,7 @@ fn scratch_rejects_symlink_roots_and_collection_never_follows_output_links() {
     assert!(root.exists());
     assert!(Path::new(work.target.cwd.as_ref().unwrap()).exists());
     let data = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(work.root.path(), data.path().join("agent-runtime")).unwrap();
+    std::os::unix::fs::symlink(work.root.path(), data.path().join("agent")).unwrap();
     assert!(ScratchStore::open(data.path()).is_err());
 }
 

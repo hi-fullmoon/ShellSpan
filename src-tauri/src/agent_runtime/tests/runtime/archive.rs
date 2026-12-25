@@ -5,7 +5,7 @@ fn configured_runtime_reads_do_not_repeat_artifact_reconciliation() {
     let (root, runtime) = configured(FakeAdapter::new(vec![]));
     create(&runtime, "cached-config");
     std::fs::write(
-        root.path().join("agent-runtime/artifacts/unexpected"),
+        root.path().join("agent/artifacts/unexpected"),
         "invalid entry",
     )
     .unwrap();

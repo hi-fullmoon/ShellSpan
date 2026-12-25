@@ -11,7 +11,7 @@ use std::{
 };
 use tauri::State;
 
-pub(crate) const DATABASE_NAME: &str = "frontend-state.db";
+pub(crate) const DATABASE_NAME: &str = "ui-state.db";
 const PREFERENCE_KEYS: &[&str] = &[
     "shellspan.agentWorkspace.split",
     "shellspan.agentWorkspace.sidebarOpen",

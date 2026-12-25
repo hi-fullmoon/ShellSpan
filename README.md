@@ -89,7 +89,7 @@ For local macOS `.app` and `.dmg` builds, install Python 3 for the Bash build. T
 pnpm tauri:build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
 ```
 
-Release builds store application data in `~/.shellspan/shellspan-main.db`, while development builds use `~/.shellspan-dev/shellspan-main.db` and initialize or migrate the schema automatically on startup.
+Release builds store application data in `~/.shellspan/data/main.db`, while development builds use `~/.shellspan-dev/data/main.db` and initialize or migrate the schema automatically on startup.
 
 ## License
 

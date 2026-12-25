@@ -20,20 +20,16 @@ fn configured(root: &Path) -> SubmissionJournal {
     journal
 }
 
-fn state_root(root: &Path) -> PathBuf {
-    crate::storage_layout::StorageLayout::new(root).terminal_state_dir()
-}
-
-fn submissions_dir(root: &Path) -> PathBuf {
-    crate::storage_layout::StorageLayout::new(root).terminal_submissions_dir()
+fn data_dir(root: &Path) -> PathBuf {
+    crate::storage_layout::StorageLayout::new(root).data_dir()
 }
 
 fn marker_path(root: &Path) -> PathBuf {
-    crate::storage_layout::StorageLayout::new(root).terminal_submissions_initialized_path()
+    crate::storage_layout::StorageLayout::new(root).terminal_journal_initialized_path()
 }
 
 fn database(root: &Path) -> PathBuf {
-    submissions_dir(root).join("intentions.sqlite")
+    crate::storage_layout::StorageLayout::new(root).terminal_journal_path()
 }
 
 #[test]
@@ -43,7 +39,7 @@ fn first_initialization_is_lazy_and_records_the_storage_namespace() {
     assert!(!marker_path(root.path()).exists());
     assert!(!database(root.path()).exists());
     journal.record(&identity()).unwrap();
-    assert!(read_initialization_marker(&state_root(root.path())).unwrap());
+    assert!(read_initialization_marker(&data_dir(root.path())).unwrap());
     let connection = Connection::open(database(root.path())).unwrap();
     assert_eq!(
         connection
@@ -79,22 +75,6 @@ fn database_loss_refuses_live_and_restarted_operations_without_recreation() {
         .is_err());
     assert!(!database(root.path()).exists());
     assert_eq!(fs::read(backup).unwrap(), original);
-}
-
-#[test]
-fn directory_loss_does_not_create_a_new_namespace_after_restart() {
-    let root = tempfile::tempdir().unwrap();
-    configured(root.path()).record(&identity()).unwrap();
-    fs::rename(
-        submissions_dir(root.path()),
-        root.path().join("saved-directory"),
-    )
-    .unwrap();
-    assert!(configured(root.path())
-        .ensure_new_operation("agent", "task", "new")
-        .is_err());
-    assert!(!submissions_dir(root.path()).exists());
-    assert!(marker_path(root.path()).is_file());
 }
 
 #[test]
@@ -136,13 +116,13 @@ fn corrupt_or_non_file_markers_are_not_rewritten() {
 }
 
 #[test]
-fn an_existing_empty_directory_is_not_a_first_initialization() {
+fn an_existing_empty_database_is_not_a_first_initialization() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir_all(submissions_dir(root.path())).unwrap();
+    fs::create_dir_all(data_dir(root.path())).unwrap();
+    fs::write(database(root.path()), b"").unwrap();
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
-    assert!(!database(root.path()).exists());
     assert!(!marker_path(root.path()).exists());
 }
 
@@ -199,13 +179,13 @@ fn legacy_v1_migration_preserves_settled_and_unsettled_call_fences() {
             .unwrap(),
         SCHEMA_VERSION
     );
-    assert!(read_initialization_marker(&state_root(root.path())).unwrap());
+    assert!(read_initialization_marker(&data_dir(root.path())).unwrap());
 }
 
 #[test]
 fn incomplete_legacy_schema_is_not_repaired_into_an_empty_ledger() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir_all(submissions_dir(root.path())).unwrap();
+    fs::create_dir_all(data_dir(root.path())).unwrap();
     let connection = Connection::open(database(root.path())).unwrap();
     connection.pragma_update(None, "user_version", 1).unwrap();
     drop(connection);
@@ -248,7 +228,7 @@ fn unknown_database_version_is_not_reset() {
 #[test]
 fn legacy_schema_without_a_unique_call_key_is_rejected() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir_all(submissions_dir(root.path())).unwrap();
+    fs::create_dir_all(data_dir(root.path())).unwrap();
     let connection = Connection::open(database(root.path())).unwrap();
     connection.execute_batch("CREATE TABLE submissions(call_key TEXT NOT NULL, agent_session_id TEXT NOT NULL, record_json TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=1;").unwrap();
     drop(connection);
@@ -296,7 +276,7 @@ fn marker_symlinks_are_rejected_and_permissions_remain_private() {
     let root = tempfile::tempdir().unwrap();
     configured(root.path()).record(&identity()).unwrap();
     assert_eq!(
-        fs::metadata(submissions_dir(root.path()))
+        fs::metadata(data_dir(root.path()))
             .unwrap()
             .permissions()
             .mode()
@@ -316,4 +296,17 @@ fn marker_symlinks_are_rejected_and_permissions_remain_private() {
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
+}
+
+#[test]
+fn sqlite_rollback_journal_sidecar_is_not_treated_as_a_competing_namespace() {
+    let root = tempfile::tempdir().unwrap();
+    configured(root.path()).record(&identity()).unwrap();
+    let sidecar = data_dir(root.path()).join("terminal-journal.db-journal");
+    fs::write(&sidecar, b"").unwrap();
+    let restarted = configured(root.path());
+    assert_eq!(restarted.unresolved().unwrap().len(), 1);
+    assert!(restarted
+        .ensure_new_operation("agent", "task", "new-after-vacuum")
+        .is_ok());
 }

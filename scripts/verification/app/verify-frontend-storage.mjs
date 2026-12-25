@@ -57,7 +57,7 @@ try {
     } finally { clearTimeout(exitTimer); }
     child = undefined;
   }
-  assert.ok((await stat(path.join(directory, 'frontend-state.db'))).isFile());
+  assert.ok((await stat(path.join(directory, 'data', 'ui-state.db'))).isFile());
   assert.ok((await readdir(path.join(directory, 'logs'))).some(name => name === 'frontend.log'));
   console.log('Native storage passed: real IPC, SQLite reopen, revision conflicts, atomic detach, cancellation recovery, idempotent acknowledgement and shared log paths.');
 } finally {

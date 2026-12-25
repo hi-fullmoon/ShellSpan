@@ -61,7 +61,7 @@ the complete digest. A conflicting reservation or an occupied directory without
 a matching ownership record is rejected; files are never adopted or overwritten.
 `dataRoot` keeps the existing development/production/custom-root separation.
 Ownership records and the random installation identity stay in
-`{dataRoot}/agent-runtime/scratch`, outside the writable file root. No legacy
+`{dataRoot}/agent/scratch`, outside the writable file root. No legacy
 workspace paths are read or migrated. Native storage protection admits only the
 exact registered root for the owning session, with ordinary no-follow, digest
 and dispatch validation.

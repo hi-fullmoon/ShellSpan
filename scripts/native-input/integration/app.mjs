@@ -112,7 +112,7 @@ try{
 const initialization=await run([...initializationArguments,...(fixture?['--native-input-p2-credential','provision']:[])],'initialize',fixture?{reference:nativeEnvironment.SHELLSPAN_P2_CREDENTIAL_REFERENCE,password}:undefined);
 password=undefined;
 assert.equal(initialization,0,`Actual app initialization failed; ${destination}`);
-const database=new DatabaseSync(resolve(destination,'data/shellspan-main.db'));
+const database=new DatabaseSync(resolve(destination,'data/main.db'));
 assert.equal(database.prepare('SELECT MAX(version) AS version FROM schema_version').get().version,1);
 database.prepare('INSERT INTO preferences(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('llm.routes.v1',readFileSync(resolve(destination,'model-routes.json'),'utf8'));
 database.close();

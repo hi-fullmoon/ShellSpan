@@ -327,19 +327,18 @@ block 中插入固定 begin 调用。`PSConsoleHostReadLine` 只把该行返回�
 
 ## 持久化与恢复
 
-目录名不表达数据库版本：当前使用 `state/terminal/submissions/intentions.sqlite`，版本仍由
-SQLite格式字段和意图记录格式校验。若检测到竞争命名空间（如 `state/terminal/submissions-*` 或根目录未迁移的 `terminal-submissions*`），首次后台初始化必须返回
+目录名不表达数据库版本：当前使用 `data/terminal-journal.db`，版本仍由
+SQLite格式字段和意图记录格式校验。若检测到竞争命名空间（如 `data/terminal-journal*` 或 `data/terminal-submissions*` 下的非标准文件），首次后台初始化必须返回
 `TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED` 并拒绝新提交；不能通过创建空的新账本
 忽略可能已提交的记录或重复调用围栏。该检查也拒绝同名前缀的文件或符号链接。
-启动迁移仅对旧根目录 `terminal-submissions` 与 `terminal-submissions.initialized` 做原子、fail-closed 归位（先迁移哨兵再迁移目录），不合并或改写外国/竞争记录。
 
-`state/terminal/submissions/intentions.sqlite` 使用 SQLite WAL、synchronous=FULL，
+`data/terminal-journal.db` 使用 SQLite WAL、synchronous=FULL，
 schema user_version=2，意图记录的 JSON version 仍为 1；Unix 目录 0700、数据库 0600，拒绝 symlink/未知格式，运行打开不 CREATE。
 
-`state/terminal/submissions.initialized` 是独立于账本子目录的初始化标识，
+`data/terminal-journal.init` 是独立于数据库文件的初始化标识，
 首次创建账本之前以排他创建方式写入并同步；Unix 权限为 0600，读取不跟随符号链接。
-只有标识和账本目录都不存在的新命名空间允许首次初始化；已存在的空账本目录不视为首次初始化。
-初始化后数据库、账本目录或标识丢失，以及标识损坏、数据库只读或格式未知时均拒绝新操作，
+只有标识和数据库文件都不存在的新命名空间允许首次初始化；已存在的空数据库文件不视为首次初始化。
+初始化后数据库或标识丢失，以及标识损坏、数据库只读或格式未知时均拒绝新操作，
 不得创建空账本绕过已有记录。数据根目录是该存储命名空间的边界，不把更换数据根目录作为恢复或重放办法。
 
 已知 schema 1 的有效 SQLite 账本可以原地升级为 schema 2：先验证结构和未结算记录，

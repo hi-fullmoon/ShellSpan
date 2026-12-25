@@ -65,6 +65,7 @@ fn inspect_directory_permissions(path: &Path, denied_permissions: u32) -> Result
     Ok(())
 }
 
+#[cfg(all(test, windows))]
 pub(super) fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     write_json_staged(
         path,

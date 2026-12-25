@@ -115,21 +115,13 @@ async fn image_second_blob_failure_reclaims_first_blob_and_commits_no_partial_ba
     let refs = store
         .import(std::slice::from_ref(&second), &CancellationToken::new())
         .unwrap();
-    std::fs::create_dir(
-        storage
-            .path()
-            .join("agent-runtime/images")
-            .join(&refs[0].sha256),
-    )
-    .unwrap();
+    std::fs::create_dir(storage.path().join("agent/images").join(&refs[0].sha256)).unwrap();
     let mut batch = input("partial-write");
     batch.images.push(second);
     assert!(runtime.submit_images(batch).await.is_err());
-    assert!(
-        !std::fs::read_dir(storage.path().join("agent-runtime/images"))
-            .unwrap()
-            .any(|entry| entry.unwrap().file_type().unwrap().is_file())
-    );
+    assert!(!std::fs::read_dir(storage.path().join("agent/images"))
+        .unwrap()
+        .any(|entry| entry.unwrap().file_type().unwrap().is_file()));
     assert!(runtime
         .session("images")
         .unwrap()
@@ -149,7 +141,7 @@ async fn image_missing_blob_stops_request_before_provider_transport() {
     runtime.submit_images(input("one")).await.unwrap();
     runtime.await_idle("images").await.unwrap();
     drop(runtime);
-    for entry in std::fs::read_dir(storage.path().join("agent-runtime/images")).unwrap() {
+    for entry in std::fs::read_dir(storage.path().join("agent/images")).unwrap() {
         std::fs::remove_file(entry.unwrap().path()).unwrap();
     }
     let model = FakeAdapter::new(vec![reply("must not be called", &[])]);
@@ -406,7 +398,7 @@ async fn image_bad_batch_write_failure_and_every_cancel_boundary_never_enqueue()
             .is_empty());
         assert_eq!(model.request_count(), 0);
         assert_eq!(
-            std::fs::read_dir(storage.path().join("agent-runtime/images"))
+            std::fs::read_dir(storage.path().join("agent/images"))
                 .unwrap()
                 .count(),
             0
@@ -434,7 +426,7 @@ async fn image_bad_batch_write_failure_and_every_cancel_boundary_never_enqueue()
             .decode(blob.data)
             .unwrap(),
     );
-    let path = storage.path().join("agent-runtime/images").join(hash);
+    let path = storage.path().join("agent/images").join(hash);
     assert!(!path.exists(), "draft normalization must not write a blob");
     std::fs::create_dir(&path).unwrap();
     assert!(runtime.submit_images(input("fail-write")).await.is_err());
@@ -488,7 +480,7 @@ async fn image_blob_is_reclaimed_only_after_its_last_session_is_deleted() {
         runtime.cancel(id).await.unwrap();
         runtime.archive_session(id).unwrap();
     }
-    let directory = storage.path().join("agent-runtime/images");
+    let directory = storage.path().join("agent/images");
     let blob = std::fs::read_dir(&directory)
         .unwrap()
         .next()
@@ -629,10 +621,7 @@ async fn image_restart_reuses_pixels_and_missing_or_tampered_blob_fails_closed()
         })
         .unwrap();
     drop(requests);
-    let path = storage
-        .path()
-        .join("agent-runtime/images")
-        .join(&refs[0].sha256);
+    let path = storage.path().join("agent/images").join(&refs[0].sha256);
     let original = std::fs::read(&path).unwrap();
     std::fs::write(&path, vec![0; original.len()]).unwrap();
     assert!(restarted
@@ -673,14 +662,14 @@ async fn image_every_log_prefix_repairs_claim_once_and_preserves_actual_model_in
         .iter()
         .position(|e| matches!(e.payload, AgentSessionEventPayload::RequestHeader { .. }))
         .unwrap();
-    let blobs = std::fs::read_dir(storage.path().join("agent-runtime/images"))
+    let blobs = std::fs::read_dir(storage.path().join("agent/images"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect::<Vec<_>>();
     for end in enqueued..=header {
         for trailing in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let logs = dir.path().join("agent-runtime/sessions");
+            let logs = dir.path().join("agent/sessions");
             std::fs::create_dir_all(&logs).unwrap();
             let mut lines = events[..=end]
                 .iter()
@@ -690,7 +679,7 @@ async fn image_every_log_prefix_repairs_claim_once_and_preserves_actual_model_in
                 lines.push_str("{\"interrupted_write\":");
             }
             std::fs::write(logs.join("images.jsonl"), lines).unwrap();
-            let image_dir = dir.path().join("agent-runtime/images");
+            let image_dir = dir.path().join("agent/images");
             std::fs::create_dir_all(&image_dir).unwrap();
             for blob in &blobs {
                 std::fs::copy(blob, image_dir.join(blob.file_name().unwrap())).unwrap();

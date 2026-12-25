@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(crate) const CATALOG_OVERRIDES_KEY: &str = "llm.catalogOverrides.v1";
-pub(crate) const MODELS_CONFIG_SCHEMA_REF: &str = "./models.schema.json";
+pub(crate) const MODELS_CONFIG_SCHEMA_REF: &str = "./cache/models.schema.json";
 const CATALOG_OVERRIDES_SCHEMA_JSON: &str =
     include_str!("../../../protocol/llm/catalog-overrides.schema.json");
 

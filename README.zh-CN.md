@@ -89,7 +89,7 @@ pnpm build         # 检查并构建前端
 pnpm tauri:build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
 ```
 
-正式构建将数据保存在 `~/.shellspan/shellspan-main.db`，开发模式使用 `~/.shellspan-dev/shellspan-main.db`，首次启动和升级时自动初始化或迁移数据库结构。
+正式构建将数据保存在 `~/.shellspan/data/main.db`，开发模式使用 `~/.shellspan-dev/data/main.db`，首次启动和升级时自动初始化或迁移数据库结构。
 
 ## 许可证
 

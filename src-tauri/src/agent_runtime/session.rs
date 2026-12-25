@@ -725,7 +725,7 @@ impl AgentSessionStore {
     pub(crate) fn configure(&self, app_data_root: PathBuf) -> Result<(), String> {
         self.artifacts.configure(&app_data_root)?;
         let layout = crate::storage_layout::StorageLayout::new(&app_data_root);
-        let runtime_root = layout.agent_runtime_dir();
+        let runtime_root = layout.agent_dir();
         // Each conversation event carries its own format version.
         let root = layout.agent_sessions_dir();
         let archive_root = layout.agent_archives_dir();

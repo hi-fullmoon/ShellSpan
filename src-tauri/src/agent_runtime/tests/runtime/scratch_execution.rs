@@ -85,7 +85,7 @@ async fn scratch_scripts_execute_outside_project_with_original_cwd_on_both_surfa
                 scenario
                     .root
                     .path()
-                    .join("state/agent-runtime/scratch/records")
+                    .join("state/agent/scratch")
                     .join(format!("{key}.json")),
             )
             .unwrap(),
@@ -405,12 +405,7 @@ async fn scratch_reconnected_process_uses_original_files_and_current_termination
     assert_eq!(started["state"], "running");
     let handle = started["processHandle"].as_str().unwrap();
     let record: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            data_root
-                .join("agent-runtime/scratch/records")
-                .join(format!("{key}.json")),
-        )
-        .unwrap(),
+        &std::fs::read(data_root.join("agent/scratch").join(format!("{key}.json"))).unwrap(),
     )
     .unwrap();
     assert_eq!(record["version"], 2);

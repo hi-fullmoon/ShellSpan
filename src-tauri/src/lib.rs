@@ -41,7 +41,6 @@ mod sftp_orphans;
 mod sftp_pool;
 mod storage_layout;
 mod storage_maintenance;
-mod storage_migration;
 mod sudo_policy;
 pub mod terminal_broker;
 mod terminal_command;
@@ -428,7 +427,6 @@ pub fn run() {
                     .targets(targets)
                     .build(),
             )?;
-            storage_migration::migrate_if_needed(&shellspan_dir)?;
             let database = db::Database::open(&layout.main_db_path())?;
             #[cfg(all(feature = "native-input-acceptance", debug_assertions, target_os = "macos", target_arch = "aarch64"))]
             if agent_runtime::mac_sandbox_preview_active()
@@ -452,7 +450,7 @@ pub fn run() {
             };
             let petdex = petdex::PetdexAdapter::new(home_dir.clone());
             let message_adapter = petdex.clone();
-            let message_directory = layout.petdex_state_dir();
+            let message_directory = layout.data_dir();
             tauri::async_runtime::spawn_blocking(move || {
                 message_adapter.initialize_messages(&message_directory);
             });

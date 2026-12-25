@@ -17,7 +17,7 @@ mod remote;
 
 #[path = "scratch_storage.rs"]
 mod storage;
-use storage::{inspect_directory, private_directory, read_json, write_json, write_json_staged};
+use storage::{inspect_directory, private_directory, read_json, write_json_staged};
 
 const SUCCESS_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 const FAILURE_TTL_MS: u64 = 7 * SUCCESS_TTL_MS;
@@ -93,8 +93,8 @@ pub(super) fn owns_target(
     let data_root = fs::canonicalize(data_root).map_err(|e| e.to_string())?;
     let layout = crate::storage_layout::StorageLayout::new(&data_root);
     let root = layout.agent_scratch_dir();
-    inspect_directory(&root.join("records"))?;
-    let record: Record = read_json(&root.join("records").join(format!("{key}.json")))?;
+    inspect_directory(&root)?;
+    let record: Record = read_json(&root.join(format!("{key}.json")))?;
     validate_record_version(&record)?;
     if record.session_id != session
         || record.key != key
@@ -238,17 +238,16 @@ impl ScratchStore {
         let root = layout.agent_scratch_dir();
         let temporary_parent = layout.tmp_dir();
         let temporary_root = layout.tmp_agent_dir();
-        private_directory(&layout.agent_runtime_dir())?;
+        private_directory(&layout.agent_dir())?;
         private_directory(&root)?;
-        private_directory(&root.join("records"))?;
         storage::temporary_directory(&temporary_parent)?;
         private_directory(&temporary_root)?;
-        let instance_path = root.join("instance.json");
+        let instance_path = root.join(".instance.json");
         let instance: String = if instance_path.exists() {
             read_json(&instance_path)?
         } else {
             let value = Uuid::new_v4().simple().to_string();
-            write_json(&instance_path, &value)?;
+            write_json_staged(&instance_path, &value, &root.join(".pending"))?;
             value
         };
         if instance.len() != 32 || !instance.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -256,8 +255,15 @@ impl ScratchStore {
         }
         let mut records = BTreeMap::new();
         let mut local_directories = BTreeSet::new();
-        for entry in fs::read_dir(root.join("records")).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
+        for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if matches!(
+                entry.file_name().to_str(),
+                Some(".instance.json" | ".pending")
+            ) {
+                continue;
+            }
+            let path = entry.path();
             let record: Record = read_json(&path)?;
             validate_record_version(&record)?;
             if key(&record.session_id, &record.target)? != record.key
@@ -520,7 +526,7 @@ impl ScratchStore {
             let removed = match result {
                 Ok(()) => {
                     // Ownership metadata is application state, not user data.
-                    let record_path = root.join("records").join(format!("{key}.json"));
+                    let record_path = root.join(format!("{key}.json"));
                     match trash_workspace(&record_path) {
                         Ok(()) => true,
                         Err(error) => {
@@ -589,7 +595,7 @@ impl ScratchStore {
             let dir_name = &key[..LOCAL_DIRECTORY_KEY_LEN];
             known_dirs.insert(dir_name.to_string());
             let path = local_workspace_path(&state.temporary_root, key);
-            let record_path = state.root.join("records").join(format!("{key}.json"));
+            let record_path = state.root.join(format!("{key}.json"));
             let mut bytes = 0_u64;
             if let Ok(meta) = fs::symlink_metadata(&record_path) {
                 if !meta.file_type().is_symlink() && meta.is_file() {
@@ -724,7 +730,7 @@ impl ScratchStore {
 
         for (key, temp_root, root) in reclaimable {
             let path = local_workspace_path(&temp_root, &key);
-            let record_path = root.join("records").join(format!("{key}.json"));
+            let record_path = root.join(format!("{key}.json"));
             let mut bytes = 0_u64;
             if let Ok(meta) = fs::symlink_metadata(&record_path) {
                 if !meta.file_type().is_symlink() && meta.is_file() {
@@ -1046,12 +1052,9 @@ fn persist(state: &State, record: &Record) -> Result<(), String> {
     // Only published key.json files belong in the ownership index. Reopening
     // another runtime must not mistake an in-flight atomic write for a record.
     write_json_staged(
-        &state
-            .root
-            .join("records")
-            .join(format!("{}.json", record.key)),
+        &state.root.join(format!("{}.json", record.key)),
         record,
-        &state.root.join("pending"),
+        &state.root.join(".pending"),
     )
 }
 

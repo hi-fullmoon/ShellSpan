@@ -859,11 +859,7 @@ mod scheduler_tests {
             let _ = started(&mut rx).await;
             let _ = started(&mut rx).await;
             if artifact {
-                let directory = root
-                    .path()
-                    .join("agent-runtime")
-                    .join("artifacts")
-                    .join("storage");
+                let directory = root.path().join("agent").join("artifacts").join("storage");
                 std::fs::write(directory, "blocked artifact directory").unwrap();
             } else {
                 runtime.sessions.fail_appends_matching(|payload| {
