@@ -523,3 +523,106 @@ it('serializes concurrent reconnect calls instead of aborting earlier callers', 
   expect(calls).toBe(3);
   client.disconnect();
 });
+
+it('loads a large session from its tail page, ingests live events, and prepends older pages on demand', async () => {
+  const total = 1_500;
+  const allEvents: AgentSessionEvent[] = [created];
+  for (let seq = 1; seq < total; seq += 1) {
+    allEvents.push(sessionEvent(seq, {
+      turnId: `turn-${Math.floor(seq / 10)}`,
+      type: 'turn/start',
+    }));
+  }
+  const calls: Array<{ afterSeq?: number; beforeSeq?: number; tail?: boolean; limit: number }> = [];
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  const client = createClient('session-fixture', {
+    snapshot: async () => ({ ...snapshot(false), eventCount: allEvents.length }),
+    committedEvents: async (request) => {
+      calls.push({ afterSeq: request.afterSeq, beforeSeq: request.beforeSeq, tail: request.tail, limit: request.limit });
+      if (request.tail) {
+        const start = Math.max(0, allEvents.length - request.limit);
+        return {
+          events: allEvents.slice(start),
+          prevCursor: start > 0 ? start : undefined,
+        };
+      }
+      if (request.beforeSeq !== undefined) {
+        const end = request.beforeSeq;
+        const start = Math.max(0, end - request.limit);
+        return {
+          events: allEvents.slice(start, end),
+          prevCursor: start > 0 ? start : undefined,
+        };
+      }
+      const start = request.afterSeq === undefined ? 0 : request.afterSeq + 1;
+      const page = allEvents.slice(start, start + request.limit);
+      return {
+        events: page,
+        nextCursor: start + page.length < allEvents.length ? start + page.length : undefined,
+      };
+    },
+    subscribe: async (callback) => {
+      listener = callback;
+      return () => { listener = undefined; };
+    },
+  });
+
+  const initial = await client.connect();
+  expect(calls[0]?.tail).toBe(true);
+  expect(initial.hasOlderEvents).toBe(true);
+  expect(initial.events[0]?.seq).toBe(total - 1_024);
+  expect(initial.lastCommittedSeq).toBe(total - 1);
+
+  const liveEvent = sessionEvent(total, { turnId: 'turn-live', type: 'turn/start' });
+  allEvents.push(liveEvent);
+  listener?.(liveEvent);
+  const afterLive = await client.settled();
+  expect(afterLive.lastCommittedSeq).toBe(total);
+  expect(afterLive.hasOlderEvents).toBe(true);
+
+  const loaded = await client.loadOlder();
+  expect(calls.some((call) => call.beforeSeq === total - 1_024)).toBe(true);
+  expect(loaded.hasOlderEvents).toBe(false);
+  expect(loaded.events[0]?.seq).toBe(0);
+  expect(loaded.events.length).toBe(total + 1);
+  expect(loaded.lastCommittedSeq).toBe(total);
+  client.disconnect();
+});
+
+it('keeps the live stream healthy when loadOlder fails transiently', async () => {
+  const total = 1_200;
+  const allEvents: AgentSessionEvent[] = [created];
+  for (let seq = 1; seq < total; seq += 1) {
+    allEvents.push(sessionEvent(seq, { turnId: `turn-${seq}`, type: 'turn/start' }));
+  }
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  const client = createClient('session-fixture', {
+    snapshot: async () => ({ ...snapshot(false), eventCount: allEvents.length }),
+    committedEvents: async (request) => {
+      if (request.tail) {
+        const start = allEvents.length - request.limit;
+        return { events: allEvents.slice(start), prevCursor: start };
+      }
+      if (request.beforeSeq !== undefined) {
+        throw new Error('temporary older-page read failure');
+      }
+      return { events: [] };
+    },
+    subscribe: async (callback) => {
+      listener = callback;
+      return () => { listener = undefined; };
+    },
+  });
+
+  await client.connect();
+  await expect(client.loadOlder()).rejects.toThrow('temporary older-page read failure');
+  expect(client.state().syncError).toBeUndefined();
+
+  const liveEvent = sessionEvent(total, { turnId: 'turn-live', type: 'turn/start' });
+  allEvents.push(liveEvent);
+  listener?.(liveEvent);
+  const afterLive = await client.settled();
+  expect(afterLive.lastCommittedSeq).toBe(total);
+  expect(afterLive.syncError).toBeUndefined();
+  client.disconnect();
+});

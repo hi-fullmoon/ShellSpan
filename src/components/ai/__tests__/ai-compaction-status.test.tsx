@@ -274,6 +274,9 @@ it.each(['zh-CN', 'en-US'] as const)('renders standalone completed compaction as
     childKeys: [tool1.key, inTurn.key],
   };
   const { container: inTurnContainer } = render(<AiConversation nodes={[process]} status="idle" throughSeq={3} />);
+  const inTurnTrigger = inTurnContainer.querySelector<HTMLButtonElement>('.ai-turn-process-trigger');
+  expect(inTurnTrigger).not.toBeNull();
+  fireEvent.click(inTurnTrigger!);
   const inTurnMarker = inTurnContainer.querySelector('[data-ai-compaction-status="completed"]');
   expect(inTurnMarker).toHaveAttribute('data-variant', 'default');
   expect(inTurnMarker).not.toHaveAttribute('data-ai-compaction-boundary');

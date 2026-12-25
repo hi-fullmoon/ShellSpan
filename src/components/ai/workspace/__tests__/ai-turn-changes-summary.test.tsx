@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AiToolNode, AiTurnProcessNode } from '@/lib/ai/conversation-node';
+import type { AiAssistantMessageNode, AiConversationNode, AiToolNode, AiTurnProcessNode } from '@/lib/ai/conversation-node';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import { AiToolExpandedContent, buildTurnFileDiffPreview } from '../ai-tool-presentation';
@@ -13,6 +13,7 @@ import {
   shouldAutoExpandAllFiles,
   splitFilePath,
   summarizeTurnFileChanges,
+  useStableConversationTurnBaselines,
 } from '../ai-turn-changes-summary';
 
 function makeTool(overrides: Partial<AiToolNode>): AiToolNode {
@@ -877,5 +878,60 @@ describe('AiTurnChangesSummary', () => {
     const turnFooterCss = readFileSync('src/components/ai/styles/turn-footer.css', 'utf8');
     expect(turnFooterCss).not.toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\s*\{\s*overflow-x:\s*auto;/);
     expect(turnFooterCss).not.toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\[data-has-overflow-x\]\s+\.ai-diff-body\s*\{\s*padding-bottom:/);
+  });
+
+  it('preserves turnFileBaselines map identity while assistant text streams without process changes', () => {
+    const readTool = makeTool({
+      key: 'tool:read-1',
+      callId: 'call-read-1',
+      name: 'read_file',
+      nativeName: 'read_file',
+      input: { path: 'src/app.ts' },
+      output: { ok: true, content: 'export const x = 1;\n', offset: 0, truncated: false },
+    });
+    const process1 = makeProcess({
+      key: 'turn-process:turn-1',
+      turnId: 'turn-1',
+      children: [readTool],
+      childKeys: [readTool.key],
+    });
+    const makeAssistant = (seq: number, text: string): AiAssistantMessageNode => ({
+      kind: 'assistantMessage',
+      key: 'assistant:turn-2',
+      sourceKind: 'agent',
+      sessionId: 'sess-e',
+      turnId: 'turn-2',
+      stepId: 'step-1',
+      firstSeq: 10,
+      lastSeq: seq,
+      timestamp: new Date().toISOString(),
+      messageId: 'msg-2',
+      requestId: 'req-2',
+      blocks: [{ type: 'text', text }],
+      state: 'streaming',
+    });
+
+    const { result, rerender } = renderHook(
+      ({ nodes }: { nodes: readonly AiConversationNode[] }) => useStableConversationTurnBaselines(nodes),
+      { initialProps: { nodes: [process1, makeAssistant(10, 'Hello')] as readonly AiConversationNode[] } },
+    );
+    const first = result.current;
+    rerender({ nodes: [process1, makeAssistant(11, 'Hello world')] });
+    expect(result.current).toBe(first);
+
+    // Even a new turnProcess without file-baseline changes keeps prior turn entries stable
+    // and only updates when a new process key appears.
+    const process2 = makeProcess({
+      key: 'turn-process:turn-2',
+      turnId: 'turn-2',
+      children: [],
+      childKeys: [],
+    });
+    rerender({ nodes: [process1, process2, makeAssistant(12, 'Hello world!')] });
+    const second = result.current;
+    expect(second).not.toBe(first);
+    expect(second.get(process2.key)?.get('src/app.ts')).toBe('export const x = 1;\n');
+    rerender({ nodes: [process1, { ...process2, lastSeq: 13 }, makeAssistant(13, 'Hello world!!')] });
+    expect(result.current).toBe(second);
   });
 });

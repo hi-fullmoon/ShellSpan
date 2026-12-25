@@ -50,6 +50,11 @@ interface MessageScrollerProps {
   initialAnchor?: AiScrollAnchor;
   onAnchorChange?: (anchor: AiScrollAnchor) => void;
   onFollowLatest?: () => void;
+  hasOlder?: boolean;
+  hasNewer?: boolean;
+  loadingOlder?: boolean;
+  onAutoLoadOlder?: (options: { readonly allowTrimTail: boolean }) => void;
+  onAutoLoadNewer?: (options: { readonly allowTrimHead: boolean }) => void;
 }
 
 type ConversationScrollMode = 'anchored' | 'reading' | 'following';
@@ -61,6 +66,8 @@ interface ConversationScrollerProps extends MessageScrollerProps {
 }
 
 const SCROLL_EDGE_THRESHOLD = 8;
+const AUTO_LOAD_EDGE_PX = 240;
+const AUTO_LOAD_COOLDOWN_MS = 160;
 
 /** Remaining distance to the bottom edge; negative while rubber-band overscroll stretches past it. */
 function distanceToBottom(viewport: HTMLElement): number {
@@ -181,6 +188,11 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   initialAnchor,
   onAnchorChange,
   onFollowLatest,
+  hasOlder = false,
+  hasNewer = false,
+  loadingOlder = false,
+  onAutoLoadOlder,
+  onAutoLoadNewer,
   restoreToEnd = false,
   scrollMode,
   onScrollModeChange,
@@ -229,6 +241,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const pointerScrollStartRef = useRef<number | null>(null);
   const wheelScrollStartRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number | null>(null);
+  const lastAutoLoadAtRef = useRef<number>(0);
   const wasHiddenRef = useRef(false);
   const hiddenScrollTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -429,7 +442,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     suppressProgrammaticFollowRef.current = false;
     pointerScrollStartRef.current = null;
     const lastMessageId = contentRef.current && lastVisibleMessageItem(contentRef.current)?.getAttribute('data-message-id');
-    const smooth = !wasFollowing && !!lastMessageId
+    const smooth = !hasNewer && !wasFollowing && !!lastMessageId
       && !!viewportRef.current && !isNearBottom(viewportRef.current)
       && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     setFollowIntent(true);
@@ -439,7 +452,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     // than competing with a detached scroll-to-message animation.
     scrollToEnd({ behavior: smooth ? 'smooth' : 'instant' });
     onFollowLatest?.();
-  }, [hasTranscriptSelection, interruptRestore, onFollowLatest, scrollToEnd, setFollowIntent]);
+  }, [hasNewer, hasTranscriptSelection, interruptRestore, onFollowLatest, scrollToEnd, setFollowIntent]);
 
   useLayoutEffect(() => {
     let requested = false;
@@ -501,12 +514,48 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     if (viewport && isNearBottom(viewport)) smoothFollowInFlightRef.current = false;
     if (pauseForSelection()) return;
     const wheelStart = wheelScrollStartRef.current;
+    const previousScrollTop = lastScrollTopRef.current;
     lastScrollTopRef.current = viewport?.scrollTop ?? null;
-    if (viewport && wheelStart !== null && viewport.scrollTop > wheelStart + 0.5) {
+    let autoLoaded = false;
+    if (positionReady && viewport && viewport.clientHeight > 0 && previousScrollTop !== null && !smoothFollowInFlightRef.current) {
+      const now = performance.now();
+      if (now - lastAutoLoadAtRef.current >= AUTO_LOAD_COOLDOWN_MS) {
+        const content = contentRef.current;
+        const focusInsideContent = Boolean(content && document.activeElement && content.contains(document.activeElement));
+        if (
+          hasOlder
+          && !loadingOlder
+          && onAutoLoadOlder
+          && viewport.scrollTop < previousScrollTop - 0.5
+          && viewport.scrollTop >= 0
+          && viewport.scrollTop <= AUTO_LOAD_EDGE_PX
+        ) {
+          lastAutoLoadAtRef.current = now;
+          preserveHistoryPosition();
+          const allowTrimTail = !focusInsideContent && !hasTranscriptSelection()
+            && distanceToBottom(viewport) > viewport.clientHeight * 2;
+          onAutoLoadOlder({ allowTrimTail });
+          autoLoaded = true;
+        } else if (
+          hasNewer
+          && onAutoLoadNewer
+          && viewport.scrollTop > previousScrollTop + 0.5
+          && distanceToBottom(viewport) <= AUTO_LOAD_EDGE_PX
+        ) {
+          lastAutoLoadAtRef.current = now;
+          preserveHistoryPosition();
+          const allowTrimHead = !focusInsideContent && !hasTranscriptSelection()
+            && viewport.scrollTop > viewport.clientHeight * 2;
+          onAutoLoadNewer({ allowTrimHead });
+          autoLoaded = true;
+        }
+      }
+    }
+    if (!autoLoaded && viewport && wheelStart !== null && viewport.scrollTop > wheelStart + 0.5) {
       const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]');
       // Resume only after native downward movement arrives at the actual end.
       // A resize, near-bottom threshold or turn spacer cannot opt into tailing.
-      if (Math.abs(distanceToBottom(viewport)) <= 1 && (!spacer || spacer.hidden || getComputedStyle(spacer).display === 'none')) {
+      if (!hasNewer && Math.abs(distanceToBottom(viewport)) <= 1 && (!spacer || spacer.hidden || getComputedStyle(spacer).display === 'none')) {
         wheelScrollStartRef.current = null;
         suppressProgrammaticFollowRef.current = false;
         setFollowIntent(true);
@@ -515,15 +564,16 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     }
     // Keyboard scrolling happens after keydown's default action. Resume only
     // once that requested movement has actually reached the live edge.
-    if (viewport && resumeFollowOnScrollRef.current && isNearBottom(viewport)) {
+    if (!autoLoaded && viewport && !hasNewer && resumeFollowOnScrollRef.current && isNearBottom(viewport)) {
       setFollowIntent(true);
       resumeFollowOnScrollRef.current = false;
     }
     const start = pointerScrollStartRef.current;
     if (!viewport || start === null || Math.abs(viewport.scrollTop - start) <= 0.5) return;
     pointerScrollStartRef.current = viewport.scrollTop;
+    if (autoLoaded) return;
     suppressProgrammaticFollowRef.current = false;
-    if (viewport.scrollTop > start && isNearBottom(viewport)) {
+    if (!hasNewer && viewport.scrollTop > start && isNearBottom(viewport)) {
       setFollowIntent(true);
       // A prior upward drag enters the primitive's settling-jump mode. Native
       // scrollbar movement emits no wheel/key event to release that mode.
@@ -549,7 +599,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
         });
       }
     }
-  }, [generating, pauseForSelection, scrollToEnd, scrollToMessage, setFollowIntent, updateBottomVisibility]);
+  }, [generating, hasNewer, hasOlder, hasTranscriptSelection, loadingOlder, onAutoLoadNewer, onAutoLoadOlder, pauseForSelection, positionReady, preserveHistoryPosition, scrollToEnd, scrollToMessage, setFollowIntent, updateBottomVisibility]);
 
   const handleWheelCapture = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
     if (pauseForSelection()) return;
@@ -784,7 +834,12 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       </MessageScrollerViewport>
       <Tooltip>
         <TooltipTrigger render={<MessageScrollerButton
-          className={cn('group/latest-message data-[active=false]:hidden', atBottom && 'hidden')}
+          className={cn(
+            'group/latest-message',
+            !hasNewer && 'data-[active=false]:hidden',
+            !hasNewer && atBottom && 'hidden',
+            hasNewer && 'pointer-events-auto scale-100 opacity-100 translate-y-0',
+          )}
           aria-label={t('ai.scrollToLatest')}
           onClick={(event) => {
             event.preventDefault();

@@ -243,6 +243,10 @@ pub(crate) struct AgentCommittedEventsRequest {
     pub(crate) session_id: String,
     #[serde(default)]
     pub(crate) after_seq: Option<u64>,
+    #[serde(default)]
+    pub(crate) before_seq: Option<u64>,
+    #[serde(default)]
+    pub(crate) tail: Option<bool>,
     pub(crate) limit: usize,
 }
 
@@ -252,6 +256,8 @@ pub(crate) struct AgentSessionEventPage {
     pub(crate) events: Vec<AgentSessionEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) next_cursor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prev_cursor: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) storage_fault_at_seq: Option<u64>,
 }
@@ -3539,6 +3545,7 @@ impl AgentSessionStore {
         Ok(AgentSessionEventPage {
             events,
             next_cursor: (end < record.events.len()).then_some(end as u64),
+            prev_cursor: (start > 0).then_some(start as u64),
             storage_fault_at_seq: record.storage_fault_at_seq,
         })
     }
@@ -3547,11 +3554,93 @@ impl AgentSessionStore {
         &self,
         request: AgentCommittedEventsRequest,
     ) -> Result<AgentSessionEventPage, String> {
-        let cursor = request.after_seq.map(|seq| seq.saturating_add(1));
-        self.events_page(AgentSessionEventsRequest {
-            session_id: request.session_id,
-            cursor,
-            limit: request.limit,
+        let is_tail = request.tail == Some(true);
+        let mode_count = usize::from(request.after_seq.is_some())
+            + usize::from(request.before_seq.is_some())
+            + usize::from(is_tail);
+        if mode_count > 1 {
+            return Err(
+                "Agent Session event page cannot combine afterSeq, beforeSeq, and tail".into(),
+            );
+        }
+        if !is_tail && request.before_seq.is_none() {
+            let cursor = request.after_seq.map(|seq| seq.saturating_add(1));
+            return self.events_page(AgentSessionEventsRequest {
+                session_id: request.session_id,
+                cursor,
+                limit: request.limit,
+            });
+        }
+        validate_identifier(&request.session_id, "sessionId")?;
+        validate_page_limit(request.limit, MAX_EVENT_PAGE_SIZE, "event")?;
+        let inner = self.lock_configured()?;
+        let record = inner
+            .sessions
+            .get(&request.session_id)
+            .ok_or_else(|| "Agent session was not found".to_string())?;
+        let end = if is_tail {
+            record.events.len()
+        } else {
+            let before = request.before_seq.unwrap_or(0);
+            if before > record.events.len() as u64 || before > MAX_JS_SAFE_INTEGER {
+                return Err("Agent Session event cursor is invalid".into());
+            }
+            before as usize
+        };
+        if end == 0 {
+            return Ok(AgentSessionEventPage {
+                events: Vec::new(),
+                next_cursor: None,
+                prev_cursor: None,
+                storage_fault_at_seq: record.storage_fault_at_seq,
+            });
+        }
+        let raw_start = end.saturating_sub(request.limit);
+        let mut start = raw_start;
+        // Sessions containing rewind markers need full effective-timeline replay
+        // on initial tail open so superseded turns are never misprojected.
+        if is_tail
+            && start > 0
+            && record.events.iter().any(|event| {
+                matches!(
+                    event.payload,
+                    AgentSessionEventPayload::SessionRewound { .. }
+                )
+            })
+        {
+            let fallback_end = request.limit.min(record.events.len());
+            let mut events = record.events[0..fallback_end].to_vec();
+            for event in &mut events {
+                crate::llm::replay::public_event_projection(event);
+            }
+            return Ok(AgentSessionEventPage {
+                events,
+                next_cursor: (fallback_end < record.events.len()).then_some(fallback_end as u64),
+                prev_cursor: None,
+                storage_fault_at_seq: record.storage_fault_at_seq,
+            });
+        }
+        if start > 0 {
+            // Advance start within the first half of the page to a clean turn
+            // boundary so the returned window stays <= limit and starts on a
+            // complete user turn whenever possible.
+            let align_limit = (raw_start + (request.limit / 2)).min(end);
+            for candidate in raw_start..align_limit {
+                if is_turn_window_boundary(&record.events[candidate].payload) {
+                    start = candidate;
+                    break;
+                }
+            }
+        }
+        let mut events = record.events[start..end].to_vec();
+        for event in &mut events {
+            crate::llm::replay::public_event_projection(event);
+        }
+        Ok(AgentSessionEventPage {
+            events,
+            next_cursor: (end < record.events.len()).then_some(end as u64),
+            prev_cursor: (start > 0).then_some(start as u64),
+            storage_fault_at_seq: record.storage_fault_at_seq,
         })
     }
 
@@ -3565,6 +3654,10 @@ impl AgentSessionStore {
         }
         Ok(inner)
     }
+}
+
+fn is_turn_window_boundary(payload: &AgentSessionEventPayload) -> bool {
+    matches!(payload, AgentSessionEventPayload::TurnStart)
 }
 
 fn validate_create_request(request: &CreateAgentSessionRequest) -> Result<(), String> {

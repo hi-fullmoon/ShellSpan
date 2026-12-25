@@ -288,6 +288,8 @@ fn failed_settlement_is_reported_at_the_committed_cursor_until_storage_recovers(
             .committed_events_page(AgentCommittedEventsRequest {
                 session_id: "session-1".into(),
                 after_seq,
+                before_seq: None,
+                tail: None,
                 limit: 16,
             })
             .unwrap()

@@ -259,15 +259,36 @@ it('folds recovered output-limit partial text inside process and keeps the compl
   expect(topLevelAnswers).toHaveLength(1);
   expect(topLevelAnswers[0].querySelector('.ai-assistant-stopped')).toBeNull();
 
-  const partial = screen.getByText('Intermediate draft before limit');
-  expect(partial.closest('[data-ai-process-owner]')).toBeInTheDocument();
-  expect(partial).not.toBeVisible();
+  expect(screen.queryByText('Intermediate draft before limit')).toBeNull();
 
   fireEvent.click(trigger);
+  const partial = await screen.findByText('Intermediate draft before limit');
+  expect(partial.closest('[data-ai-process-owner]')).toBeInTheDocument();
   await waitFor(() => expect(partial).toBeVisible());
   const rows = processRows(container, trigger);
   const partialRow = partial.closest<HTMLElement>('[data-ai-process-owner]')!;
   const retryRow = screen.getByText('Continuing in smaller steps (1/2)').closest<HTMLElement>('[data-ai-process-owner]')!;
   expect(rows.indexOf(partialRow)).toBeGreaterThanOrEqual(0);
   expect(rows.indexOf(partialRow)).toBeLessThan(rows.indexOf(retryRow));
+});
+
+it('defers mounting collapsed process bodies until expanded and unmounts after the collapse settle delay', async () => {
+  const { events } = conversationFoldRecording.completed;
+  const { container } = render(conversation(events, 'completed'));
+  const trigger = container.querySelector<HTMLButtonElement>('.ai-turn-process-trigger')!;
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(container.querySelectorAll('[data-ai-process-owner] .ai-transcript-flow-item')).toHaveLength(0);
+
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(container.querySelectorAll('[data-ai-process-owner] .ai-transcript-flow-item').length).toBeGreaterThan(0);
+
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  // Remains warm during the transition/reopen window before releasing DOM.
+  expect(container.querySelectorAll('[data-ai-process-owner] .ai-transcript-flow-item').length).toBeGreaterThan(0);
+  await waitFor(
+    () => expect(container.querySelectorAll('[data-ai-process-owner] .ai-transcript-flow-item')).toHaveLength(0),
+    { timeout: 2_500 },
+  );
 });

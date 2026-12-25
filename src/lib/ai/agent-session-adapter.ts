@@ -91,6 +91,7 @@ interface AgentCommittedClientLike {
   reconnect(): Promise<AgentSessionStreamState>;
   refresh?(): Promise<AgentSessionStreamState>;
   retrySync?(): Promise<AgentSessionStreamState>;
+  loadOlder?(): Promise<AgentSessionStreamState>;
   disconnect(): void;
 }
 
@@ -644,7 +645,7 @@ export function agentSessionView(state: AgentSessionStreamState, projected?: {
     throughSeq: state.lastCommittedSeq ?? null,
     revision: state.lastCommittedSeq === undefined ? state.snapshot.eventCount : state.lastCommittedSeq + 1,
     committedOperationIds: derived.committedOperationIds,
-    canLoadOlder: false,
+    canLoadOlder: Boolean(state.hasOlderEvents),
     contextUsage: derived.contextUsage,
     canCompactContext: derived.canCompactContext,
   };
@@ -681,6 +682,7 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
       && previous.syncError === state.syncError
       && previous.syncRecovery === state.syncRecovery
       && previous.storageFaultAtSeq === state.storageFaultAtSeq
+      && previous.hasOlderEvents === state.hasOlderEvents
       && previous.hasTerminalEvent === state.hasTerminalEvent) return view;
     const metadataEvents = metadata(state.events);
     if (
@@ -1412,7 +1414,15 @@ export function createAgentSessionAdapter(
       for (const listener of entry.listeners) listener(view);
       return { view, result };
     },
-    async loadOlder(_sessionId: string, _cursor: string): Promise<readonly AiConversationNode[]> {
+    async loadOlder(sessionId: string, _cursor: string): Promise<readonly AiConversationNode[]> {
+      const entry = ensureEntry(sessionId);
+      if (!entry.client.loadOlder) return [];
+      const state = await entry.client.loadOlder();
+      const view = entry.project(state);
+      if (entry.view !== view) {
+        entry.view = view;
+        for (const listener of entry.listeners) listener(view);
+      }
       return [];
     },
     async loadArtifact(sessionId: string, artifactId: string, maxBytes: number) {

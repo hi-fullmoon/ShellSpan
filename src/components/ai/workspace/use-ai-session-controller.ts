@@ -3673,7 +3673,22 @@ export function useAiSessionController({
       signal.throwIfAborted();
       if (!sessions.some(session => session.id === summary.id && session.kind === summary.kind && !session.archived)) throw new Error('CHAT_REFERENCE_READ');
       let referenced: AiSessionView;
-      try { referenced = await (adapter.retrySync ? adapter.retrySync(summary.id) : adapter.open(summary.id)); }
+      try {
+        referenced = await (adapter.retrySync ? adapter.retrySync(summary.id) : adapter.open(summary.id));
+        while (referenced.canLoadOlder) {
+          signal.throwIfAborted();
+          const beforeFirstSeq = referenced.nodes[0]?.firstSeq ?? 0;
+          await adapter.loadOlder(summary.id, String(beforeFirstSeq));
+          const updated = adapter.peek?.(summary.id) ?? await adapter.open(summary.id);
+          if (
+            updated.nodes[0]?.firstSeq === beforeFirstSeq
+            && updated.canLoadOlder
+          ) {
+            break;
+          }
+          referenced = updated;
+        }
+      }
       catch { throw new Error('CHAT_REFERENCE_READ'); }
       signal.throwIfAborted();
       if (referenced.canLoadOlder || referenced.syncError || referenced.summary.id !== summary.id) throw new Error('CHAT_REFERENCE_READ');

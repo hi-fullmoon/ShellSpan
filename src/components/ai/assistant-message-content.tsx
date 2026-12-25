@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import hljs from 'highlight.js/lib/common';
 import { toast } from 'sonner';
 import { Check, Copy, ExternalLink, Terminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -28,6 +27,14 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import {
+  getCachedCodeBlockHtml,
+  HIGHLIGHT_CODE_LIMIT,
+  highlightCodeBlockSync,
+  resolveCodeHighlightLanguage,
+  scheduleCodeBlockHighlight,
+  SYNC_CODE_HIGHLIGHT_LIMIT,
+} from '@/lib/ai/code-highlight';
 import { aiLocalFileReference } from '@/lib/ai/file-reference';
 import { remarkAutolinkBoundaries } from '@/lib/markdown-autolink';
 import { isTerminalInsertLanguage, sanitizeSingleLineTerminalCommand } from '@/lib/ai/terminal-insert';
@@ -60,31 +67,6 @@ function codeClassNameFromNode(node: React.ReactNode): string | undefined {
   const child = React.Children.toArray(node).find(React.isValidElement);
   if (!React.isValidElement<{ className?: string }>(child)) return undefined;
   return child.props.className;
-}
-
-const HIGHLIGHT_CODE_LIMIT = 32 * 1024;
-const HIGHLIGHT_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
-  vue: 'xml',
-  svg: 'xml',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  docker: 'dockerfile',
-  dotenv: 'ini',
-  env: 'ini',
-  conf: 'ini',
-  cfg: 'ini',
-  shellsession: 'bash',
-  console: 'bash',
-  ps1: 'powershell',
-  pwsh: 'powershell',
-};
-
-function resolveHighlightLanguage(language: string): string | null {
-  const normalized = language.trim().toLowerCase();
-  if (!normalized) return null;
-  if (hljs.getLanguage(normalized)) return normalized;
-  const alias = HIGHLIGHT_LANGUAGE_ALIASES[normalized];
-  return alias && hljs.getLanguage(alias) ? alias : null;
 }
 
 function isFencedCodeBlockClosed(source: string, startOffset?: number, endOffset?: number): boolean {
@@ -226,16 +208,61 @@ function MarkdownCodeBlock({
   const deferHighlight = selectionDeferred
     || (isStable && !highlightedRef.current && selectionIntersectsElement(viewportRef.current));
   const shouldHighlight = isStable && !deferHighlight;
-  const highlightedHtml = useMemo(() => {
-    if (!shouldHighlight || !code || rawCode.length > HIGHLIGHT_CODE_LIMIT) return null;
-    const resolved = resolveHighlightLanguage(language);
-    if (!resolved) return null;
-    try {
-      return hljs.highlight(rawCode, { language: resolved, ignoreIllegals: true }).value;
-    } catch {
-      return null;
+  const resolvedLanguage = useMemo(() => resolveCodeHighlightLanguage(language), [language]);
+  const syncHighlightedHtml = useMemo(() => {
+    if (!shouldHighlight || !code || !resolvedLanguage || rawCode.length > HIGHLIGHT_CODE_LIMIT) return null;
+    const cached = getCachedCodeBlockHtml(resolvedLanguage, rawCode);
+    if (cached !== undefined) return cached;
+    if (rawCode.length <= SYNC_CODE_HIGHLIGHT_LIMIT) {
+      return highlightCodeBlockSync(resolvedLanguage, rawCode);
     }
-  }, [shouldHighlight, code, rawCode, language]);
+    return null;
+  }, [shouldHighlight, code, rawCode, resolvedLanguage]);
+  const [asyncHighlight, setAsyncHighlight] = useState<{ language: string; code: string; html: string } | null>(null);
+  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
+  const needsAsyncHighlight = Boolean(
+    shouldHighlight
+    && code
+    && resolvedLanguage
+    && rawCode.length > SYNC_CODE_HIGHLIGHT_LIMIT
+    && rawCode.length <= HIGHLIGHT_CODE_LIMIT
+    && syncHighlightedHtml === null
+    && !(asyncHighlight && asyncHighlight.language === resolvedLanguage && asyncHighlight.code === rawCode),
+  );
+  useEffect(() => {
+    if (!needsAsyncHighlight || nearViewport || typeof IntersectionObserver === 'undefined') return;
+    const element = viewportRef.current;
+    if (!element) {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [needsAsyncHighlight, nearViewport]);
+  useEffect(() => {
+    if (!needsAsyncHighlight || !nearViewport || !resolvedLanguage) return;
+    return scheduleCodeBlockHighlight(resolvedLanguage, rawCode, (html) => {
+      if (html === null) return;
+      if (selectionIntersectsElement(viewportRef.current)) {
+        setSelectionDeferred(true);
+        return;
+      }
+      setAsyncHighlight({ language: resolvedLanguage, code: rawCode, html });
+    });
+  }, [needsAsyncHighlight, nearViewport, rawCode, resolvedLanguage]);
+  const highlightedHtml = syncHighlightedHtml
+    ?? (shouldHighlight && resolvedLanguage && asyncHighlight?.language === resolvedLanguage && asyncHighlight.code === rawCode
+      ? asyncHighlight.html
+      : null);
   useLayoutEffect(() => {
     highlightedRef.current = highlightedHtml !== null;
     if (deferHighlight && !selectionDeferred) setSelectionDeferred(true);

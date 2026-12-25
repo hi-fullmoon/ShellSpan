@@ -14,14 +14,17 @@ import { AiNoticeAction } from './ai-notice-action';
 import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-status';
 import { MessageScroller } from '../chat-primitives';
 import { AiConversationNodeSeat, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
-import { AiTurnFileBaselinesContext, buildConversationTurnBaselines } from './ai-turn-changes-summary';
+import { AiTurnFileBaselinesContext, useStableConversationTurnBaselines } from './ai-turn-changes-summary';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { conversationRows, type AiConversationRow } from './ai-conversation-rows';
-import { processDisclosureKey, processFoldsOnCompletion, registerProcessMember, useProcessDisclosure } from './ai-process-disclosure';
+import { isReadingProcess, processDisclosureKey, processFoldsOnCompletion, registerProcessMember, useProcessDisclosure } from './ai-process-disclosure';
 
 const statusItemClassName = '[content-visibility:visible] [contain-intrinsic-size:none]';
 const HISTORY_PAGE_SIZE = 80;
+const HISTORY_MAX_WINDOW_NODES = 240;
+const HISTORY_LOADING_INDICATOR_DELAY_MS = 150;
 export const SLOW_RESPONSE_HINT_DELAY_MS = 15_000;
+export const COLLAPSED_PROCESS_UNMOUNT_DELAY_MS = 1_200;
 
 const PendingResponseIndicator = memo(function PendingResponseIndicator({ processing, continuing = false, slow = false }: {
   scrollItemClassName: string; processing: boolean; continuing?: boolean; slow?: boolean;
@@ -173,20 +176,35 @@ const ConversationRow = memo(function ConversationRow({
 }: ComponentProps<typeof AiConversationNodeSeat> & Omit<AiConversationRow, 'node' | 'processChildKeys'> & { indicator?: ReactNode; panelId: string }) {
   const { open } = useProcessDisclosure(processMember ? process : undefined);
   const ref = useRef<HTMLDivElement>(null);
+  const processRef = useRef(process);
+  processRef.current = process;
   const processKey = process && processDisclosureKey(process);
+  const isCollapsedMember = Boolean(processMember && !open);
+  const [bodyMounted, setBodyMounted] = useState(() => !isCollapsedMember);
+  if (!isCollapsedMember && !bodyMounted) {
+    setBodyMounted(true);
+  }
+  useEffect(() => {
+    if (!isCollapsedMember || !bodyMounted) return;
+    const timer = setTimeout(() => {
+      if (processRef.current && isReadingProcess(processRef.current, ref.current)) return;
+      setBodyMounted(false);
+    }, COLLAPSED_PROCESS_UNMOUNT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [bodyMounted, isCollapsedMember, processKey]);
   useLayoutEffect(() => {
-    if (process && processMember && ref.current) return registerProcessMember(process, ref.current);
-  }, [processKey, processMember]);
+    if (process && processMember && bodyMounted && ref.current) return registerProcessMember(process, ref.current);
+  }, [bodyMounted, processKey, processMember]);
   return (
     <Collapsible className="ai-conversation-row flex min-w-0 flex-col gap-4" open={!processMember || open}
       data-ai-process-owner={processMember ? process?.key : undefined}>
       <CollapsibleContent id={panelId} keepMounted className="ai-conversation-row-panel">
         <div ref={ref} className="ai-conversation-row-body" data-ai-process-child={processMember ? props.node.kind : undefined}
           data-ai-process-child-key={processMember ? props.node.key : undefined}>
-          <AiConversationNodeSeat {...props} inTurnProcess={processMember}
+          {bodyMounted && <AiConversationNodeSeat {...props} inTurnProcess={processMember}
             groupedTools={groupedTools}
             turnProcess={props.node.kind === 'turnTail' ? process : undefined}
-            processControlOnly={props.node.kind === 'turnProcess'} hasResponse={hasResponse} />
+            processControlOnly={props.node.kind === 'turnProcess'} hasResponse={hasResponse} />}
         </div>
       </CollapsibleContent>
       {indicator && (props.node.kind === 'turnTail' ? <div className="ml-1.5">{indicator}</div> : indicator)}
@@ -360,14 +378,25 @@ export const AiConversation = memo(function AiConversation({
   if (anchorState.latestTurnKey !== latestTurnKey || anchorState.activeAnchorKey !== activeAnchorKey) {
     setAnchorState({ latestTurnKey, activeAnchorKey });
   }
-  const { nodes, startIndex, saveAnchor, revealOlder, resumeFollowing } = useConversationHistory(
+  const { nodes, startIndex, hasNewer, saveAnchor, revealOlder, revealNewer, resumeFollowing } = useConversationHistory(
     allNodes,
     HISTORY_PAGE_SIZE,
     initialAnchor,
     onAnchorChange,
     onLoadOlder,
     activeAnchorKey,
+    { alignToTurn: true, maxWindowNodes: HISTORY_MAX_WINDOW_NODES },
   );
+  const [showLoadingOlderLabel, setShowLoadingOlderLabel] = useState(false);
+  useEffect(() => {
+    if (!loadingOlder) {
+      setShowLoadingOlderLabel(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowLoadingOlderLabel(true), HISTORY_LOADING_INDICATOR_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [loadingOlder]);
+  const hasOlder = startIndex > 0 || canLoadOlder;
   const rows = useMemo(() => conversationRows(nodes), [nodes]);
   const footerTurns = new Set(
     allNodes.flatMap((node) => (node.kind === 'turnProcess' && node.hasStartBoundary ? [`${node.sessionId}:${node.turnId}`] : [])),
@@ -437,7 +466,7 @@ export const AiConversation = memo(function AiConversation({
         onWakeRetry={onWakeRetry}
       />
     ) : null;
-  const turnFileBaselines = useMemo(() => buildConversationTurnBaselines(allNodes), [allNodes]);
+  const turnFileBaselines = useStableConversationTurnBaselines(allNodes);
   return (
     <AiSlowResponseContext.Provider value={slowResponse && !stalledMidStream}>
     <AiTurnFileBaselinesContext.Provider value={turnFileBaselines}>
@@ -451,11 +480,16 @@ export const AiConversation = memo(function AiConversation({
       initialAnchor={initialAnchor}
       onAnchorChange={saveAnchor}
       onFollowLatest={resumeFollowing}
+      hasOlder={hasOlder}
+      hasNewer={hasNewer}
+      loadingOlder={loadingOlder}
+      onAutoLoadOlder={revealOlder}
+      onAutoLoadNewer={revealNewer}
       header={
-        (startIndex > 0 || canLoadOlder) && (
+        hasOlder && (
           <div className="ai-load-older flex justify-center py-1">
-            <Button variant="ghost" size="sm" disabled={loadingOlder} onClick={revealOlder}>
-              {loadingOlder ? t('common.loading') : t('ai.workspace.loadOlder')}
+            <Button variant="ghost" size="sm" disabled={loadingOlder} onClick={() => revealOlder()}>
+              {showLoadingOlderLabel ? t('common.loading') : t('ai.workspace.loadOlder')}
             </Button>
           </div>
         )

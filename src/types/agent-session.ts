@@ -896,6 +896,7 @@ export interface AgentSessionListPage {
 export interface AgentSessionEventPage {
   readonly events: readonly AgentSessionEvent[];
   readonly nextCursor?: number;
+  readonly prevCursor?: number;
   /** The running process could not write its settlement. This is not a journal event. */
   readonly storageFaultAtSeq?: number;
 }
@@ -927,6 +928,8 @@ export interface AgentSessionEventsRequest {
 export interface AgentCommittedEventsRequest {
   readonly sessionId: string;
   readonly afterSeq?: number;
+  readonly beforeSeq?: number;
+  readonly tail?: boolean;
   readonly limit: number;
 }
 

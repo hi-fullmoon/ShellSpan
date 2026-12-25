@@ -67,6 +67,7 @@ export interface AgentSessionStreamState {
   readonly snapshot?: AgentSessionSnapshot;
   readonly events: readonly AgentSessionEvent[];
   readonly lastCommittedSeq?: number;
+  readonly hasOlderEvents?: boolean;
   readonly hasTerminalEvent: boolean;
   readonly storageFaultAtSeq?: number;
   readonly syncError?: Error;
@@ -121,10 +122,12 @@ export class AgentSessionCommittedClient {
 
   state(): AgentSessionStreamState {
     const last = this.events.last;
+    const first = this.events.first;
     return {
       snapshot: this.snapshotValue,
       events: this.events.snapshot(),
       lastCommittedSeq: last?.seq,
+      hasOlderEvents: first !== undefined && first.seq > 0,
       hasTerminalEvent: this.hasTerminalEventValue,
       storageFaultAtSeq: this.storageFaultAtSeq,
       syncError: this.syncError,
@@ -167,6 +170,9 @@ export class AgentSessionCommittedClient {
       signal.throwIfAborted();
       this.snapshotValue = snapshot;
       this.childSnapshotSeq = snapshot.eventCount - 1;
+      if (this.events.length === 0 && snapshot.eventCount > PAGE_SIZE) {
+        await this.fetchTail(signal);
+      }
       await this.refreshCommitted(signal);
       // Keep buffering until replay is fully drained. Live work must not race
       // a buffered event's asynchronous gap repair.
@@ -273,6 +279,44 @@ export class AgentSessionCommittedClient {
     return this.settled();
   }
 
+  /** Load one older page before the current earliest committed event. */
+  async loadOlder(): Promise<AgentSessionStreamState> {
+    if (!this.connection || !this.unlisten) await this.connect();
+    const signal = this.connection?.signal;
+    if (!signal) return this.state();
+    // Run serially with the work queue without tripping full-stream syncError
+    // recovery if an older-page read fails transiently.
+    const previous = this.work;
+    let release!: () => void;
+    this.work = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      await previous;
+      signal.throwIfAborted();
+      const earliest = this.events.first?.seq;
+      if (earliest === undefined || earliest <= 0) return this.state();
+      const page = await readTransport(signal, () => this.transport.committedEvents({
+        sessionId: this.sessionId,
+        beforeSeq: earliest,
+        limit: PAGE_SIZE,
+      }));
+      signal.throwIfAborted();
+      if (page.events.length === 0) return this.state();
+      for (let index = 0; index < page.events.length; index += 1) {
+        const event = page.events[index];
+        this.validateEnvelope(event);
+        if (index > 0 && event.seq !== page.events[index - 1].seq + 1) {
+          throw new Error(`Committed Agent older page has a gap before seq ${event.seq}`);
+        }
+      }
+      this.events.prepend(page.events);
+      this.storageFaultAtSeq = page.storageFaultAtSeq ?? this.storageFaultAtSeq;
+      this.publishNow(true);
+      return this.state();
+    } finally {
+      release();
+    }
+  }
+
   private enqueue(signal: AbortSignal, operation: () => Promise<void>): Promise<void> {
     this.work = this.work.then(async () => {
       if (signal.aborted) return;
@@ -303,8 +347,8 @@ export class AgentSessionCommittedClient {
     this.requiredSeq = Math.max(this.requiredSeq, event.seq);
     const last = this.events.last;
     if (last && event.seq <= last.seq) {
-      const existing = this.events.get(event.seq);
-      if (JSON.stringify(existing) !== JSON.stringify(event)) {
+      const existing = this.events.getBySeq(event.seq);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(event)) {
         throw new Error(`Committed Agent event ${event.seq} changed after publication`);
       }
       return;
@@ -331,7 +375,8 @@ export class AgentSessionCommittedClient {
   private async refreshChildSnapshot(signal: AbortSignal): Promise<void> {
     if (!this.snapshotValue?.header.subagent) return;
     const budget = this.snapshotValue.header.subagent.budget;
-    for (let index = this.childSnapshotSeq + 1; index < this.events.length; index++) {
+    const startIndex = Math.max(0, this.childSnapshotSeq + 1 - this.events.baseSeq);
+    for (let index = startIndex; index < this.events.length; index++) {
       const event = this.events.get(index)!;
       const budgetChanged = event.type === 'turn/start'
         || (budget.maxTokens !== undefined && event.type === 'request/usage')
@@ -355,6 +400,19 @@ export class AgentSessionCommittedClient {
       }
       break;
     }
+  }
+
+  private async fetchTail(signal: AbortSignal): Promise<void> {
+    const page = await readTransport(signal, () => this.transport.committedEvents({
+      sessionId: this.sessionId,
+      tail: true,
+      limit: PAGE_SIZE,
+    }));
+    signal.throwIfAborted();
+    for (const event of page.events) {
+      this.merge(event, this.events, true);
+    }
+    this.storageFaultAtSeq = page.storageFaultAtSeq;
   }
 
   private async refreshCommitted(signal: AbortSignal, quiet = false): Promise<void> {
@@ -510,11 +568,21 @@ export class AgentSessionCommittedClient {
     return work;
   }
 
-  private merge(event: AgentSessionEvent, events = this.events): void {
+  private merge(event: AgentSessionEvent, events = this.events, allowNonZeroStart = false): void {
     this.validateEnvelope(event);
-    const expected = events.length;
+    const last = events.last;
+    if (!last) {
+      if (!allowNonZeroStart && event.seq !== 0) {
+        throw new Error(`Committed Agent stream has a gap before seq ${event.seq}`);
+      }
+      events.append(event);
+      if (events === this.events) this.updateTerminalState(event);
+      return;
+    }
+    const expected = last.seq + 1;
     if (event.seq < expected) {
-      if (JSON.stringify(events.get(event.seq)) !== JSON.stringify(event)) {
+      const existing = events.getBySeq(event.seq);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(event)) {
         throw new Error(`Committed Agent event ${event.seq} changed during backfill`);
       }
       return;

@@ -274,6 +274,52 @@ export function buildConversationTurnBaselines(
   return byTurnKey;
 }
 
+export function reuseConversationTurnBaselines(
+  previous: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
+  next: ReadonlyMap<string, ReadonlyMap<string, string>>,
+): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  if (!previous || previous.size !== next.size) return next;
+  for (const [key, baseline] of next) {
+    if (previous.get(key) !== baseline) return next;
+  }
+  return previous;
+}
+
+function sameTurnProcessSequence(
+  previous: readonly AiConversationNodeOf<'turnProcess'>[],
+  next: readonly AiConversationNodeOf<'turnProcess'>[],
+): boolean {
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < next.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
+  }
+  return true;
+}
+
+export function useStableConversationTurnBaselines(
+  nodes: readonly AiConversationNode[],
+): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  const cacheRef = useRef<{
+    processes: readonly AiConversationNodeOf<'turnProcess'>[];
+    baselines: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  } | null>(null);
+
+  return useMemo(() => {
+    const processes: AiConversationNodeOf<'turnProcess'>[] = [];
+    for (const node of nodes) {
+      if (node.kind === 'turnProcess') processes.push(node);
+    }
+    const previous = cacheRef.current;
+    if (previous && sameTurnProcessSequence(previous.processes, processes)) {
+      return previous.baselines;
+    }
+    const computed = buildConversationTurnBaselines(processes);
+    const stable = reuseConversationTurnBaselines(previous?.baselines ?? null, computed);
+    cacheRef.current = { processes, baselines: stable };
+    return stable;
+  }, [nodes]);
+}
+
 export function summarizeTurnFileChanges(
   process: AiConversationNodeOf<'turnProcess'> | undefined,
   priorBaselines?: ReadonlyMap<string, string>,

@@ -1693,6 +1693,8 @@ fn committed_event_backfill_uses_exclusive_after_seq() {
         .committed_events_page(AgentCommittedEventsRequest {
             session_id: "session-1".into(),
             after_seq: Some(1),
+            before_seq: None,
+            tail: None,
             limit: 16,
         })
         .unwrap();
@@ -1703,6 +1705,162 @@ fn committed_event_backfill_uses_exclusive_after_seq() {
             .collect::<Vec<_>>(),
         vec![2]
     );
+}
+
+#[test]
+fn committed_events_tail_and_before_seq_paginate_contiguously_on_turn_boundaries() {
+    let (_root, store) = configured();
+    create(&store);
+    for turn in 0..8 {
+        let turn_id = format!("turn-{turn}");
+        store
+            .append(
+                "session-1",
+                Some(turn_id.clone()),
+                None,
+                AgentSessionEventPayload::TurnStart,
+            )
+            .unwrap();
+        store
+            .append(
+                "session-1",
+                Some(turn_id.clone()),
+                Some(format!("step-{turn}")),
+                AgentSessionEventPayload::UserMessage {
+                    message: message(&format!("msg-{turn}"), &format!("question {turn}")),
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "session-1",
+                Some(turn_id.clone()),
+                None,
+                AgentSessionEventPayload::TurnEnd {
+                    reason: "completed".into(),
+                },
+            )
+            .unwrap();
+    }
+    let all = store.all_events("session-1").unwrap();
+    assert_eq!(all.len(), 26);
+
+    // Reject conflicting cursor modes.
+    assert!(store
+        .committed_events_page(AgentCommittedEventsRequest {
+            session_id: "session-1".into(),
+            after_seq: Some(0),
+            before_seq: Some(10),
+            tail: None,
+            limit: 8,
+        })
+        .is_err());
+
+    let tail = store
+        .committed_events_page(AgentCommittedEventsRequest {
+            session_id: "session-1".into(),
+            after_seq: None,
+            before_seq: None,
+            tail: Some(true),
+            limit: 10,
+        })
+        .unwrap();
+    assert!(tail.events.len() <= 10);
+    assert!(matches!(
+        tail.events[0].payload,
+        AgentSessionEventPayload::TurnStart
+    ));
+    assert_eq!(tail.next_cursor, None);
+    assert_eq!(tail.prev_cursor, Some(tail.events[0].seq));
+
+    let mut assembled = tail.events;
+    let mut cursor = tail.prev_cursor;
+    while let Some(before) = cursor {
+        let older = store
+            .committed_events_page(AgentCommittedEventsRequest {
+                session_id: "session-1".into(),
+                after_seq: None,
+                before_seq: Some(before),
+                tail: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert!(!older.events.is_empty());
+        assert_eq!(older.events.last().unwrap().seq + 1, assembled[0].seq);
+        let mut combined = older.events;
+        combined.extend(assembled);
+        assembled = combined;
+        cursor = older.prev_cursor;
+    }
+    assert_eq!(assembled, all);
+}
+
+#[test]
+fn committed_events_tail_falls_back_to_seq_zero_without_deadlock_when_session_has_rewind() {
+    let (_root, store) = configured();
+    create(&store);
+    for turn in 0..6 {
+        let turn_id = format!("turn-{turn}");
+        store
+            .append(
+                "session-1",
+                Some(turn_id.clone()),
+                None,
+                AgentSessionEventPayload::TurnStart,
+            )
+            .unwrap();
+        store
+            .append(
+                "session-1",
+                Some(turn_id.clone()),
+                Some(format!("step-{turn}")),
+                AgentSessionEventPayload::UserMessage {
+                    message: message(&format!("msg-{turn}"), &format!("question {turn}")),
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "session-1",
+                Some(turn_id.clone()),
+                None,
+                AgentSessionEventPayload::TurnEnd {
+                    reason: "completed".into(),
+                },
+            )
+            .unwrap();
+    }
+    store
+        .append(
+            "session-1",
+            None,
+            None,
+            AgentSessionEventPayload::SessionRewound {
+                rewind_id: "rewind-1".into(),
+                keep_through_seq: 7,
+                target_message_seq: 9,
+                target_message_id: "msg-2".into(),
+                target_turn_id: Some("turn-2".into()),
+                surface_generation: 1,
+                file_rollback: None,
+                unreverted_side_effect_count: 0,
+            },
+        )
+        .unwrap();
+
+    let page = store
+        .committed_events_page(AgentCommittedEventsRequest {
+            session_id: "session-1".into(),
+            after_seq: None,
+            before_seq: None,
+            tail: Some(true),
+            limit: 8,
+        })
+        .unwrap();
+    assert_eq!(page.events.len(), 8);
+    assert_eq!(page.events[0].seq, 0);
+    assert_eq!(page.prev_cursor, None);
+    assert_eq!(page.next_cursor, Some(8));
 }
 
 #[test]
