@@ -41,6 +41,7 @@ export const APPROVAL_TOOL_TITLE_KEYS: Readonly<Record<string, LocaleKey>> = {
   app_inspect: 'ai.workspace.tool.title.appInspect',
   app_navigate: 'ai.workspace.tool.title.appNavigate',
   app_propose_action: 'ai.workspace.tool.title.appPropose',
+  app_configure_ai: 'ai.workspace.tool.title.appConfigureAi',
   app_terminal: 'ai.workspace.tool.title.appTerminal',
   app_session: 'ai.workspace.tool.title.appSession',
 };

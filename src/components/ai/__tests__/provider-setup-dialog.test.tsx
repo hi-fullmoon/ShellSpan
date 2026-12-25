@@ -1355,4 +1355,66 @@ describe('buildProviderRequestEndpoint', () => {
       expect(saved?.reasoningEffort).toBeUndefined();
     });
   });
+
+  it('saves single-model capacity edits on an inherited route into modelOverrides instead of freezing explicit models', async () => {
+    mocks.native = true;
+    const provider = useAiSettingsStore.getState().providers[0];
+    const resolved = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
+      'ai_resolve_model',
+      { provider },
+    ) as import('@/lib/ai/provider-contract').ResolvedModel;
+    const routeSave = vi.fn().mockResolvedValue(undefined);
+    useLlmRoutesStore.setState({
+      ...initialRoutesState,
+      snapshot: {
+        schemaVersion: 1,
+        revision: 3,
+        defaultSelection: { routeId: provider.id, modelId: provider.model },
+        routes: [{
+          id: provider.id,
+          revision: 2,
+          displayName: provider.name,
+          adapterId: 'ollama',
+          baseUrl: provider.baseUrl,
+          auth: { kind: 'none' },
+          replayDomainId: 'domain',
+          presetId: provider.profile,
+          defaults: { routeId: provider.id, modelId: provider.model },
+          retryPolicy: { ...DEFAULT_RETRY_POLICY },
+          timeouts: { requestHeadersMs: 30_000, firstByteMs: 30_000, streamIdleMs: 300_000 },
+        }],
+      },
+      modelsByRoute: { [provider.id]: [resolved] },
+      status: 'ready',
+      save: routeSave,
+    }, true);
+
+    const user = userEvent.setup();
+    render(
+      <ProviderSetupDialog
+        open
+        provider={provider}
+        initialDraft={{
+          routeId: provider.id,
+          models: [{ id: provider.model, contextWindow: 1_048_576 }],
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    // Target model from initialDraft.models should auto-expand.
+    expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(1_048_576);
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+
+    await waitFor(() => expect(routeSave).toHaveBeenCalledTimes(1));
+    expect(routeSave.mock.calls[0][0][0]).toEqual(expect.objectContaining({
+      models: undefined,
+      modelOverrides: expect.objectContaining({
+        [provider.model]: expect.objectContaining({
+          contextWindow: 1_048_576,
+        }),
+      }),
+    }));
+  });
 });

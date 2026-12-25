@@ -165,6 +165,9 @@
 
     #[test]
     fn reset_catalog_overrides_reconciles_inherited_routes_before_clearing_overrides() {
+        let _test_guard = catalog::RUNTIME_OVERRIDES_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         struct OverrideCleanupGuard(Database);
         impl Drop for OverrideCleanupGuard {
             fn drop(&mut self) {
@@ -173,7 +176,9 @@
         }
 
         let dir = tempfile::tempdir().unwrap();
+        let layout = crate::storage_layout::StorageLayout::new(dir.path());
         let db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        catalog::hydrate_runtime_overrides(Some(&layout), &db);
         let _cleanup = OverrideCleanupGuard(db.clone());
         let credentials = CredentialManager::in_memory_for_tests();
         let store = RouteStore::open(db.clone(), credentials.clone()).unwrap();
@@ -186,8 +191,9 @@
                 models: vec![catalog::CatalogOverrideModelInput {
                     id: "doubao-seed-override-test".into(),
                     display_name: Some("Doubao Override Test".into()),
-                    context_window: 262_144,
-                    max_output_tokens: 32_768,
+                    context_window: Some(262_144),
+                    max_output_tokens: Some(32_768),
+                    request_output_tokens: None,
                     tool_calling: Some(catalog::Support::Supported),
                     image_input: Some(catalog::Support::Supported),
                 }],
@@ -277,7 +283,7 @@
         assert!(after.utility_selection.is_none());
 
         // Simulating app restart: RouteStore::open must validate cleanly with empty overrides.
-        catalog::hydrate_runtime_overrides(&db);
+        catalog::hydrate_runtime_overrides(Some(&layout), &db);
         let reopened = RouteStore::open(db, credentials).expect("reopen after reset must succeed");
         assert_eq!(
             reopened

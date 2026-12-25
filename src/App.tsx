@@ -35,6 +35,9 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { UpdateRestartDialog } from '@/components/update-restart-dialog';
 import { useUpdateStore } from '@/stores/updateStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
+import { invalidateResolvedModelCache } from '@/lib/ai/provider-contract';
 import { isTauriRuntime } from '@/lib/ipc/tauri';
 import { shouldRunStartupUpdateCheck } from '@/lib/update';
 import { createLogger } from '@/lib/logger';
@@ -256,6 +259,13 @@ export const App: React.FC = () => {
       listeners.push(
         listen('system-check-update', () => {
           void useUpdateStore.getState().runCheck('manual');
+        }),
+      );
+      listeners.push(
+        listen('ai-config-updated', () => {
+          invalidateResolvedModelCache();
+          void useAiSettingsStore.getState().hydrateCatalogDefaults();
+          void useLlmRoutesStore.getState().hydrate();
         }),
       );
     };

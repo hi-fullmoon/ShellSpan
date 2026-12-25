@@ -1,6 +1,4 @@
 import type {
-  AiCatalogOverrideDraft,
-  AiCatalogOverrideModelDraft,
   AiProviderRouteDraft,
   AiProviderRouteModelDraft,
   AppHostToolKind,
@@ -36,7 +34,6 @@ export interface AppActionDispatchResult {
 export const OPEN_CONNECTION_DRAFT_EVENT = 'shellspan:open-connection-draft';
 export const OPEN_PORT_FORWARD_DRAFT_EVENT = 'shellspan:open-port-forward-draft';
 export const OPEN_AI_PROVIDER_DRAFT_EVENT = 'shellspan:open-ai-provider-draft';
-export const OPEN_AI_CATALOG_OVERRIDE_EVENT = 'shellspan:open-ai-catalog-override';
 export const OPEN_AGENT_SESSION_EVENT = 'shellspan:open-agent-session';
 export const PREFILL_AGENT_PROMPT_EVENT = 'shellspan:prefill-agent-prompt';
 
@@ -55,11 +52,6 @@ export interface AiProviderDraftEventDetail {
   readonly draft: AiProviderRouteDraft;
 }
 
-export interface AiCatalogOverrideEventDetail {
-  readonly proposalId?: string;
-  readonly draft: AiCatalogOverrideDraft;
-}
-
 export interface OpenAgentSessionEventDetail {
   readonly sessionId: string;
 }
@@ -70,8 +62,6 @@ export interface PrefillAgentPromptEventDetail {
 }
 
 export type {
-  AiCatalogOverrideDraft,
-  AiCatalogOverrideModelDraft,
   AiProviderRouteDraft,
   AiProviderRouteModelDraft,
   AppHostToolKind,

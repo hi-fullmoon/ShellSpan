@@ -185,6 +185,10 @@ interface AiSettingsState extends AiPreferences {
   vimBridgeAutoAttachSaving: boolean;
   catalogDefaults: Record<string, string>;
   hasCatalogOverrides: boolean;
+  catalogOverrideModelCount: number;
+  catalogConfigPath?: string;
+  catalogConfigExists: boolean;
+  catalogLoadError?: string;
   persistenceStatus: 'idle' | 'pending' | 'saving' | 'saved' | 'error';
   hydrateFromDb: () => Promise<void>;
   hydrateCatalogDefaults: () => Promise<void>;
@@ -378,6 +382,10 @@ export const useAiSettingsStore = create<AiSettingsState>()(
         .map((preset) => [preset.profile, preset.model]),
     ),
     hasCatalogOverrides: false,
+    catalogOverrideModelCount: 0,
+    catalogConfigPath: undefined,
+    catalogConfigExists: false,
+    catalogLoadError: undefined,
     persistenceStatus: 'idle',
     hydrateCatalogDefaults: async () => {
       if (!isTauriRuntime()) return;
@@ -386,6 +394,10 @@ export const useAiSettingsStore = create<AiSettingsState>()(
         set({
           catalogDefaults: snapshot.defaults,
           hasCatalogOverrides: snapshot.hasOverrides,
+          catalogOverrideModelCount: snapshot.overrideModelCount ?? 0,
+          catalogConfigPath: snapshot.configPath,
+          catalogConfigExists: snapshot.configExists ?? false,
+          catalogLoadError: snapshot.loadError,
         });
       } catch (error) {
         logger.error('failed to load AI catalog defaults', error);
@@ -394,6 +406,10 @@ export const useAiSettingsStore = create<AiSettingsState>()(
     applyCatalogDefaultsSnapshot: (snapshot) => set({
       catalogDefaults: snapshot.defaults,
       hasCatalogOverrides: snapshot.hasOverrides,
+      catalogOverrideModelCount: snapshot.overrideModelCount ?? 0,
+      catalogConfigPath: snapshot.configPath,
+      catalogConfigExists: snapshot.configExists ?? false,
+      catalogLoadError: snapshot.loadError,
     }),
     hydrateFromDb: async () => {
       try {

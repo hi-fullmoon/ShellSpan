@@ -40,4 +40,52 @@ for (const mutate of [
   mutate(invalid);
   assert(!validate(invalid), 'invalid catalog unexpectedly passed schema validation');
 }
-console.log(`LLM catalog schema: ${Object.values(catalog.presets).reduce((n, p) => n + Object.keys(p.models).length, 0)} exact models validated; 5 negative fixtures rejected.`);
+const overridesSchema = JSON.parse(
+  fs.readFileSync(new URL('../../protocol/llm/catalog-overrides.schema.json', import.meta.url)),
+);
+const validateOverrides = new Ajv({ strict: false, allErrors: true }).compile(overridesSchema);
+const staticPresets = Object.entries(catalog.presets)
+  .filter(([, preset]) => Object.keys(preset.models).length > 0)
+  .map(([id]) => id)
+  .sort();
+const schemaOverridePresets = Object.keys(overridesSchema.properties.presets.properties).sort();
+assert.deepEqual(
+  schemaOverridePresets,
+  staticPresets,
+  'catalog-overrides.schema.json preset keys must match static presets in catalog.json',
+);
+for (const validFixture of [
+  { $schema: './models.schema.json', schemaVersion: 1, presets: {} },
+  {
+    $schema: './models.schema.json',
+    schemaVersion: 1,
+    presets: {
+      minimax: {
+        defaultModel: 'MiniMax-M4',
+        models: {
+          'MiniMax-M4': { contextWindow: 1048576, requestOutputTokens: 32768 },
+          'MiniMax-M4-Custom': {
+            displayName: 'MiniMax M4 Custom',
+            contextWindow: 524288,
+            maxOutputTokens: 131072,
+            toolCalling: 'supported',
+            imageInput: 'supported',
+          },
+        },
+      },
+    },
+  },
+]) {
+  assert(validateOverrides(validFixture), JSON.stringify(validateOverrides.errors));
+}
+for (const invalidFixture of [
+  { schemaVersion: 2, presets: {} },
+  { schemaVersion: 1, presets: { openrouter: { models: {} } } },
+  { schemaVersion: 1, presets: { minimax: { apiKey: 'sk-secret' } } },
+  { schemaVersion: 1, presets: { minimax: { models: { 'MiniMax-M4': { contextWindow: 0 } } } } },
+  { schemaVersion: 1, presets: { minimax: { models: { ' ': { contextWindow: 8192 } } } } },
+  { schemaVersion: 1, presets: { minimax: { defaultModel: ' ' } } },
+]) {
+  assert(!validateOverrides(invalidFixture), 'invalid catalog overrides unexpectedly passed schema validation');
+}
+console.log(`LLM catalog schema: ${Object.values(catalog.presets).reduce((n, p) => n + Object.keys(p.models).length, 0)} exact models validated; 5 catalog and 6 override negative fixtures rejected.`);

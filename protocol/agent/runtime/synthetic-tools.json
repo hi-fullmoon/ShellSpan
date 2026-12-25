@@ -146,7 +146,14 @@
       "category": "appControl",
       "interceptedBy": "sessionRuntime",
       "neverDispatchedToNative": true,
-      "description": "Prepares a strict, secret-free draft for a new unsaved ShellSpan connection profile (create-only; rejects existing profiles and non-profile/security fields) or a new port-forward rule and opens the matching confirmation form for explicit human save."
+      "description": "Prepares a strict, secret-free draft for a new unsaved ShellSpan connection profile (create-only; rejects existing profiles and non-profile/security fields), a new port-forward rule, or an AI provider route and opens the matching confirmation form for explicit human save."
+    },
+    {
+      "name": "app_configure_ai",
+      "category": "appControl",
+      "interceptedBy": "sessionRuntime",
+      "neverDispatchedToNative": true,
+      "description": "Directly updates non-secret AI model configuration (models.json catalog overrides, route model capacities, global/route default models, or current session model and reasoning effort) with strict schema and budget validation. Root session only; blocked in Plan mode."
     },
     {
       "name": "app_terminal",

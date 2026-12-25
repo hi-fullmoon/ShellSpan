@@ -283,4 +283,41 @@ describe('ProviderModelCatalogEditor', () => {
     await user.click(imageSwitch);
     expect(imageSwitch).not.toBeChecked();
   });
+
+  it('shows collapsed spec summary, applies context presets, previews budgets, and resets a single model to baseline', async () => {
+    const user = userEvent.setup();
+    function BaselineEditor() {
+      const [models, setModels] = useState<ProviderModelDraft[]>([{ id: 'model-a', definition }]);
+      return (
+        <ProviderModelCatalogEditor
+          models={models}
+          defaultModelId="model-a"
+          baselineDefinitions={{ 'model-a': definition }}
+          inherited
+          canReset={false}
+          disabled={false}
+          discovering={false}
+          onChange={setModels}
+          onDefaultChange={() => undefined}
+          onDiscover={async () => []}
+          onDeclare={async () => undefined}
+          onReset={() => undefined}
+        />
+      );
+    }
+    render(<BaselineEditor />);
+
+    expect(screen.getByText('settings.ai.modelSpecSummary:32K:8K')).toBeVisible();
+    expect(screen.queryByText('settings.ai.modelSpecOverridden')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    await user.click(screen.getByRole('button', { name: '1M' }));
+    expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(1_048_576);
+    expect(screen.getByText('settings.ai.modelSpecOverridden')).toBeVisible();
+    expect(document.querySelector('[data-slot="model-budget-preview"]')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.resetSingleModel' }));
+    expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(32_000);
+    expect(screen.queryByText('settings.ai.modelSpecOverridden')).not.toBeInTheDocument();
+  });
 });

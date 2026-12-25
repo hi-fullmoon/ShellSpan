@@ -4,6 +4,7 @@ import {
   SearchIcon,
   Trash2Icon,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -42,11 +43,55 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { StableContent } from '@/components/ui/stable-content';
 import { Switch } from '@/components/ui/switch';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
 import { requestOutputTokenBudget, type DiscoveredModel, type ModelDefinition, type Support } from '@/lib/ai/provider-contract';
 
 const MAX_DISCOVERY_SELECTION = 50;
+
+const CONTEXT_WINDOW_PRESETS = [
+  { label: '128K', value: 131_072 },
+  { label: '256K', value: 262_144 },
+  { label: '512K', value: 524_288 },
+  { label: '1M', value: 1_048_576 },
+] as const;
+
+function formatCompactTokens(value: number): string {
+  const scaled = (candidate: number): string => {
+    const rounded = candidate >= 100 ? Math.round(candidate) : Math.round(candidate * 10) / 10;
+    return String(rounded);
+  };
+  if (value < 1_000) return String(Math.round(value));
+  if (value < 1_000_000) return `${scaled(value / 1_000)}K`;
+  return `${scaled(value / 1_000_000)}M`;
+}
+
+function isModelOverriddenFromBaseline(
+  model: ProviderModelDraft,
+  baseline: ModelDefinition | undefined,
+): boolean {
+  if (!baseline) return false;
+  const effectiveContext = model.contextWindow ?? model.definition?.contextWindow;
+  const effectiveMaxOutput = model.maxOutputTokens ?? model.definition?.maxOutputTokens;
+  const effectiveRequestOutput = model.requestOutputTokens ?? model.definition?.requestOutputTokens;
+  const effectiveImageInput = model.imageInput ?? model.definition?.imageInput;
+  const effectiveDisplayName = model.displayName === undefined
+    ? model.definition?.displayName
+    : model.displayName.trim() || undefined;
+  return (
+    (effectiveContext !== undefined && effectiveContext !== baseline.contextWindow)
+    || (effectiveMaxOutput !== undefined && effectiveMaxOutput !== baseline.maxOutputTokens)
+    || effectiveRequestOutput !== baseline.requestOutputTokens
+    || (effectiveImageInput !== undefined && effectiveImageInput !== baseline.imageInput)
+    || effectiveDisplayName !== baseline.displayName
+  );
+}
 
 export interface ProviderModelDraft {
   id: string;
@@ -124,6 +169,9 @@ interface ProviderModelCatalogEditorProps {
   models: readonly ProviderModelDraft[];
   defaultModelId: string;
   defaultModelImageInput?: Support;
+  baselineDefinitions?: Readonly<Record<string, ModelDefinition>>;
+  overriddenModelIds?: ReadonlySet<string>;
+  initialExpandedModelIds?: readonly string[];
   inherited: boolean;
   canReset: boolean;
   disabled: boolean;
@@ -154,6 +202,9 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
   models,
   defaultModelId,
   defaultModelImageInput,
+  baselineDefinitions,
+  overriddenModelIds,
+  initialExpandedModelIds,
   inherited,
   canReset,
   disabled,
@@ -167,7 +218,28 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
   onReset,
 }) => {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => {
+    if (!initialExpandedModelIds || initialExpandedModelIds.length === 0) return new Set();
+    const targetIds = new Set(initialExpandedModelIds.map((id) => id.trim()).filter(Boolean));
+    const indices = new Set<number>();
+    models.forEach((model, index) => {
+      if (targetIds.has(model.id.trim())) indices.add(index);
+    });
+    return indices;
+  });
+  const initialExpandedSignature = initialExpandedModelIds?.join('\u0000') ?? '';
+  useEffect(() => {
+    if (!initialExpandedSignature) return;
+    const targetIds = new Set(initialExpandedSignature.split('\u0000').map((id) => id.trim()).filter(Boolean));
+    if (targetIds.size === 0) return;
+    setExpanded((current) => {
+      const next = new Set(current);
+      models.forEach((model, index) => {
+        if (targetIds.has(model.id.trim())) next.add(index);
+      });
+      return next;
+    });
+  }, [initialExpandedSignature, models.length]);
   const [candidates, setCandidates] = useState<readonly DiscoveredModel[]>();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = useState('');
@@ -346,12 +418,33 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
         </Select>
       </Field>
 
+      <TooltipProvider delay={200}>
       <div className="flex flex-col gap-2">
         {models.map((model, index) => {
           const open = expanded.has(index);
           const idInvalid = failure?.kind !== 'empty' && failure?.index === index
             && (failure.kind === 'missingId' || failure.kind === 'duplicateId');
           const definitionInvalid = (failure?.kind === 'invalidDefinition' || failure?.kind === 'invalidBudget') && failure.index === index;
+          const trimmedId = model.id.trim();
+          const baseline = trimmedId ? baselineDefinitions?.[trimmedId] : undefined;
+          const effectiveContext = model.contextWindow ?? model.definition?.contextWindow;
+          const effectiveMaxOutput = model.maxOutputTokens ?? model.definition?.maxOutputTokens;
+          const effectiveRequestOutput = draftRequestOutputBudget(model);
+          const effectiveImageInput = model.imageInput
+            ?? model.definition?.imageInput
+            ?? (trimmedId === defaultModelId ? defaultModelImageInput : undefined);
+          const isOverridden = Boolean(
+            (trimmedId && overriddenModelIds?.has(trimmedId))
+            || isModelOverriddenFromBaseline(model, baseline),
+          );
+          const safetyReserve = effectiveContext !== undefined
+            ? Math.max(Math.floor(effectiveContext / 20), 1_024)
+            : undefined;
+          const usableInput = effectiveContext !== undefined
+            && effectiveRequestOutput !== undefined
+            && safetyReserve !== undefined
+            ? effectiveContext - effectiveRequestOutput - safetyReserve
+            : undefined;
           return (
             <Collapsible
               key={index}
@@ -401,18 +494,25 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                   />
                 </Field>
                 <div className="flex items-center gap-1">
-                <CollapsibleTrigger
-                  render={(
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t('settings.ai.modelAdvancedNumber', { number: index + 1 })}
-                    />
-                  )}
-                >
-                  <ChevronDownIcon className={cn('transition-transform', open && 'rotate-180')} />
-                </CollapsibleTrigger>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <CollapsibleTrigger
+                        render={(
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t('settings.ai.modelAdvancedNumber', { number: index + 1 })}
+                          />
+                        )}
+                      />
+                    )}
+                  >
+                    <ChevronDownIcon className={cn('transition-transform', open && 'rotate-180')} />
+                  </TooltipTrigger>
+                  <TooltipContent>{t('settings.ai.modelCapacityTooltip')}</TooltipContent>
+                </Tooltip>
                 <Button
                   type="button"
                   variant="ghost"
@@ -425,6 +525,27 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                 </Button>
                 </div>
               </FieldGroup>
+              {effectiveContext !== undefined && effectiveMaxOutput !== undefined && (
+                <div
+                  data-slot="model-spec-summary"
+                  className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 text-[11px] text-muted-foreground"
+                >
+                  <span>
+                    {t('settings.ai.modelSpecSummary', {
+                      context: formatCompactTokens(effectiveContext),
+                      output: formatCompactTokens(effectiveMaxOutput),
+                    })}
+                  </span>
+                  {effectiveImageInput === 'supported' && (
+                    <span>· {t('settings.ai.modelSpecVision')}</span>
+                  )}
+                  {isOverridden && (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      {t('settings.ai.modelSpecOverridden')}
+                    </Badge>
+                  )}
+                </div>
+              )}
               <CollapsibleContent>
                 <FieldGroup className="gap-3 border-t-[0.5px] border-border/50 p-3 @min-[28rem]/model-row:grid @min-[28rem]/model-row:grid-cols-2">
                   <Field data-invalid={definitionInvalid || undefined}>
@@ -441,6 +562,20 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                         contextWindow: event.target.value ? Number(event.target.value) : undefined,
                       })}
                     />
+                    <div className="flex flex-wrap items-center gap-1 pt-1">
+                      {CONTEXT_WINDOW_PRESETS.map((preset) => (
+                        <Button
+                          key={preset.label}
+                          type="button"
+                          variant={effectiveContext === preset.value ? 'default' : 'soft'}
+                          size="xs"
+                          disabled={disabled}
+                          onClick={() => patchModel(index, { contextWindow: preset.value })}
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
                   </Field>
                   <Field data-invalid={definitionInvalid || undefined}>
                     <FieldLabel htmlFor={`ai-model-output-${index}`}>{t('settings.ai.maxOutput')}</FieldLabel>
@@ -468,7 +603,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       min={1}
                       max={model.maxOutputTokens ?? model.definition?.maxOutputTokens}
                       step={1}
-                      value={draftRequestOutputBudget(model) ?? ''}
+                      value={effectiveRequestOutput ?? ''}
                       aria-invalid={definitionInvalid || undefined}
                       disabled={disabled}
                       onChange={(event) => patchModel(index, {
@@ -476,6 +611,15 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       })}
                     />
                     <FieldDescription>{t('settings.ai.requestOutputDescription')}</FieldDescription>
+                    {usableInput !== undefined && usableInput >= 2 && effectiveRequestOutput !== undefined && (
+                      <FieldDescription data-slot="model-budget-preview" className="text-foreground/80">
+                        {t('settings.ai.modelBudgetPreview', {
+                          input: formatCompactTokens(usableInput),
+                          compaction: formatCompactTokens(Math.floor(usableInput * 0.75)),
+                          output: formatCompactTokens(effectiveRequestOutput),
+                        })}
+                      </FieldDescription>
+                    )}
                   </Field>
                   <Field className="@min-[28rem]/model-row:col-span-2">
                     <div className="flex items-center justify-between gap-3">
@@ -493,11 +637,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       <Switch
                         id={`ai-model-image-input-${index}`}
                         size="sm"
-                        checked={(
-                          model.imageInput
-                          ?? model.definition?.imageInput
-                          ?? (model.id.trim() === defaultModelId ? defaultModelImageInput : undefined)
-                        ) === 'supported'}
+                        checked={effectiveImageInput === 'supported'}
                         disabled={disabled}
                         aria-describedby={`ai-model-image-input-${index}-description`}
                         onCheckedChange={(checked) => patchModel(index, {
@@ -506,6 +646,27 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       />
                     </div>
                   </Field>
+                  {baseline && isOverridden && (
+                    <div className="flex justify-end @min-[28rem]/model-row:col-span-2">
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="xs"
+                        className="h-auto px-0 text-muted-foreground hover:text-foreground"
+                        disabled={disabled}
+                        onClick={() => patchModel(index, {
+                          displayName: baseline.displayName,
+                          contextWindow: undefined,
+                          maxOutputTokens: undefined,
+                          requestOutputTokens: undefined,
+                          imageInput: undefined,
+                          definition: baseline,
+                        })}
+                      >
+                        {t('settings.ai.resetSingleModel')}
+                      </Button>
+                    </div>
+                  )}
                   {!model.definition && (
                     <Field className="@min-[28rem]/model-row:col-span-2">
                       <FieldDescription>{t('settings.ai.modelUsesCatalog')}</FieldDescription>
@@ -526,6 +687,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
           );
         })}
       </div>
+      </TooltipProvider>
 
       <Button
         type="button"

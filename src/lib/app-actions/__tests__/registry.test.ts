@@ -2,7 +2,6 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initI18n } from '@/locales';
 import { AppActionDedupeSet } from '../dedupe';
 import {
-  consumePendingAiCatalogOverride,
   consumePendingAiProviderDraft,
   consumePendingConnectionDraft,
   consumePendingLocalTerminalOpen,
@@ -14,7 +13,6 @@ import {
 } from '../registry';
 import {
   OPEN_AGENT_SESSION_EVENT,
-  OPEN_AI_CATALOG_OVERRIDE_EVENT,
   OPEN_AI_PROVIDER_DRAFT_EVENT,
   OPEN_CONNECTION_DRAFT_EVENT,
   OPEN_PORT_FORWARD_DRAFT_EVENT,
@@ -191,41 +189,6 @@ describe('app-actions registry', () => {
         });
       } finally {
         document.removeEventListener(OPEN_AI_PROVIDER_DRAFT_EVENT, aiDraftListener);
-      }
-
-      const catalogOverrideListener = vi.fn();
-      document.addEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, catalogOverrideListener);
-      try {
-        const overrideResult = dispatchAppAction(
-          {
-            type: 'openProposalDraft',
-            proposalId: 'prop-catalog-1',
-            kind: 'aiCatalogOverride',
-            draft: {
-              profile: 'openai',
-              defaultModel: 'gpt-6.4-sol',
-              models: [{
-                id: 'gpt-6.4-sol',
-                contextWindow: 1050000,
-                maxOutputTokens: 128000,
-                imageInput: 'supported',
-              }],
-            },
-          },
-          { source: 'agent', actionId: 'act-catalog-1' },
-          dedupe,
-        );
-        expect(overrideResult.status).toBe('applied');
-        expect(catalogOverrideListener).toHaveBeenCalledTimes(1);
-        expect(consumePendingAiCatalogOverride()).toMatchObject({
-          proposalId: 'prop-catalog-1',
-          draft: expect.objectContaining({
-            profile: 'openai',
-            defaultModel: 'gpt-6.4-sol',
-          }),
-        });
-      } finally {
-        document.removeEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, catalogOverrideListener);
       }
     } finally {
       window.requestAnimationFrame = originalRaf;

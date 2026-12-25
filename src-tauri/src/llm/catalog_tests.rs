@@ -613,8 +613,9 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
             models: vec![CatalogOverrideModelInput {
                 id: "doubao-seed-2-3-pro".into(),
                 display_name: Some("Doubao Seed 2.3 Pro".into()),
-                context_window: 524_288,
-                max_output_tokens: 65_536,
+                context_window: Some(524_288),
+                max_output_tokens: Some(65_536),
+                request_output_tokens: Some(32_768),
                 tool_calling: Some(Support::Supported),
                 image_input: Some(Support::Supported),
             }],
@@ -627,7 +628,36 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
     let model = preset.models.get("doubao-seed-2-3-pro").unwrap();
     assert_eq!(model.context_window, 524_288);
     assert_eq!(model.max_output_tokens, 65_536);
+    assert_eq!(model.request_output_tokens, Some(32_768));
     assert!(model.vision.is_some());
+
+    // Sparse patch for an existing built-in model inherits maxOutputTokens and vision.
+    let sparse = apply_override_input_to_doc(
+        &base,
+        CatalogOverrideApplyInput {
+            profile: "minimax".into(),
+            default_model: None,
+            models: vec![CatalogOverrideModelInput {
+                id: "MiniMax-M4".into(),
+                display_name: None,
+                context_window: Some(1_048_576),
+                max_output_tokens: None,
+                request_output_tokens: Some(32_768),
+                tool_calling: None,
+                image_input: None,
+            }],
+        },
+    )
+    .expect("sparse patch for built-in model");
+    let minimax_m4 = &sparse.presets["minimax"].models["MiniMax-M4"];
+    assert_eq!(minimax_m4.context_window, 1_048_576);
+    assert_eq!(
+        minimax_m4.max_output_tokens,
+        bundled_model_definition("minimax", "MiniMax-M4")
+            .unwrap()
+            .max_output_tokens
+    );
+    assert_eq!(minimax_m4.request_output_tokens, Some(32_768));
 
     let bad = apply_override_input_to_doc(
         &base,
@@ -649,8 +679,9 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
             models: vec![CatalogOverrideModelInput {
                 id: "MiniMax-M4.1-Vision".into(),
                 display_name: None,
-                context_window: 262_144,
-                max_output_tokens: 32_768,
+                context_window: Some(262_144),
+                max_output_tokens: Some(32_768),
+                request_output_tokens: None,
                 tool_calling: Some(Support::Supported),
                 image_input: Some(Support::Supported),
             }],
@@ -672,8 +703,9 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
             models: vec![CatalogOverrideModelInput {
                 id: "doubao-seed-2-2-turbo-261215".into(),
                 display_name: None,
-                context_window: 2048,
-                max_output_tokens: 1024,
+                context_window: Some(2048),
+                max_output_tokens: Some(1024),
+                request_output_tokens: None,
                 tool_calling: None,
                 image_input: None,
             }],
@@ -698,8 +730,9 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
             models: vec![CatalogOverrideModelInput {
                 id: "gpt-6.2-sol".into(),
                 display_name: None,
-                context_window: 8192,
-                max_output_tokens: 16384,
+                context_window: Some(8192),
+                max_output_tokens: Some(16384),
+                request_output_tokens: None,
                 tool_calling: None,
                 image_input: None,
             }],
@@ -707,6 +740,69 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
     )
     .unwrap_err();
     assert!(invalid_budget.contains("maxOutputTokens"));
+}
+
+#[test]
+fn models_config_file_migrates_legacy_db_syncs_schema_and_fails_safe_on_bad_json() {
+    let _guard = RUNTIME_OVERRIDES_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let layout = crate::storage_layout::StorageLayout::new(dir.path());
+    let db = crate::db::Database::open(&dir.path().join("db.sqlite")).unwrap();
+
+    // Seed legacy SQLite override document before hydrating with StorageLayout.
+    // Use a test-only model ID so parallel catalog resolution tests never observe mutated bundled models.
+    let legacy = apply_override_input_to_doc(
+        &CatalogOverridesDocument::default(),
+        CatalogOverrideApplyInput {
+            profile: "minimax".into(),
+            default_model: None,
+            models: vec![CatalogOverrideModelInput {
+                id: "MiniMax-M4-Migration-Test".into(),
+                display_name: None,
+                context_window: Some(1_048_576),
+                max_output_tokens: Some(131_072),
+                request_output_tokens: None,
+                tool_calling: None,
+                image_input: None,
+            }],
+        },
+    )
+    .unwrap();
+    db.save_preferences(&[(
+        CATALOG_OVERRIDES_KEY.into(),
+        serde_json::to_string(&legacy).unwrap(),
+    )])
+    .unwrap();
+
+    hydrate_runtime_overrides(Some(&layout), &db);
+    assert!(layout.models_schema_path().exists());
+    assert!(layout.models_config_path().exists());
+    let migrated_raw = std::fs::read_to_string(layout.models_config_path()).unwrap();
+    assert!(migrated_raw.contains("\"$schema\": \"./models.schema.json\""));
+    assert!(migrated_raw.contains("1048576"));
+    // Sparse file should NOT embed protocol compat boilerplate.
+    assert!(!migrated_raw.contains("reasoningEncoding"));
+    let snap = catalog_defaults_snapshot();
+    assert!(snap.has_overrides);
+    assert_eq!(snap.override_model_count, 1);
+    assert!(snap.load_error.is_none());
+
+    // Writing invalid JSON on disk should preserve previous active overrides on reload and report error.
+    std::fs::write(layout.models_config_path(), "{ invalid json").unwrap();
+    let err = preview_reload_from_disk().unwrap_err();
+    let err_snap = record_reload_error(err).unwrap();
+    assert!(err_snap.load_error.is_some());
+    assert!(err_snap.has_overrides);
+
+    // Resetting restores empty valid config file and clears error.
+    let reset = reset_runtime_overrides(&db).unwrap();
+    assert!(!reset.has_overrides);
+    assert!(reset.load_error.is_none());
+    let reset_raw = std::fs::read_to_string(layout.models_config_path()).unwrap();
+    assert!(reset_raw.contains("\"presets\": {}"));
+    hydrate_runtime_overrides(None, &db);
 }
 
 #[test]

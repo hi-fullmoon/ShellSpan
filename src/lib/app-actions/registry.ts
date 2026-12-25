@@ -21,14 +21,10 @@ import {
 } from '@/lib/ai/session-ownership';
 import {
   OPEN_AGENT_SESSION_EVENT,
-  OPEN_AI_CATALOG_OVERRIDE_EVENT,
   OPEN_AI_PROVIDER_DRAFT_EVENT,
   OPEN_CONNECTION_DRAFT_EVENT,
   OPEN_PORT_FORWARD_DRAFT_EVENT,
   PREFILL_AGENT_PROMPT_EVENT,
-  type AiCatalogOverrideDraft,
-  type AiCatalogOverrideEventDetail,
-  type AiCatalogOverrideModelDraft,
   type AiProviderDraftEventDetail,
   type AiProviderRouteDraft,
   type AiProviderRouteModelDraft,
@@ -54,22 +50,10 @@ const ALLOWED_AI_PROVIDER_PRESETS = new Set<AiProviderPreset>([
   'openrouter',
   'custom',
 ]);
-const ALLOWED_CATALOG_OVERRIDE_PROFILES = new Set<string>([
-  'ollama',
-  'openai',
-  'anthropic',
-  'deepseek',
-  'minimax',
-  'kimi',
-  'qwen',
-  'glm',
-  'volcengine',
-]);
 
 export const OPEN_LOCAL_TERMINAL_EVENT = 'shellspan:open-local-terminal';
 
 let pendingAiProviderDraft: AiProviderDraftEventDetail | null = null;
-let pendingAiCatalogOverride: AiCatalogOverrideEventDetail | null = null;
 let pendingConnectionDraft: ConnectionDraftEventDetail | null = null;
 let pendingPrefillPrompt: PrefillAgentPromptEventDetail | null = null;
 let pendingLocalTerminalOpen = false;
@@ -77,12 +61,6 @@ let pendingLocalTerminalOpen = false;
 export function consumePendingAiProviderDraft(): AiProviderDraftEventDetail | null {
   const next = pendingAiProviderDraft;
   pendingAiProviderDraft = null;
-  return next;
-}
-
-export function consumePendingAiCatalogOverride(): AiCatalogOverrideEventDetail | null {
-  const next = pendingAiCatalogOverride;
-  pendingAiCatalogOverride = null;
   return next;
 }
 
@@ -351,48 +329,6 @@ function parseAiProviderRouteDraft(raw: Record<string, unknown>): AiProviderRout
     model: asString(raw.model),
     models,
   };
-}
-
-function asSupport(value: unknown): 'supported' | 'unsupported' | 'unknown' | undefined {
-  return value === 'supported' || value === 'unsupported' || value === 'unknown' ? value : undefined;
-}
-
-function parseAiCatalogOverrideDraft(raw: Record<string, unknown>): AiCatalogOverrideDraft | null {
-  const profile = asString(raw.profile);
-  if (!profile || !ALLOWED_CATALOG_OVERRIDE_PROFILES.has(profile)) return null;
-  const defaultModel = asString(raw.defaultModel);
-  let models: AiCatalogOverrideModelDraft[] | undefined;
-  if (raw.models !== undefined) {
-    if (!Array.isArray(raw.models)) return null;
-    models = [];
-    for (const item of raw.models) {
-      const record = asRecord(item);
-      const id = record ? asString(record.id) : undefined;
-      const contextWindow = record ? asPositiveSafeInt(record.contextWindow) : undefined;
-      const maxOutputTokens = record ? asPositiveSafeInt(record.maxOutputTokens) : undefined;
-      if (!record || !id || !contextWindow || !maxOutputTokens || maxOutputTokens > contextWindow) {
-        return null;
-      }
-      const toolCalling = record.toolCalling === undefined ? undefined : asSupport(record.toolCalling);
-      const imageInput = record.imageInput === undefined ? undefined : asSupport(record.imageInput);
-      if (
-        (record.toolCalling !== undefined && toolCalling === undefined)
-        || (record.imageInput !== undefined && imageInput === undefined)
-      ) {
-        return null;
-      }
-      models.push({
-        id,
-        displayName: asString(record.displayName),
-        contextWindow,
-        maxOutputTokens,
-        toolCalling,
-        imageInput,
-      });
-    }
-  }
-  if (!defaultModel && (!models || models.length === 0)) return null;
-  return { profile, defaultModel, models };
 }
 
 function normalizeSftpComparablePath(path: string | undefined): string {
@@ -749,19 +685,6 @@ export function dispatchAppAction(
         useAppStore.getState().openSettings('ai');
         requestAnimationFrame(() => {
           document.dispatchEvent(new CustomEvent(OPEN_AI_PROVIDER_DRAFT_EVENT, { detail }));
-        });
-        return { status: 'applied', exitedAgentWorkspace };
-      }
-      if (action.kind === 'aiCatalogOverride') {
-        const draft = parseAiCatalogOverrideDraft(raw);
-        if (!draft) {
-          return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Invalid aiCatalogOverride draft' };
-        }
-        const detail: AiCatalogOverrideEventDetail = { proposalId: action.proposalId, draft };
-        pendingAiCatalogOverride = detail;
-        useAppStore.getState().openSettings('ai');
-        requestAnimationFrame(() => {
-          document.dispatchEvent(new CustomEvent(OPEN_AI_CATALOG_OVERRIDE_EVENT, { detail }));
         });
         return { status: 'applied', exitedAgentWorkspace };
       }

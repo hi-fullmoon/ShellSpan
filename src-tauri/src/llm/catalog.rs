@@ -4,10 +4,72 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
     sync::{LazyLock, RwLock},
 };
 
 pub(crate) const CATALOG_OVERRIDES_KEY: &str = "llm.catalogOverrides.v1";
+pub(crate) const MODELS_CONFIG_SCHEMA_REF: &str = "./models.schema.json";
+const CATALOG_OVERRIDES_SCHEMA_JSON: &str =
+    include_str!("../../../protocol/llm/catalog-overrides.schema.json");
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ModelOverridePatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calling: Option<Support>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<Support>,
+}
+
+impl ModelOverridePatch {
+    fn is_empty(&self) -> bool {
+        self.display_name.is_none()
+            && self.context_window.is_none()
+            && self.max_output_tokens.is_none()
+            && self.request_output_tokens.is_none()
+            && self.tool_calling.is_none()
+            && self.image_input.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PresetCatalogOverrideFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, ModelOverridePatch>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogOverridesFile {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub schema_version: u32,
+    #[serde(default)]
+    pub presets: BTreeMap<String, PresetCatalogOverrideFile>,
+}
+
+impl Default for CatalogOverridesFile {
+    fn default() -> Self {
+        Self {
+            schema: Some(MODELS_CONFIG_SCHEMA_REF.to_string()),
+            schema_version: 1,
+            presets: BTreeMap::new(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -39,6 +101,14 @@ impl Default for CatalogOverridesDocument {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CatalogDefaultsSnapshot {
     pub has_overrides: bool,
+    pub override_model_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_path: Option<String>,
+    pub config_exists: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_error: Option<String>,
     pub defaults: BTreeMap<String, String>,
     pub overrides: CatalogOverridesDocument,
 }
@@ -49,8 +119,12 @@ pub(crate) struct CatalogOverrideModelInput {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    pub context_window: u64,
-    pub max_output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_output_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calling: Option<Support>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,8 +141,21 @@ pub(crate) struct CatalogOverrideApplyInput {
     pub models: Vec<CatalogOverrideModelInput>,
 }
 
-static RUNTIME_OVERRIDES: LazyLock<RwLock<CatalogOverridesDocument>> =
-    LazyLock::new(|| RwLock::new(CatalogOverridesDocument::default()));
+#[derive(Debug, Clone, Default)]
+struct RuntimeOverridesState {
+    resolved: CatalogOverridesDocument,
+    file: CatalogOverridesFile,
+    config_path: Option<PathBuf>,
+    schema_path: Option<PathBuf>,
+    load_error: Option<String>,
+}
+
+static RUNTIME_OVERRIDES: LazyLock<RwLock<RuntimeOverridesState>> =
+    LazyLock::new(|| RwLock::new(RuntimeOverridesState::default()));
+
+#[cfg(test)]
+pub(crate) static RUNTIME_OVERRIDES_TEST_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -492,6 +579,7 @@ pub(crate) fn resolve(provider: &AiProviderConfig) -> Result<ResolvedModel, Stri
         None => {
             let override_def = RUNTIME_OVERRIDES.read().ok().and_then(|guard| {
                 guard
+                    .resolved
                     .presets
                     .get(profile)
                     .and_then(|p| p.models.get(&provider.model).cloned())
@@ -703,13 +791,308 @@ pub(crate) fn preset_models(
 ) -> Result<BTreeMap<String, ModelDefinition>, String> {
     let mut resolved = bundled_preset_models(id, kind)?;
     if let Ok(guard) = RUNTIME_OVERRIDES.read() {
-        if let Some(override_preset) = guard.presets.get(id) {
+        if let Some(override_preset) = guard.resolved.presets.get(id) {
             for (model_id, definition) in &override_preset.models {
                 resolved.insert(model_id.clone(), definition.clone());
             }
         }
     }
     Ok(resolved)
+}
+
+pub(crate) fn is_model_overridden_in_catalog(profile: &str, model_id: &str) -> bool {
+    RUNTIME_OVERRIDES.read().ok().is_some_and(|guard| {
+        guard
+            .resolved
+            .presets
+            .get(profile)
+            .is_some_and(|preset| preset.models.contains_key(model_id))
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn bundled_model_definition(profile: &str, model_id: &str) -> Option<ModelDefinition> {
+    let preset = CATALOG.presets.get(profile)?;
+    preset
+        .models
+        .get(model_id)
+        .map(|model| model.resolve(&preset.compat))
+}
+
+fn atomic_write_text(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("models.json");
+    let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+    fs::write(&tmp_path, content)
+        .map_err(|e| format!("Failed to write {}: {e}", tmp_path.display()))?;
+    if let Err(rename_err) = fs::rename(&tmp_path, path) {
+        #[cfg(windows)]
+        {
+            if path.exists() {
+                let _ = fs::remove_file(path);
+                if fs::rename(&tmp_path, path).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Failed to replace {}: {rename_err}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn sync_schema_file(schema_path: &Path) -> Result<(), String> {
+    if let Ok(existing) = fs::read_to_string(schema_path) {
+        if existing == CATALOG_OVERRIDES_SCHEMA_JSON {
+            return Ok(());
+        }
+    }
+    atomic_write_text(schema_path, CATALOG_OVERRIDES_SCHEMA_JSON)
+}
+
+pub(crate) fn apply_patch_to_existing_definition(
+    profile: &str,
+    kind: AiProviderKind,
+    model_id: &str,
+    existing: ModelDefinition,
+    patch: &ModelOverridePatch,
+) -> Result<ModelDefinition, String> {
+    let trimmed_id = model_id.trim();
+    if trimmed_id.is_empty() || trimmed_id != model_id || model_id.len() > 256 {
+        return Err("UNKNOWN_MODEL: model ID must be nonempty and exact".into());
+    }
+    let context_window = patch.context_window.unwrap_or(existing.context_window);
+    let max_output_tokens = patch
+        .max_output_tokens
+        .unwrap_or(existing.max_output_tokens);
+    if context_window == 0
+        || context_window > 9_007_199_254_740_991
+        || max_output_tokens == 0
+        || max_output_tokens > 9_007_199_254_740_991
+    {
+        return Err("UNSUPPORTED_OPTION: token counts must be positive exact JSON integers".into());
+    }
+    if max_output_tokens > context_window {
+        return Err("UNSUPPORTED_OPTION: maxOutputTokens cannot exceed contextWindow".into());
+    }
+    let mut def = existing;
+    if let Some(display_name) = &patch.display_name {
+        let trimmed = display_name.trim();
+        if trimmed.is_empty() || trimmed.len() > 128 {
+            return Err("UNSUPPORTED_OPTION: model displayName must be 1..=128 bytes".into());
+        }
+        def.display_name = Some(trimmed.to_string());
+    }
+    def.context_window = context_window;
+    def.max_output_tokens = max_output_tokens;
+    if let Some(request_output_tokens) = patch.request_output_tokens {
+        if request_output_tokens == 0 || request_output_tokens > def.max_output_tokens {
+            return Err("UNSUPPORTED_OPTION: requestOutputTokens must be positive and no greater than maxOutputTokens".into());
+        }
+        def.request_output_tokens = Some(request_output_tokens);
+    } else if def
+        .request_output_tokens
+        .is_some_and(|existing_req| existing_req > def.max_output_tokens)
+    {
+        def.request_output_tokens = Some(def.max_output_tokens);
+    }
+    if let Some(tool_calling) = patch.tool_calling {
+        def.tool_calling = tool_calling;
+    }
+    if let Some(image_input) = patch.image_input {
+        def.image_input = image_input;
+    }
+    if def.image_input == Support::Supported {
+        let max_request_image_bytes = if profile == "minimax" {
+            10 * 1024 * 1024
+        } else {
+            20 * 1024 * 1024
+        };
+        match def.vision.as_mut() {
+            Some(vision) => {
+                vision.reserved_tokens_per_image =
+                    vision.reserved_tokens_per_image.min(def.context_window);
+            }
+            None => {
+                def.vision = Some(VisionBudget {
+                    max_request_images: 20,
+                    max_request_image_bytes,
+                    reserved_tokens_per_image: 4096.min(def.context_window),
+                    image_token_budget_policy: "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits.".into(),
+                });
+            }
+        }
+    } else {
+        def.vision = None;
+    }
+    validate_definition(model_id, &def, kind)?;
+    model_input_token_budget(def.context_window, def.output_token_budget())?;
+    Ok(def)
+}
+
+fn resolve_patch_into_definition(
+    profile: &str,
+    preset: &Preset,
+    model_id: &str,
+    existing: Option<ModelDefinition>,
+    patch: &ModelOverridePatch,
+) -> Result<ModelDefinition, String> {
+    let trimmed_id = model_id.trim();
+    if trimmed_id.is_empty() || trimmed_id != model_id || model_id.len() > 256 {
+        return Err("UNKNOWN_MODEL: model ID must be nonempty and exact".into());
+    }
+    let base = match existing {
+        Some(base) => base,
+        None => {
+            let (Some(context_window), Some(max_output_tokens)) =
+                (patch.context_window, patch.max_output_tokens)
+            else {
+                return Err(format!(
+                    "UNSUPPORTED_OPTION: new model '{model_id}' under profile '{profile}' requires both contextWindow and maxOutputTokens"
+                ));
+            };
+            ModelDefinition {
+                display_name: None,
+                context_window,
+                max_output_tokens,
+                request_output_tokens: None,
+                tool_calling: patch.tool_calling.unwrap_or(Support::Supported),
+                text_input: Support::Supported,
+                image_input: patch.image_input.unwrap_or(Support::Unsupported),
+                reasoning: Vec::new(),
+                compat: preset.compat.clone(),
+                vision: None,
+            }
+        }
+    };
+    apply_patch_to_existing_definition(profile, preset.kind, model_id, base, patch)
+}
+
+pub(crate) fn resolve_overrides_file(
+    file: &CatalogOverridesFile,
+) -> Result<CatalogOverridesDocument, String> {
+    if file.schema_version != 1 {
+        return Err("UNSUPPORTED_CATALOG_OVERRIDE_VERSION".into());
+    }
+    let mut resolved = CatalogOverridesDocument::default();
+    for (profile, preset_file) in &file.presets {
+        let preset = CATALOG
+            .presets
+            .get(profile)
+            .ok_or_else(|| format!("UNKNOWN_PROFILE: {profile}"))?;
+        if preset.models.is_empty() {
+            return Err(format!(
+                "UNSUPPORTED_OPTION: profile '{profile}' does not have a static built-in catalog"
+            ));
+        }
+        if preset_file.models.len() > MAX_OVERRIDE_MODELS {
+            return Err(format!(
+                "UNSUPPORTED_OPTION: catalog override supports at most {MAX_OVERRIDE_MODELS} models per profile"
+            ));
+        }
+        let mut entry = PresetCatalogOverride::default();
+        for (model_id, patch) in &preset_file.models {
+            let bundled = preset
+                .models
+                .get(model_id)
+                .map(|m| m.resolve(&preset.compat));
+            let def = resolve_patch_into_definition(profile, preset, model_id, bundled, patch)?;
+            entry.models.insert(model_id.clone(), def);
+        }
+        if let Some(default_model) = &preset_file.default_model {
+            let trimmed = default_model.trim();
+            if trimmed.is_empty() || trimmed != default_model || default_model.len() > 256 {
+                return Err("UNKNOWN_MODEL: defaultModel must be nonempty and exact".into());
+            }
+            if !preset.models.contains_key(default_model)
+                && !entry.models.contains_key(default_model)
+            {
+                return Err(format!(
+                    "UNKNOWN_MODEL: defaultModel '{default_model}' does not exist in profile '{profile}'"
+                ));
+            }
+            entry.default_model = Some(default_model.clone());
+        }
+        if entry.default_model.is_some() || !entry.models.is_empty() {
+            resolved.presets.insert(profile.clone(), entry);
+        }
+    }
+    validate_overrides(&resolved)?;
+    Ok(resolved)
+}
+
+fn overrides_doc_to_sparse_file(doc: &CatalogOverridesDocument) -> CatalogOverridesFile {
+    let mut file = CatalogOverridesFile::default();
+    for (profile, preset_override) in &doc.presets {
+        let Some(preset) = CATALOG.presets.get(profile) else {
+            continue;
+        };
+        let mut preset_file = PresetCatalogOverrideFile {
+            default_model: preset_override.default_model.clone(),
+            models: BTreeMap::new(),
+        };
+        for (model_id, def) in &preset_override.models {
+            let patch = match preset.models.get(model_id) {
+                Some(bundled_raw) => {
+                    let bundled = bundled_raw.resolve(&preset.compat);
+                    ModelOverridePatch {
+                        display_name: (def.display_name != bundled.display_name)
+                            .then(|| def.display_name.clone())
+                            .flatten(),
+                        context_window: (def.context_window != bundled.context_window)
+                            .then_some(def.context_window),
+                        max_output_tokens: (def.max_output_tokens != bundled.max_output_tokens)
+                            .then_some(def.max_output_tokens),
+                        request_output_tokens: (def.request_output_tokens
+                            != bundled.request_output_tokens)
+                            .then_some(def.request_output_tokens)
+                            .flatten(),
+                        tool_calling: (def.tool_calling != bundled.tool_calling)
+                            .then_some(def.tool_calling),
+                        image_input: (def.image_input != bundled.image_input)
+                            .then_some(def.image_input),
+                    }
+                }
+                None => ModelOverridePatch {
+                    display_name: def.display_name.clone(),
+                    context_window: Some(def.context_window),
+                    max_output_tokens: Some(def.max_output_tokens),
+                    request_output_tokens: def.request_output_tokens,
+                    tool_calling: Some(def.tool_calling),
+                    image_input: Some(def.image_input),
+                },
+            };
+            if !patch.is_empty() || !preset.models.contains_key(model_id) {
+                preset_file.models.insert(model_id.clone(), patch);
+            }
+        }
+        if preset_file.default_model.is_some() || !preset_file.models.is_empty() {
+            file.presets.insert(profile.clone(), preset_file);
+        }
+    }
+    file
+}
+
+fn serialize_overrides_file(file: &CatalogOverridesFile) -> Result<String, String> {
+    let mut normalized = file.clone();
+    if normalized.schema.is_none() {
+        normalized.schema = Some(MODELS_CONFIG_SCHEMA_REF.to_string());
+    }
+    normalized
+        .presets
+        .retain(|_, preset| preset.default_model.is_some() || !preset.models.is_empty());
+    let mut pretty = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
+    pretty.push('\n');
+    Ok(pretty)
 }
 
 pub(crate) fn validate_overrides(doc: &CatalogOverridesDocument) -> Result<(), String> {
@@ -752,10 +1135,11 @@ pub(crate) fn is_curated_static_profile(profile: &str) -> bool {
         .is_some_and(|preset| !preset.models.is_empty())
 }
 
-fn snapshot_from_overrides(overrides: &CatalogOverridesDocument) -> CatalogDefaultsSnapshot {
+fn snapshot_from_state(state: &RuntimeOverridesState) -> CatalogDefaultsSnapshot {
     let mut defaults = BTreeMap::new();
     for (profile, preset) in &CATALOG.presets {
-        let effective = overrides
+        let effective = state
+            .resolved
             .presets
             .get(profile)
             .and_then(|o| o.default_model.clone())
@@ -764,14 +1148,33 @@ fn snapshot_from_overrides(overrides: &CatalogOverridesDocument) -> CatalogDefau
             defaults.insert(profile.clone(), model);
         }
     }
-    let has_overrides = overrides
+    let has_overrides = state
+        .resolved
         .presets
         .values()
         .any(|o| o.default_model.is_some() || !o.models.is_empty());
+    let override_model_count = state
+        .resolved
+        .presets
+        .values()
+        .map(|o| o.models.len())
+        .sum();
+    let config_exists = state.config_path.as_ref().is_some_and(|path| path.exists());
     CatalogDefaultsSnapshot {
         has_overrides,
+        override_model_count,
+        config_path: state
+            .config_path
+            .as_ref()
+            .map(|path| crate::path_utils::portable_local_path(path)),
+        schema_path: state
+            .schema_path
+            .as_ref()
+            .map(|path| crate::path_utils::portable_local_path(path)),
+        config_exists,
+        load_error: state.load_error.clone(),
         defaults,
-        overrides: overrides.clone(),
+        overrides: state.resolved.clone(),
     }
 }
 
@@ -780,43 +1183,167 @@ pub(crate) fn catalog_defaults_snapshot() -> CatalogDefaultsSnapshot {
         .read()
         .map(|g| g.clone())
         .unwrap_or_default();
-    snapshot_from_overrides(&guard)
+    snapshot_from_state(&guard)
 }
 
-pub(crate) fn hydrate_runtime_overrides(db: &crate::db::Database) {
-    let Ok(preferences) = db.load_preferences() else {
-        return;
+pub(crate) fn hydrate_runtime_overrides(
+    layout: Option<&crate::storage_layout::StorageLayout>,
+    db: &crate::db::Database,
+) {
+    let config_path = layout.map(|l| l.models_config_path());
+    let schema_path = layout.map(|l| l.models_schema_path());
+    if let Some(path) = schema_path.as_deref() {
+        if let Err(error) = sync_schema_file(path) {
+            log::warn!("Failed to sync LLM models schema file: {error}");
+        }
+    }
+
+    let mut next_state = RuntimeOverridesState {
+        resolved: CatalogOverridesDocument::default(),
+        file: CatalogOverridesFile::default(),
+        config_path: config_path.clone(),
+        schema_path,
+        load_error: None,
     };
-    let Some((_, raw)) = preferences.iter().find(|(k, _)| k == CATALOG_OVERRIDES_KEY) else {
-        return;
-    };
-    match serde_json::from_str::<CatalogOverridesDocument>(raw)
-        .map_err(|e| format!("INVALID_CATALOG_OVERRIDE_DOCUMENT: {e}"))
-        .and_then(|doc| validate_overrides(&doc).map(|()| doc))
-    {
-        Ok(doc) => {
-            if let Ok(mut guard) = RUNTIME_OVERRIDES.write() {
-                *guard = doc;
+
+    if let Some(path) = config_path.as_deref().filter(|p| p.exists()) {
+        match fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read {}: {e}", path.display()))
+            .and_then(|raw| parse_and_resolve_overrides_file(&raw))
+        {
+            Ok((file, resolved)) => {
+                next_state.file = file;
+                next_state.resolved = resolved;
+            }
+            Err(error) => {
+                log::warn!(
+                    "Ignoring invalid LLM models config {}: {error}",
+                    path.display()
+                );
+                next_state.load_error = Some(error);
             }
         }
-        Err(error) => {
-            log::warn!("Ignoring invalid persisted LLM catalog overrides: {error}");
+    } else if let Ok(preferences) = db.load_preferences() {
+        if let Some((_, raw)) = preferences.iter().find(|(k, _)| k == CATALOG_OVERRIDES_KEY) {
+            match serde_json::from_str::<CatalogOverridesDocument>(raw)
+                .map_err(|e| format!("INVALID_CATALOG_OVERRIDE_DOCUMENT: {e}"))
+                .and_then(|doc| validate_overrides(&doc).map(|()| doc))
+            {
+                Ok(doc) => {
+                    let sparse = overrides_doc_to_sparse_file(&doc);
+                    if let Some(path) = config_path.as_deref() {
+                        match serialize_overrides_file(&sparse)
+                            .and_then(|content| atomic_write_text(path, &content))
+                        {
+                            Ok(()) => {
+                                let _ = db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()]);
+                            }
+                            Err(error) => {
+                                log::warn!(
+                                    "Failed to migrate legacy catalog overrides to {}: {error}",
+                                    path.display()
+                                );
+                            }
+                        }
+                    }
+                    next_state.file = sparse;
+                    next_state.resolved = doc;
+                }
+                Err(error) => {
+                    log::warn!("Ignoring invalid persisted LLM catalog overrides: {error}");
+                }
+            }
         }
+    }
+
+    if let Ok(mut guard) = RUNTIME_OVERRIDES.write() {
+        *guard = next_state;
     }
 }
 
-fn persist_overrides_locked(
-    guard: &mut CatalogOverridesDocument,
-    db: &crate::db::Database,
-    mut doc: CatalogOverridesDocument,
+fn parse_and_resolve_overrides_file(
+    raw: &str,
+) -> Result<(CatalogOverridesFile, CatalogOverridesDocument), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        let file = CatalogOverridesFile::default();
+        return Ok((file, CatalogOverridesDocument::default()));
+    }
+    let file: CatalogOverridesFile =
+        serde_json::from_str(trimmed).map_err(|e| format!("INVALID_MODELS_CONFIG_JSON: {e}"))?;
+    let resolved = resolve_overrides_file(&file)?;
+    Ok((file, resolved))
+}
+
+pub(crate) fn preview_reload_from_disk(
+) -> Result<Option<(CatalogOverridesFile, CatalogOverridesDocument)>, String> {
+    let (config_path, schema_path) = {
+        let guard = RUNTIME_OVERRIDES
+            .read()
+            .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+        (guard.config_path.clone(), guard.schema_path.clone())
+    };
+    if let Some(path) = schema_path.as_deref() {
+        let _ = sync_schema_file(path);
+    }
+    let Some(path) = config_path else {
+        return Ok(None);
+    };
+    if !path.exists() {
+        return Ok(Some((
+            CatalogOverridesFile::default(),
+            CatalogOverridesDocument::default(),
+        )));
+    }
+    let raw =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    parse_and_resolve_overrides_file(&raw).map(Some)
+}
+
+pub(crate) fn commit_reloaded_runtime_overrides(
+    file: CatalogOverridesFile,
+    resolved: CatalogOverridesDocument,
 ) -> Result<CatalogDefaultsSnapshot, String> {
-    doc.presets
-        .retain(|_, o| o.default_model.is_some() || !o.models.is_empty());
-    validate_overrides(&doc)?;
-    let raw = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-    db.save_preferences(&[(CATALOG_OVERRIDES_KEY.into(), raw)])?;
-    *guard = doc;
-    Ok(snapshot_from_overrides(guard))
+    let mut guard = RUNTIME_OVERRIDES
+        .write()
+        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+    guard.file = file;
+    guard.resolved = resolved;
+    guard.load_error = None;
+    Ok(snapshot_from_state(&guard))
+}
+
+pub(crate) fn record_reload_error(error: String) -> Result<CatalogDefaultsSnapshot, String> {
+    let mut guard = RUNTIME_OVERRIDES
+        .write()
+        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+    guard.load_error = Some(error);
+    Ok(snapshot_from_state(&guard))
+}
+
+pub(crate) fn open_models_config_file() -> Result<CatalogDefaultsSnapshot, String> {
+    let (config_path, schema_path, current_file) = {
+        let guard = RUNTIME_OVERRIDES
+            .read()
+            .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+        (
+            guard.config_path.clone(),
+            guard.schema_path.clone(),
+            guard.file.clone(),
+        )
+    };
+    let config_path = config_path.ok_or_else(|| {
+        "MODELS_CONFIG_UNAVAILABLE: models config path is not initialized".to_string()
+    })?;
+    if let Some(path) = schema_path.as_deref() {
+        sync_schema_file(path)?;
+    }
+    if !config_path.exists() {
+        let content = serialize_overrides_file(&current_file)?;
+        atomic_write_text(&config_path, &content)?;
+    }
+    crate::commands::open_path(crate::path_utils::portable_local_path(&config_path))?;
+    Ok(catalog_defaults_snapshot())
 }
 
 pub(crate) fn reset_runtime_overrides(
@@ -825,17 +1352,29 @@ pub(crate) fn reset_runtime_overrides(
     let mut guard = RUNTIME_OVERRIDES
         .write()
         .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
-    db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()])?;
-    *guard = CatalogOverridesDocument::default();
-    Ok(snapshot_from_overrides(&guard))
+    let empty_file = CatalogOverridesFile::default();
+    if let Some(path) = guard.schema_path.as_deref() {
+        let _ = sync_schema_file(path);
+    }
+    if let Some(path) = guard.config_path.as_deref() {
+        if path.exists() {
+            let content = serialize_overrides_file(&empty_file)?;
+            atomic_write_text(path, &content)?;
+        }
+    }
+    let _ = db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()]);
+    guard.file = empty_file;
+    guard.resolved = CatalogOverridesDocument::default();
+    guard.load_error = None;
+    Ok(snapshot_from_state(&guard))
 }
 
 const MAX_OVERRIDE_MODELS: usize = 32;
 
-pub(crate) fn apply_override_input_to_doc(
-    base: &CatalogOverridesDocument,
+pub(crate) fn apply_override_input_to_file(
+    base: &CatalogOverridesFile,
     input: CatalogOverrideApplyInput,
-) -> Result<CatalogOverridesDocument, String> {
+) -> Result<(CatalogOverridesFile, CatalogOverridesDocument), String> {
     let preset = CATALOG
         .presets
         .get(&input.profile)
@@ -851,85 +1390,63 @@ pub(crate) fn apply_override_input_to_doc(
             "UNSUPPORTED_OPTION: catalog override supports at most {MAX_OVERRIDE_MODELS} models"
         ));
     }
-    let mut next = base.clone();
-    let entry = next.presets.entry(input.profile.clone()).or_default();
+    let mut next_file = base.clone();
+    if next_file.schema.is_none() {
+        next_file.schema = Some(MODELS_CONFIG_SCHEMA_REF.to_string());
+    }
+    next_file.schema_version = 1;
+    let entry = next_file.presets.entry(input.profile.clone()).or_default();
     for model in input.models {
         let model_id = model.id.trim().to_string();
-        if model_id.is_empty() || model_id != model.id {
+        if model_id.is_empty() || model_id != model.id || model_id.len() > 256 {
             return Err("UNKNOWN_MODEL: model ID must be nonempty and exact".into());
         }
-        if model.max_output_tokens > model.context_window {
-            return Err("UNSUPPORTED_OPTION: maxOutputTokens cannot exceed contextWindow".into());
-        }
-        let existing = entry.models.get(&model_id).cloned().or_else(|| {
-            preset
-                .models
-                .get(&model_id)
-                .map(|m| m.resolve(&preset.compat))
-        });
-        let mut def = existing.unwrap_or_else(|| ModelDefinition {
-            display_name: None,
-            context_window: model.context_window,
-            max_output_tokens: model.max_output_tokens,
-            request_output_tokens: None,
-            tool_calling: model.tool_calling.unwrap_or(Support::Supported),
-            text_input: Support::Supported,
-            image_input: model.image_input.unwrap_or(Support::Unsupported),
-            reasoning: Vec::new(),
-            compat: preset.compat.clone(),
-            vision: None,
-        });
+        let patch = entry.models.entry(model_id.clone()).or_default();
         if let Some(display_name) = model.display_name {
             let trimmed = display_name.trim().to_string();
-            def.display_name = if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            };
+            if trimmed.is_empty() || trimmed.len() > 128 {
+                return Err("UNSUPPORTED_OPTION: model displayName must be 1..=128 bytes".into());
+            }
+            patch.display_name = Some(trimmed);
         }
-        def.context_window = model.context_window;
-        def.max_output_tokens = model.max_output_tokens;
+        if let Some(context_window) = model.context_window {
+            patch.context_window = Some(context_window);
+        }
+        if let Some(max_output_tokens) = model.max_output_tokens {
+            patch.max_output_tokens = Some(max_output_tokens);
+        }
+        if let Some(request_output_tokens) = model.request_output_tokens {
+            patch.request_output_tokens = Some(request_output_tokens);
+        }
         if let Some(tool_calling) = model.tool_calling {
-            def.tool_calling = tool_calling;
+            patch.tool_calling = Some(tool_calling);
         }
         if let Some(image_input) = model.image_input {
-            def.image_input = image_input;
+            patch.image_input = Some(image_input);
         }
-        if def.image_input == Support::Supported {
-            let max_request_image_bytes = if input.profile == "minimax" {
-                10 * 1024 * 1024
-            } else {
-                20 * 1024 * 1024
-            };
-            match def.vision.as_mut() {
-                Some(vision) => {
-                    vision.reserved_tokens_per_image =
-                        vision.reserved_tokens_per_image.min(def.context_window);
-                }
-                None => {
-                    def.vision = Some(VisionBudget {
-                        max_request_images: 20,
-                        max_request_image_bytes,
-                        reserved_tokens_per_image: 4096.min(def.context_window),
-                        image_token_budget_policy: "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits.".into(),
-                    });
-                }
-            }
-        } else {
-            def.vision = None;
-        }
-        validate_definition(&model_id, &def, preset.kind)?;
-        entry.models.insert(model_id, def);
     }
     if let Some(default_model) = input.default_model {
         let trimmed = default_model.trim().to_string();
-        if trimmed.is_empty() {
-            return Err("UNKNOWN_MODEL: defaultModel must be nonempty".into());
+        if trimmed.is_empty() || trimmed != default_model || trimmed.len() > 256 {
+            return Err("UNKNOWN_MODEL: defaultModel must be nonempty and exact".into());
         }
         entry.default_model = Some(trimmed);
     }
-    validate_overrides(&next)?;
-    Ok(next)
+    next_file
+        .presets
+        .retain(|_, o| o.default_model.is_some() || !o.models.is_empty());
+    let resolved = resolve_overrides_file(&next_file)?;
+    Ok((next_file, resolved))
+}
+
+#[cfg(test)]
+pub(crate) fn apply_override_input_to_doc(
+    base: &CatalogOverridesDocument,
+    input: CatalogOverrideApplyInput,
+) -> Result<CatalogOverridesDocument, String> {
+    let base_file = overrides_doc_to_sparse_file(base);
+    let (_, resolved) = apply_override_input_to_file(&base_file, input)?;
+    Ok(resolved)
 }
 
 pub(crate) fn apply_runtime_override_input(
@@ -939,6 +1456,20 @@ pub(crate) fn apply_runtime_override_input(
     let mut guard = RUNTIME_OVERRIDES
         .write()
         .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
-    let next = apply_override_input_to_doc(&guard, input)?;
-    persist_overrides_locked(&mut guard, db, next)
+    let (next_file, next_resolved) = apply_override_input_to_file(&guard.file, input)?;
+    if let Some(path) = guard.schema_path.as_deref() {
+        sync_schema_file(path)?;
+    }
+    if let Some(path) = guard.config_path.as_deref() {
+        let content = serialize_overrides_file(&next_file)?;
+        atomic_write_text(path, &content)?;
+        let _ = db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()]);
+    } else {
+        let raw = serde_json::to_string(&next_resolved).map_err(|e| e.to_string())?;
+        db.save_preferences(&[(CATALOG_OVERRIDES_KEY.into(), raw)])?;
+    }
+    guard.file = next_file;
+    guard.resolved = next_resolved;
+    guard.load_error = None;
+    Ok(snapshot_from_state(&guard))
 }

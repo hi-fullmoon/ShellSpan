@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://shellspan.local/protocol/llm/catalog-overrides.schema.json",
+  "title": "ShellSpan user LLM default catalog overrides v1",
+  "description": "Sparse overrides layered on top of ShellSpan's built-in LLM catalog. Omitted fields inherit built-in model capabilities and protocol compatibility. Never include credentials or route-specific endpoints.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional path or URI to this JSON Schema for editor autocomplete and validation."
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "Schema version of this overrides document."
+    },
+    "presets": {
+      "type": "object",
+      "description": "Per-provider-preset model and default overrides. Only curated static catalog presets are allowed.",
+      "additionalProperties": false,
+      "properties": {
+        "anthropic": { "$ref": "#/$defs/presetOverride" },
+        "deepseek": { "$ref": "#/$defs/presetOverride" },
+        "glm": { "$ref": "#/$defs/presetOverride" },
+        "kimi": { "$ref": "#/$defs/presetOverride" },
+        "minimax": { "$ref": "#/$defs/presetOverride" },
+        "ollama": { "$ref": "#/$defs/presetOverride" },
+        "openai": { "$ref": "#/$defs/presetOverride" },
+        "qwen": { "$ref": "#/$defs/presetOverride" },
+        "volcengine": { "$ref": "#/$defs/presetOverride" }
+      }
+    }
+  },
+  "required": [
+    "schemaVersion"
+  ],
+  "$defs": {
+    "support": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "unsupported",
+        "unknown"
+      ]
+    },
+    "nonEmptyTrimmedString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "positiveTokenCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "modelPatch": {
+      "type": "object",
+      "description": "Sparse override for a built-in model, or declaration for an additional model under this preset (new models require contextWindow and maxOutputTokens).",
+      "additionalProperties": false,
+      "properties": {
+        "displayName": {
+          "$ref": "#/$defs/nonEmptyTrimmedString",
+          "maxLength": 128,
+          "description": "Optional human-readable display name."
+        },
+        "contextWindow": {
+          "$ref": "#/$defs/positiveTokenCount",
+          "description": "Total context window capacity in tokens."
+        },
+        "maxOutputTokens": {
+          "$ref": "#/$defs/positiveTokenCount",
+          "description": "Maximum output token capability declared for this model."
+        },
+        "requestOutputTokens": {
+          "$ref": "#/$defs/positiveTokenCount",
+          "description": "Optional explicit per-request output token budget; must not exceed maxOutputTokens."
+        },
+        "toolCalling": {
+          "$ref": "#/$defs/support",
+          "description": "Whether the model supports tool calling."
+        },
+        "imageInput": {
+          "$ref": "#/$defs/support",
+          "description": "Whether the model supports image input."
+        }
+      }
+    },
+    "presetOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultModel": {
+          "$ref": "#/$defs/nonEmptyTrimmedString",
+          "maxLength": 256,
+          "description": "Optional default model ID for this preset; must exist in either the built-in preset or this override's models map."
+        },
+        "models": {
+          "type": "object",
+          "description": "Map of exact model ID to sparse model override or new model declaration.",
+          "propertyNames": {
+            "$ref": "#/$defs/nonEmptyTrimmedString",
+            "maxLength": 256
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/modelPatch"
+          }
+        }
+      }
+    }
+  }
+}

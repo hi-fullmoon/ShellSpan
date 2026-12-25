@@ -26,6 +26,14 @@ impl StorageLayout {
         &self.root
     }
 
+    pub(crate) fn models_config_path(&self) -> PathBuf {
+        self.root.join("models.json")
+    }
+
+    pub(crate) fn models_schema_path(&self) -> PathBuf {
+        self.root.join("models.schema.json")
+    }
+
     pub(crate) fn data_dir(&self) -> PathBuf {
         self.root.join("data")
     }
@@ -244,6 +252,8 @@ mod tests {
         assert_eq!(layout.tmp_terminal_dir(), root.join("tmp/terminal"));
         assert_eq!(layout.skills_dir(), root.join("skills"));
         assert_eq!(layout.logs_dir(), root.join("logs"));
+        assert_eq!(layout.models_config_path(), root.join("models.json"));
+        assert_eq!(layout.models_schema_path(), root.join("models.schema.json"));
     }
 
     #[test]

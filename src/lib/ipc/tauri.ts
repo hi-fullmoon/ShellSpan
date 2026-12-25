@@ -632,14 +632,20 @@ export function invokeResolveAiSelection(selection: import('@/types/ai').ModelSe
 
 export interface AiCatalogDefaultsSnapshot {
   readonly hasOverrides: boolean;
+  readonly overrideModelCount?: number;
+  readonly configPath?: string;
+  readonly schemaPath?: string;
+  readonly configExists?: boolean;
+  readonly loadError?: string;
   readonly defaults: Record<string, string>;
 }
 
 export interface AiCatalogOverrideModelInput {
   readonly id: string;
   readonly displayName?: string;
-  readonly contextWindow: number;
-  readonly maxOutputTokens: number;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+  readonly requestOutputTokens?: number;
   readonly toolCalling?: import('@/lib/ai/provider-contract').Support;
   readonly imageInput?: import('@/lib/ai/provider-contract').Support;
 }
@@ -668,6 +674,14 @@ export function invokeApplyAiCatalogOverrideDraft(
 
 export function invokeResetAiCatalogOverrides(): Promise<AiCatalogDefaultsSnapshot> {
   return invokeLogged<AiCatalogDefaultsSnapshot>('ai_reset_catalog_overrides');
+}
+
+export function invokeReloadAiCatalogOverrides(): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_reload_catalog_overrides');
+}
+
+export function invokeOpenAiModelsConfig(): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_open_models_config');
 }
 export async function invokeCreateAgentRuntimeSession(
   input: CreateAgentSessionRequest,

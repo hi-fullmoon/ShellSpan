@@ -261,3 +261,16 @@ pub(crate) fn ai_reset_catalog_overrides(
 ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
     llm.routes.reset_catalog_overrides()
 }
+
+#[tauri::command]
+pub(crate) fn ai_reload_catalog_overrides(
+    llm: tauri::State<'_, crate::llm::runtime::LlmRuntime>,
+) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+    llm.routes.reload_catalog_overrides()
+}
+
+#[tauri::command]
+pub(crate) fn ai_open_models_config() -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String>
+{
+    crate::llm::catalog::open_models_config_file()
+}

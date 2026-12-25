@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedModel } from '@/lib/ai/provider-contract';
-import { OPEN_AI_CATALOG_OVERRIDE_EVENT, OPEN_AI_PROVIDER_DRAFT_EVENT } from '@/lib/app-actions/types';
+import { OPEN_AI_PROVIDER_DRAFT_EVENT } from '@/lib/app-actions/types';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import catalogModels from '../../../../protocol/llm/fixtures/resolved-models.json';
@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   getCatalogDefaults: vi.fn(),
   applyCatalogOverride: vi.fn(),
   resetCatalogOverrides: vi.fn(),
+  reloadCatalogOverrides: vi.fn(),
+  openModelsConfig: vi.fn(),
   setupDialogProps: vi.fn(),
   invalidateCache: vi.fn(),
 }));
@@ -27,6 +29,8 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokeGetAiCatalogDefaults: (...args: unknown[]) => mocks.getCatalogDefaults(...args),
   invokeApplyAiCatalogOverrideDraft: (...args: unknown[]) => mocks.applyCatalogOverride(...args),
   invokeResetAiCatalogOverrides: (...args: unknown[]) => mocks.resetCatalogOverrides(...args),
+  invokeReloadAiCatalogOverrides: (...args: unknown[]) => mocks.reloadCatalogOverrides(...args),
+  invokeOpenAiModelsConfig: (...args: unknown[]) => mocks.openModelsConfig(...args),
 }));
 
 vi.mock('@/lib/ai/provider-contract', async () => {
@@ -115,10 +119,48 @@ describe('route-backed AI settings', () => {
     vi.clearAllMocks();
     mocks.save.mockResolvedValue(undefined);
     mocks.hydrate.mockResolvedValue(undefined);
-    mocks.getCatalogDefaults.mockResolvedValue({ defaults: {}, hasOverrides: false });
-    mocks.applyCatalogOverride.mockResolvedValue({ defaults: { openai: 'gpt-6.4-sol' }, hasOverrides: true });
-    mocks.resetCatalogOverrides.mockResolvedValue({ defaults: { openai: 'gpt-6.2-sol' }, hasOverrides: false });
-    useAiSettingsStore.setState({ hasCatalogOverrides: false });
+    mocks.getCatalogDefaults.mockResolvedValue({
+      defaults: {},
+      hasOverrides: false,
+      overrideModelCount: 0,
+      configPath: '/Users/dev/.shellspan/models.json',
+      configExists: false,
+    });
+    mocks.applyCatalogOverride.mockResolvedValue({
+      defaults: { openai: 'gpt-6.4-sol' },
+      hasOverrides: true,
+      overrideModelCount: 1,
+      configPath: '/Users/dev/.shellspan/models.json',
+      configExists: true,
+    });
+    mocks.resetCatalogOverrides.mockResolvedValue({
+      defaults: { openai: 'gpt-6.2-sol' },
+      hasOverrides: false,
+      overrideModelCount: 0,
+      configPath: '/Users/dev/.shellspan/models.json',
+      configExists: true,
+    });
+    mocks.reloadCatalogOverrides.mockResolvedValue({
+      defaults: {},
+      hasOverrides: true,
+      overrideModelCount: 1,
+      configPath: '/Users/dev/.shellspan/models.json',
+      configExists: true,
+    });
+    mocks.openModelsConfig.mockResolvedValue({
+      defaults: {},
+      hasOverrides: false,
+      overrideModelCount: 0,
+      configPath: '/Users/dev/.shellspan/models.json',
+      configExists: true,
+    });
+    useAiSettingsStore.setState({
+      hasCatalogOverrides: false,
+      catalogOverrideModelCount: 0,
+      catalogConfigPath: undefined,
+      catalogConfigExists: false,
+      catalogLoadError: undefined,
+    });
     useLlmRoutesStore.setState({
       snapshot: {
         schemaVersion: 1,
@@ -214,41 +256,6 @@ describe('route-backed AI settings', () => {
     expect(screen.getByText('settings.ai.providersEmptyDescription')).toBeVisible();
   });
 
-  it('previews localized catalog override details, invalidates model cache, and refreshes routes on confirm', async () => {
-    render(<AiSettingsSection />);
-    await waitFor(() => expect(mocks.getCatalogDefaults).toHaveBeenCalled());
-
-    act(() => {
-      document.dispatchEvent(new CustomEvent(OPEN_AI_CATALOG_OVERRIDE_EVENT, {
-        detail: {
-          draft: {
-            profile: 'openai',
-            defaultModel: 'gpt-6.4-sol',
-            models: [{
-              id: 'gpt-6.4-sol',
-              displayName: 'GPT 6.4 Sol',
-              contextWindow: 1050000,
-              maxOutputTokens: 128000,
-              toolCalling: 'supported',
-              imageInput: 'supported',
-            }],
-          },
-        },
-      }));
-    });
-
-    expect(await screen.findByText('settings.ai.catalogOverrideConfirmTitle')).toBeVisible();
-    expect(screen.getByText('settings.ai.catalogOverrideConfirmDescription:settings.ai.profileName.openai:gpt-6.4-sol:1')).toBeVisible();
-    expect(screen.getByText('gpt-6.4-sol')).toBeVisible();
-    expect(screen.getByText('(GPT 6.4 Sol)')).toBeVisible();
-    expect(screen.getByText('settings.ai.profileLimits:1050000:128000')).toBeVisible();
-
-    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.catalogOverrideConfirmAction' }));
-    await waitFor(() => expect(mocks.applyCatalogOverride).toHaveBeenCalledTimes(1));
-    expect(mocks.invalidateCache).toHaveBeenCalledTimes(1);
-    expect(mocks.hydrate).toHaveBeenCalled();
-  });
-
   it('defers an edit route draft event until routes finish hydrating instead of opening the add dialog', async () => {
     const loadedSnapshot = useLlmRoutesStore.getState().snapshot!;
     const loadedModels = useLlmRoutesStore.getState().modelsByRoute;
@@ -281,5 +288,37 @@ describe('route-backed AI settings', () => {
       expect(editOpenCall).toBeDefined();
       expect(editOpenCall?.initialDraft).toEqual({ routeId: 'route-a', model: 'model-a' });
     });
+  });
+
+  it('opens and reloads models.json and surfaces loadError inline', async () => {
+    mocks.reloadCatalogOverrides.mockResolvedValueOnce({
+      defaults: {},
+      hasOverrides: false,
+      overrideModelCount: 0,
+      configPath: '/Users/dev/.shellspan/models.json',
+      configExists: true,
+      loadError: 'INVALID_MODELS_CONFIG_JSON: expected value at line 1',
+    });
+
+    render(<AiSettingsSection />);
+    await waitFor(() => expect(mocks.getCatalogDefaults).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.catalogOverridesOpenFile' }));
+    await waitFor(() => expect(mocks.openModelsConfig).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.catalogOverridesReload' }));
+    await waitFor(() => expect(mocks.reloadCatalogOverrides).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('settings.ai.catalogOverridesLoadErrorTitle')).toBeVisible();
+    expect(screen.getByText('INVALID_MODELS_CONFIG_JSON: expected value at line 1')).toBeVisible();
+  });
+
+  it('reloads models.json cleanly, invalidates cache, and refreshes routes', async () => {
+    render(<AiSettingsSection />);
+    await waitFor(() => expect(mocks.getCatalogDefaults).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.catalogOverridesReload' }));
+    await waitFor(() => expect(mocks.reloadCatalogOverrides).toHaveBeenCalledTimes(1));
+    expect(mocks.invalidateCache).toHaveBeenCalledTimes(1);
+    expect(mocks.hydrate).toHaveBeenCalled();
   });
 });

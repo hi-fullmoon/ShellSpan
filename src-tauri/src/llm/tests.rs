@@ -170,6 +170,7 @@ fn model_exposes_only_strict_runtime_pipeline_tools() {
             "app_inspect",
             "app_navigate",
             "app_propose_action",
+            "app_configure_ai",
             "app_terminal",
             "app_session",
             "ask_user_question",

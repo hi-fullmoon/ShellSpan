@@ -109,7 +109,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_INSPECT_TOOL.into(),
-            description: "Read-only, secret-free inspection of ShellSpan workspace objects: profiles, terminals, portForwards, sessions, or aiProviders. Does not inspect known hosts, keychain entries, terminal screen output, or host files, and never exposes secrets.".into(),
+            description: "Read-only, secret-free inspection of ShellSpan workspace objects: profiles, terminals, portForwards, sessions, or aiProviders (includes each route's catalogMode, per-model contextWindow/maxOutputTokens/requestOutputTokens/imageInput/source, and models.json catalogConfig status). Does not inspect known hosts, keychain entries, terminal screen output, or host files, and never exposes secrets.".into(),
             input_schema: super::app_actions::inspect_schema(),
         },
         ModelToolDefinition {
@@ -119,8 +119,13 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_PROPOSE_ACTION_TOOL.into(),
-            description: "Open a secret-free draft/confirmation form for user review: connectionProfile (new unsaved SSH profile only), portForward, aiProviderRoute, or aiCatalogOverride. Never edit existing SSH profiles, security/sandbox settings, or include secrets. Root only.".into(),
+            description: "Open a secret-free draft/confirmation form for user review: connectionProfile (new unsaved SSH profile only), portForward, or aiProviderRoute (adding a provider or editing endpoints). Never edit existing SSH profiles, security/sandbox settings, or include secrets. Root only.".into(),
             input_schema: super::app_actions::propose_action_schema(),
+        },
+        ModelToolDefinition {
+            name: super::app_actions::APP_CONFIGURE_AI_TOOL.into(),
+            description: "Directly update non-secret AI model configuration without a confirmation modal: updateCatalog / resetCatalog (writes ~/.shellspan/models.json), updateRouteModel (calibrates a model on an existing route), setDefaultModel (changes global or route default model), or switchSessionModel (switches the active session model/reasoning effort). Never accepts API keys or baseUrl. Root only; blocked in Plan mode.".into(),
+            input_schema: super::app_actions::configure_ai_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_TERMINAL_TOOL.into(),

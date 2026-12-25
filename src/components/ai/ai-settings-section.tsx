@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArchiveIcon,
+  CircleAlertIcon,
   ServerIcon,
   ShieldAlertIcon,
   Trash2Icon,
 } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
@@ -13,16 +15,18 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import type { LocaleKey } from '@/locales';
 import {
-  invokeApplyAiCatalogOverrideDraft,
   invokeArchiveAgentRuntimeSession,
   invokeCancelAgentRuntime,
   invokeCleanupSandboxWorkspaces,
   invokeLocalSandboxStatus,
+  invokeOpenAiModelsConfig,
+  invokeReloadAiCatalogOverrides,
   invokeResetAiCatalogOverrides,
   invokeSandboxStorageStats,
   isTauriRuntime,
@@ -30,23 +34,18 @@ import {
   type SandboxStorageStats,
 } from '@/lib/ipc/tauri';
 import { listAllAgentSessionRecords } from '@/lib/ai/session-records';
-import { invalidateResolvedModelCache, isProviderProfile, modelDefinitionOf } from '@/lib/ai/provider-contract';
+import { invalidateResolvedModelCache, modelDefinitionOf } from '@/lib/ai/provider-contract';
 import type { AiBusyPreference } from '@/lib/ai/submission-policy';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { type AgentSandboxNetworkMode, useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { validateSandboxAllowlistInput } from '@/lib/terminal/sandbox-terminal';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import type { AiProviderPreset } from '@/types/ai';
-import type { AiCatalogOverrideDraft, AiProviderRouteDraft } from '@/types/agent-app-action';
+import type { AiProviderRouteDraft } from '@/types/agent-app-action';
 import type { AgentPermissionMode } from '@/types/agent-approval';
+import { consumePendingAiProviderDraft } from '@/lib/app-actions/registry';
 import {
-  consumePendingAiCatalogOverride,
-  consumePendingAiProviderDraft,
-} from '@/lib/app-actions/registry';
-import {
-  OPEN_AI_CATALOG_OVERRIDE_EVENT,
   OPEN_AI_PROVIDER_DRAFT_EVENT,
-  type AiCatalogOverrideEventDetail,
   type AiProviderDraftEventDetail,
 } from '@/lib/app-actions/types';
 import {
@@ -266,10 +265,12 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const [addOpen, setAddOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [pendingRouteDraft, setPendingRouteDraft] = useState<AiProviderRouteDraft | undefined>(undefined);
-  const [pendingCatalogOverride, setPendingCatalogOverride] = useState<AiCatalogOverrideDraft | undefined>(undefined);
   const [catalogOverrideBusy, setCatalogOverrideBusy] = useState(false);
   const [resetCatalogOpen, setResetCatalogOpen] = useState(false);
   const hasCatalogOverrides = useAiSettingsStore((state) => state.hasCatalogOverrides);
+  const catalogOverrideModelCount = useAiSettingsStore((state) => state.catalogOverrideModelCount);
+  const catalogConfigPath = useAiSettingsStore((state) => state.catalogConfigPath);
+  const catalogLoadError = useAiSettingsStore((state) => state.catalogLoadError);
   const hydrateCatalogDefaults = useAiSettingsStore((state) => state.hydrateCatalogDefaults);
   const applyCatalogDefaultsSnapshot = useAiSettingsStore((state) => state.applyCatalogDefaultsSnapshot);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -356,39 +357,36 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
     };
   }, [providersLoaded, applyAiProviderDraft]);
 
-  useEffect(() => {
-    const queued = consumePendingAiCatalogOverride();
-    if (queued) {
-      setPendingCatalogOverride(queued.draft);
-    }
-    const onCatalogEvent = (event: Event): void => {
-      const custom = event as CustomEvent<AiCatalogOverrideEventDetail | undefined>;
-      const nextQueued = consumePendingAiCatalogOverride();
-      const draft = nextQueued?.draft ?? custom.detail?.draft;
-      if (draft) {
-        setPendingCatalogOverride(draft);
-      }
-    };
-    document.addEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, onCatalogEvent);
-    return () => {
-      document.removeEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, onCatalogEvent);
-    };
-  }, []);
-
-  const handleApplyCatalogOverride = async (): Promise<void> => {
-    if (!pendingCatalogOverride || catalogOverrideBusy) return;
+  const handleOpenModelsConfig = async (): Promise<void> => {
+    if (catalogOverrideBusy) return;
     setCatalogOverrideBusy(true);
     try {
-      const snapshot = await invokeApplyAiCatalogOverrideDraft(pendingCatalogOverride);
+      const snapshot = await invokeOpenAiModelsConfig();
+      applyCatalogDefaultsSnapshot(snapshot);
+    } catch {
+      showError(t('settings.ai.catalogOverridesOpenFailed'));
+    } finally {
+      setCatalogOverrideBusy(false);
+    }
+  };
+
+  const handleReloadCatalogOverrides = async (): Promise<void> => {
+    if (catalogOverrideBusy) return;
+    setCatalogOverrideBusy(true);
+    try {
+      const snapshot = await invokeReloadAiCatalogOverrides();
       applyCatalogDefaultsSnapshot(snapshot);
       invalidateResolvedModelCache();
       if (nativeRouteMode) {
         await hydrateRoutes();
       }
-      showSuccess(t('settings.ai.catalogOverrideApplied'));
-      setPendingCatalogOverride(undefined);
+      if (snapshot.loadError) {
+        showError(t('settings.ai.catalogOverridesReloadFailed'));
+      } else {
+        showSuccess(t('settings.ai.catalogOverridesReloadSuccess'));
+      }
     } catch {
-      showError(t('settings.ai.catalogOverrideFailed'));
+      showError(t('settings.ai.catalogOverridesReloadFailed'));
     } finally {
       setCatalogOverrideBusy(false);
     }
@@ -569,20 +567,77 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             className="py-6"
           />
         )}
-        {nativeRouteMode && hasCatalogOverrides && (
-          <SettingRow
-            label={t('settings.ai.catalogOverridesTitle')}
-            description={t('settings.ai.catalogOverridesDescription')}
-          >
-            <Button
-              variant="soft"
-              size="sm"
-              disabled={catalogOverrideBusy}
-              onClick={() => setResetCatalogOpen(true)}
+        {nativeRouteMode && (
+          <div className="flex flex-col">
+            <SettingRow
+              label={t('settings.ai.catalogOverridesTitle')}
+              description={hasCatalogOverrides
+                ? t('settings.ai.catalogOverridesDescription', { count: Math.max(1, catalogOverrideModelCount) })
+                : t('settings.ai.catalogOverridesEmptyDescription')}
             >
-              {t('settings.ai.catalogOverridesReset')}
-            </Button>
-          </SettingRow>
+              <TooltipProvider delay={200}>
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  {catalogConfigPath ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={(
+                          <Button
+                            variant="soft"
+                            size="sm"
+                            disabled={catalogOverrideBusy}
+                            onClick={() => void handleOpenModelsConfig()}
+                          />
+                        )}
+                      >
+                        {t('settings.ai.catalogOverridesOpenFile')}
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-sm wrap-anywhere font-mono text-[11px]">
+                        {catalogConfigPath}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      disabled={catalogOverrideBusy}
+                      onClick={() => void handleOpenModelsConfig()}
+                    >
+                      {t('settings.ai.catalogOverridesOpenFile')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    disabled={catalogOverrideBusy}
+                    onClick={() => void handleReloadCatalogOverrides()}
+                  >
+                    {t('settings.ai.catalogOverridesReload')}
+                  </Button>
+                  {(hasCatalogOverrides || Boolean(catalogLoadError)) && (
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      disabled={catalogOverrideBusy}
+                      onClick={() => setResetCatalogOpen(true)}
+                    >
+                      {t('settings.ai.catalogOverridesReset')}
+                    </Button>
+                  )}
+                </div>
+              </TooltipProvider>
+            </SettingRow>
+            {catalogLoadError && (
+              <div className="px-4 pb-3">
+                <Alert variant="destructiveSubtle" size="sm" className="border-transparent">
+                  <CircleAlertIcon aria-hidden="true" />
+                  <AlertTitle>{t('settings.ai.catalogOverridesLoadErrorTitle')}</AlertTitle>
+                  <AlertDescription className="wrap-anywhere">
+                    {catalogLoadError}
+                  </AlertDescription>
+                </Alert>
+              </div>
+            )}
+          </div>
         )}
         <SettingRow
           targetId="ai-context-lines"
@@ -994,64 +1049,6 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         buttonSize="sm"
         onConfirm={() => void handleClearAgentSessions()}
       />
-
-      <ConfirmationDialog
-        textOnlyActions
-        open={pendingCatalogOverride !== undefined}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !catalogOverrideBusy) setPendingCatalogOverride(undefined);
-        }}
-        title={t('settings.ai.catalogOverrideConfirmTitle')}
-        description={pendingCatalogOverride
-          ? t('settings.ai.catalogOverrideConfirmDescription', {
-              profile: isProviderProfile(pendingCatalogOverride.profile)
-                ? t(`settings.ai.profileName.${pendingCatalogOverride.profile}` as LocaleKey)
-                : pendingCatalogOverride.profile,
-              defaultModel: pendingCatalogOverride.defaultModel ?? '—',
-              count: pendingCatalogOverride.models?.length ?? 0,
-            })
-          : ''}
-        confirmLabel={t('settings.ai.catalogOverrideConfirmAction')}
-        confirmVariant="default"
-        confirmPending={catalogOverrideBusy}
-        buttonSize="sm"
-        onConfirm={() => void handleApplyCatalogOverride()}
-      >
-        {pendingCatalogOverride?.models && pendingCatalogOverride.models.length > 0 && (
-          <div className="mt-2 flex max-h-48 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs">
-            {pendingCatalogOverride.models.map((model) => (
-              <div key={model.id} className="flex flex-col gap-0.5 border-b border-border/40 pb-1.5 last:border-b-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono font-medium text-foreground">{model.id}</span>
-                  {model.displayName && (
-                    <span className="text-muted-foreground">({model.displayName})</span>
-                  )}
-                </div>
-                <div className="text-muted-foreground">
-                  {t('settings.ai.profileLimits', {
-                    context: model.contextWindow,
-                    output: model.maxOutputTokens,
-                  })}
-                </div>
-                {(model.toolCalling || model.imageInput) && (
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {model.toolCalling && (
-                      <Badge variant="secondary">
-                        {t('settings.ai.toolSupport')}: {t(`settings.ai.support.${model.toolCalling}` as LocaleKey)}
-                      </Badge>
-                    )}
-                    {model.imageInput && (
-                      <Badge variant="secondary">
-                        {t('settings.ai.imageSupport')}: {t(`settings.ai.support.${model.imageInput}` as LocaleKey)}
-                      </Badge>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </ConfirmationDialog>
 
       <ConfirmationDialog
         textOnlyActions

@@ -2888,9 +2888,9 @@ impl AgentToolPipeline {
             {
                 AgentSessionEffect::ReadOnly
             }
-            super::app_actions::APP_TERMINAL_TOOL | super::app_actions::APP_SESSION_TOOL => {
-                AgentSessionEffect::StateChange
-            }
+            super::app_actions::APP_CONFIGURE_AI_TOOL
+            | super::app_actions::APP_TERMINAL_TOOL
+            | super::app_actions::APP_SESSION_TOOL => AgentSessionEffect::StateChange,
             _ => AgentSessionEffect::None,
         };
         if entry.subagent.is_some() || target.requires_local_sandbox() {
@@ -2900,6 +2900,7 @@ impl AgentToolPipeline {
             super::app_actions::APP_INSPECT_TOOL => "Inspect ShellSpan workspace",
             super::app_actions::APP_NAVIGATE_TOOL => "Navigate ShellSpan UI",
             super::app_actions::APP_PROPOSE_ACTION_TOOL => "Propose ShellSpan form draft",
+            super::app_actions::APP_CONFIGURE_AI_TOOL => "Configure ShellSpan AI model",
             super::app_actions::APP_TERMINAL_TOOL => "Manage ShellSpan terminal",
             super::app_actions::APP_SESSION_TOOL => "Manage ShellSpan AI session",
             _ => "ShellSpan app control",

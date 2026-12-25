@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 use super::{
@@ -18,6 +18,7 @@ use super::{
 pub(crate) const APP_INSPECT_TOOL: &str = "app_inspect";
 pub(crate) const APP_NAVIGATE_TOOL: &str = "app_navigate";
 pub(crate) const APP_PROPOSE_ACTION_TOOL: &str = "app_propose_action";
+pub(crate) const APP_CONFIGURE_AI_TOOL: &str = "app_configure_ai";
 pub(crate) const APP_TERMINAL_TOOL: &str = "app_terminal";
 pub(crate) const APP_SESSION_TOOL: &str = "app_session";
 
@@ -70,6 +71,7 @@ pub(crate) fn is_app_control_tool(name: &str) -> bool {
         APP_INSPECT_TOOL
             | APP_NAVIGATE_TOOL
             | APP_PROPOSE_ACTION_TOOL
+            | APP_CONFIGURE_AI_TOOL
             | APP_TERMINAL_TOOL
             | APP_SESSION_TOOL
     )
@@ -78,7 +80,11 @@ pub(crate) fn is_app_control_tool(name: &str) -> bool {
 pub(crate) fn is_root_only_app_tool(name: &str) -> bool {
     matches!(
         name,
-        APP_NAVIGATE_TOOL | APP_PROPOSE_ACTION_TOOL | APP_TERMINAL_TOOL | APP_SESSION_TOOL
+        APP_NAVIGATE_TOOL
+            | APP_PROPOSE_ACTION_TOOL
+            | APP_CONFIGURE_AI_TOOL
+            | APP_TERMINAL_TOOL
+            | APP_SESSION_TOOL
     )
 }
 
@@ -201,32 +207,6 @@ pub(crate) fn propose_action_schema() -> Value {
             "models": ai_models_schema
         }
     });
-    let ai_catalog_models_schema = json!({
-        "type": "array",
-        "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "contextWindow", "maxOutputTokens"],
-            "properties": {
-                "id": { "type": "string" },
-                "displayName": { "type": "string" },
-                "contextWindow": { "type": "integer" },
-                "maxOutputTokens": { "type": "integer" },
-                "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
-                "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
-            }
-        }
-    });
-    let ai_catalog_override_branch = json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["profile"],
-        "properties": {
-            "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
-            "defaultModel": { "type": "string" },
-            "models": ai_catalog_models_schema
-        }
-    });
     // Outer properties allow the union of branch keys under additionalProperties: false;
     // per-kind field constraints and enums are enforced by the oneOf branches and runtime validator.
     let draft_properties = json!({
@@ -247,8 +227,6 @@ pub(crate) fn propose_action_schema() -> Value {
         "preset": { "type": "string" },
         "baseUrl": { "type": "string" },
         "model": { "type": "string" },
-        "profile": { "type": "string" },
-        "defaultModel": { "type": "string" },
         "models": { "type": "array", "items": { "type": "object" } }
     });
     json!({
@@ -258,7 +236,7 @@ pub(crate) fn propose_action_schema() -> Value {
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["connectionProfile", "portForward", "aiProviderRoute", "aiCatalogOverride"]
+                "enum": ["connectionProfile", "portForward", "aiProviderRoute"]
             },
             "summary": { "type": "string" },
             "draft": {
@@ -268,10 +246,59 @@ pub(crate) fn propose_action_schema() -> Value {
                 "oneOf": [
                     connection_branch,
                     port_forward_branch,
-                    ai_provider_branch,
-                    ai_catalog_override_branch
+                    ai_provider_branch
                 ]
             }
+        }
+    })
+}
+
+pub(crate) fn configure_ai_schema() -> Value {
+    let catalog_models_schema = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+                "id": { "type": "string" },
+                "displayName": { "type": "string" },
+                "contextWindow": { "type": "integer" },
+                "maxOutputTokens": { "type": "integer" },
+                "requestOutputTokens": { "type": "integer" },
+                "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
+                "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
+            }
+        }
+    });
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": [
+                    "updateCatalog",
+                    "resetCatalog",
+                    "updateRouteModel",
+                    "setDefaultModel",
+                    "switchSessionModel"
+                ]
+            },
+            "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
+            "defaultModel": { "type": "string" },
+            "models": catalog_models_schema,
+            "routeId": { "type": "string" },
+            "modelId": { "type": "string" },
+            "reasoningEffort": { "type": "string" },
+            "scope": { "type": "string", "enum": ["global", "route"] },
+            "displayName": { "type": "string" },
+            "contextWindow": { "type": "integer" },
+            "maxOutputTokens": { "type": "integer" },
+            "requestOutputTokens": { "type": "integer" },
+            "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
+            "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
         }
     })
 }
@@ -356,7 +383,6 @@ pub(crate) enum AppProposalKind {
     ConnectionProfile,
     PortForward,
     AiProviderRoute,
-    AiCatalogOverride,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -458,6 +484,22 @@ pub(crate) struct RedactedAgentSessionSummary {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct RedactedAiModelSummary {
+    pub(crate) id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) display_name: Option<String>,
+    pub(crate) context_window: u64,
+    pub(crate) max_output_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) request_output_tokens: Option<u64>,
+    pub(crate) effective_output_budget: u64,
+    pub(crate) tool_calling: crate::llm::catalog::Support,
+    pub(crate) image_input: crate::llm::catalog::Support,
+    pub(crate) source: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct RedactedAiRouteSummary {
     pub(crate) id: String,
     pub(crate) display_name: String,
@@ -468,7 +510,9 @@ pub(crate) struct RedactedAiRouteSummary {
     pub(crate) default_model: Option<String>,
     pub(crate) has_api_key: bool,
     pub(crate) is_default_route: bool,
+    pub(crate) catalog_mode: String,
     pub(crate) models: Vec<String>,
+    pub(crate) model_details: Vec<RedactedAiModelSummary>,
 }
 
 pub(crate) trait AppWorkspaceInspector: Send + Sync {
@@ -477,6 +521,52 @@ pub(crate) trait AppWorkspaceInspector: Send + Sync {
     fn list_port_forwards(&self) -> Result<Vec<RedactedPortForwardSummary>, String>;
     fn list_ai_routes(&self) -> Result<Vec<RedactedAiRouteSummary>, String> {
         Ok(Vec::new())
+    }
+    fn apply_catalog_override(
+        &self,
+        _session_id: &str,
+        _input: crate::llm::catalog::CatalogOverrideApplyInput,
+    ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+        Err("APP_CONFIGURE_AI_UNAVAILABLE: catalog configuration handler is not configured".into())
+    }
+    fn reset_catalog_overrides(
+        &self,
+        _session_id: &str,
+    ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+        Err("APP_CONFIGURE_AI_UNAVAILABLE: catalog configuration handler is not configured".into())
+    }
+    fn update_route_model(
+        &self,
+        _session_id: &str,
+        _route_id: &str,
+        _model_id: &str,
+        _patch: &crate::llm::catalog::ModelOverridePatch,
+    ) -> Result<
+        (
+            crate::llm::catalog::ModelDefinition,
+            crate::llm::catalog::ModelDefinition,
+        ),
+        String,
+    > {
+        Err("APP_CONFIGURE_AI_UNAVAILABLE: route configuration handler is not configured".into())
+    }
+    fn set_default_model(
+        &self,
+        _route_id: &str,
+        _model_id: &str,
+        _reasoning_effort: Option<String>,
+        _update_global_default: bool,
+    ) -> Result<crate::llm::routes::ModelSelection, String> {
+        Err("APP_CONFIGURE_AI_UNAVAILABLE: route configuration handler is not configured".into())
+    }
+    fn switch_session_model(
+        &self,
+        _session_id: &str,
+        _route_id: &str,
+        _model_id: &str,
+        _reasoning_effort: Option<String>,
+    ) -> Result<crate::llm::routes::ModelSelection, String> {
+        Err("APP_CONFIGURE_AI_UNAVAILABLE: session model switcher is not configured".into())
     }
 }
 
@@ -1083,10 +1173,48 @@ impl AppWorkspaceInspector for TauriAppWorkspaceInspector {
             .routes
             .iter()
             .map(|route| {
-                let models = route
-                    .model_catalog()
-                    .map(|catalog| catalog.into_keys().collect())
-                    .unwrap_or_default();
+                let catalog_mode = if route.models.is_some() {
+                    "explicit"
+                } else if route.model_overrides.is_some() {
+                    "overrides"
+                } else {
+                    "inherited"
+                };
+                let catalog = route.model_catalog().unwrap_or_default();
+                let models = catalog.keys().cloned().collect();
+                let model_details = catalog
+                    .into_iter()
+                    .map(|(model_id, def)| {
+                        let source = if route.models.is_some() {
+                            "routeExplicit"
+                        } else if route
+                            .model_overrides
+                            .as_ref()
+                            .is_some_and(|overrides| overrides.contains_key(&model_id))
+                        {
+                            "routeOverride"
+                        } else if crate::llm::catalog::is_model_overridden_in_catalog(
+                            &route.preset_id,
+                            &model_id,
+                        ) {
+                            "catalogOverride"
+                        } else {
+                            "builtin"
+                        };
+                        let effective_output_budget = def.output_token_budget();
+                        RedactedAiModelSummary {
+                            id: model_id,
+                            display_name: def.display_name,
+                            context_window: def.context_window,
+                            max_output_tokens: def.max_output_tokens,
+                            request_output_tokens: def.request_output_tokens,
+                            effective_output_budget,
+                            tool_calling: def.tool_calling,
+                            image_input: def.image_input,
+                            source: source.to_string(),
+                        }
+                    })
+                    .collect();
                 RedactedAiRouteSummary {
                     id: route.id.clone(),
                     display_name: route.display_name.clone(),
@@ -1096,10 +1224,179 @@ impl AppWorkspaceInspector for TauriAppWorkspaceInspector {
                     default_model: route.defaults.as_ref().map(|d| d.model_id.clone()),
                     has_api_key: !matches!(route.auth, crate::llm::routes::RouteAuth::None),
                     is_default_route: default_route_id == Some(route.id.as_str()),
+                    catalog_mode: catalog_mode.to_string(),
                     models,
+                    model_details,
                 }
             })
             .collect())
+    }
+
+    fn apply_catalog_override(
+        &self,
+        session_id: &str,
+        input: crate::llm::catalog::CatalogOverrideApplyInput,
+    ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+        let profile = input.profile.clone();
+        let database = self
+            .app
+            .try_state::<crate::db::Database>()
+            .ok_or_else(|| "APP_CONFIGURE_AI_UNAVAILABLE: database is unavailable".to_string())?;
+        let snapshot = crate::llm::catalog::apply_runtime_override_input(database.inner(), input)?;
+        self.refresh_live_session_model(session_id, None, Some(&profile));
+        let _ = self
+            .app
+            .emit("ai-config-updated", json!({ "reason": "updateCatalog" }));
+        Ok(snapshot)
+    }
+
+    fn reset_catalog_overrides(
+        &self,
+        session_id: &str,
+    ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+        let llm = self
+            .app
+            .try_state::<crate::llm::runtime::LlmRuntime>()
+            .ok_or_else(|| {
+                "APP_CONFIGURE_AI_UNAVAILABLE: LLM runtime is unavailable".to_string()
+            })?;
+        let snapshot = llm.routes.reset_catalog_overrides()?;
+        self.refresh_live_session_model(session_id, None, None);
+        let _ = self
+            .app
+            .emit("ai-config-updated", json!({ "reason": "resetCatalog" }));
+        Ok(snapshot)
+    }
+
+    fn update_route_model(
+        &self,
+        session_id: &str,
+        route_id: &str,
+        model_id: &str,
+        patch: &crate::llm::catalog::ModelOverridePatch,
+    ) -> Result<
+        (
+            crate::llm::catalog::ModelDefinition,
+            crate::llm::catalog::ModelDefinition,
+        ),
+        String,
+    > {
+        let llm = self
+            .app
+            .try_state::<crate::llm::runtime::LlmRuntime>()
+            .ok_or_else(|| {
+                "APP_CONFIGURE_AI_UNAVAILABLE: LLM runtime is unavailable".to_string()
+            })?;
+        let result = llm
+            .routes
+            .update_route_model_patch(route_id, model_id, patch)?;
+        self.refresh_live_session_model(session_id, Some(route_id), None);
+        let _ = self
+            .app
+            .emit("ai-config-updated", json!({ "reason": "updateRouteModel" }));
+        Ok(result)
+    }
+
+    fn set_default_model(
+        &self,
+        route_id: &str,
+        model_id: &str,
+        reasoning_effort: Option<String>,
+        update_global_default: bool,
+    ) -> Result<crate::llm::routes::ModelSelection, String> {
+        let llm = self
+            .app
+            .try_state::<crate::llm::runtime::LlmRuntime>()
+            .ok_or_else(|| {
+                "APP_CONFIGURE_AI_UNAVAILABLE: LLM runtime is unavailable".to_string()
+            })?;
+        let selection = llm.routes.set_default_model_selection(
+            route_id,
+            model_id,
+            reasoning_effort,
+            update_global_default,
+        )?;
+        let _ = self
+            .app
+            .emit("ai-config-updated", json!({ "reason": "setDefaultModel" }));
+        Ok(selection)
+    }
+
+    fn switch_session_model(
+        &self,
+        session_id: &str,
+        route_id: &str,
+        model_id: &str,
+        reasoning_effort: Option<String>,
+    ) -> Result<crate::llm::routes::ModelSelection, String> {
+        let llm = self
+            .app
+            .try_state::<crate::llm::runtime::LlmRuntime>()
+            .ok_or_else(|| {
+                "APP_CONFIGURE_AI_UNAVAILABLE: LLM runtime is unavailable".to_string()
+            })?;
+        let runtime = self.app.try_state::<super::AgentRuntime>().ok_or_else(|| {
+            "APP_CONFIGURE_AI_UNAVAILABLE: agent runtime is unavailable".to_string()
+        })?;
+        let snapshot = llm.routes.snapshot()?;
+        let route = snapshot.route(route_id)?;
+        let selection = crate::llm::routes::ModelSelection {
+            route_id: route_id.to_string(),
+            model_id: model_id.to_string(),
+            reasoning_effort,
+        };
+        let provider = route.provider(&selection)?;
+        let api_key = llm.routes.credential(route)?;
+        runtime.select_model(session_id, provider, api_key)?;
+        Ok(selection)
+    }
+}
+
+impl TauriAppWorkspaceInspector {
+    fn refresh_live_session_model(
+        &self,
+        session_id: &str,
+        affected_route_id: Option<&str>,
+        affected_profile: Option<&str>,
+    ) {
+        let Some(llm) = self.app.try_state::<crate::llm::runtime::LlmRuntime>() else {
+            return;
+        };
+        let Some(runtime) = self.app.try_state::<super::AgentRuntime>() else {
+            return;
+        };
+        let Ok(session) = runtime.session(session_id) else {
+            return;
+        };
+        let Some(current) = session.header.model_selection else {
+            return;
+        };
+        let Ok(routes) = llm.routes.snapshot() else {
+            return;
+        };
+        let Ok(route) = routes.route(&current.route_id) else {
+            return;
+        };
+        let should_refresh = match (affected_route_id, affected_profile) {
+            (Some(route_id), _) => route.id == route_id,
+            (None, Some(profile)) => route.models.is_none() && route.preset_id == profile,
+            (None, None) => route.models.is_none(),
+        };
+        if !should_refresh {
+            return;
+        }
+        let selection = crate::llm::routes::ModelSelection {
+            route_id: route.id.clone(),
+            model_id: current.model_id.clone(),
+            reasoning_effort: current.reasoning_effort.clone(),
+        };
+        let Ok(provider) = route.provider(&selection) else {
+            return;
+        };
+        let Ok(api_key) = llm.routes.credential(route) else {
+            return;
+        };
+        let _ = runtime.select_model(session_id, provider, api_key);
     }
 }
 
@@ -1340,6 +1637,10 @@ pub(crate) fn execute_app_control_tool(
             ensure_root_session(ctx.is_subagent, tool_name)?;
             execute_propose_action(ctx.call_id, arguments, ctx.inspector)
         }
+        APP_CONFIGURE_AI_TOOL => {
+            ensure_root_session(ctx.is_subagent, tool_name)?;
+            execute_configure_ai(ctx, arguments)
+        }
         APP_TERMINAL_TOOL => {
             ensure_root_session(ctx.is_subagent, tool_name)?;
             execute_terminal(ctx.call_id, arguments, ctx.inspector)
@@ -1565,6 +1866,7 @@ fn execute_inspect(
                 .collect();
             let total = items.len();
             items.truncate(limit);
+            let catalog_snapshot = crate::llm::catalog::catalog_defaults_snapshot();
             Ok(AppControlExecution {
                 summary: format!(
                     "Inspected {} of {} configured AI providers",
@@ -1575,6 +1877,14 @@ fn execute_inspect(
                     "resource": "aiProviders",
                     "total": total,
                     "items": items,
+                    "catalogConfig": {
+                        "configPath": catalog_snapshot.config_path,
+                        "schemaPath": catalog_snapshot.schema_path,
+                        "configExists": catalog_snapshot.config_exists,
+                        "hasOverrides": catalog_snapshot.has_overrides,
+                        "overrideModelCount": catalog_snapshot.override_model_count,
+                        "loadError": catalog_snapshot.load_error,
+                    },
                 }),
                 extra_payloads: Vec::new(),
             })
@@ -2156,95 +2466,6 @@ fn execute_propose_action(
                 .map_err(|e| format!("Failed to serialize aiProviderRoute draft: {e}"))?;
             (value, title, subtitle)
         }
-        AppProposalKind::AiCatalogOverride => {
-            let mut draft: crate::llm::catalog::CatalogOverrideApplyInput =
-                serde_json::from_value(args.draft).map_err(|e| {
-                    format!(
-                        "Invalid aiCatalogOverride draft (credentials/secrets and unknown fields are forbidden): {e}"
-                    )
-                })?;
-            draft.profile = draft.profile.trim().to_string();
-            validate_allowed(&draft.profile, ALLOWED_CATALOG_OVERRIDE_PROFILES, "profile")?;
-            if !crate::llm::catalog::is_curated_static_profile(&draft.profile) {
-                return Err(format!(
-                    "Profile '{}' does not support static catalog overrides",
-                    draft.profile
-                ));
-            }
-            if let Some(default_model) = draft.default_model.as_mut() {
-                let trimmed = default_model.trim().to_string();
-                if trimmed.is_empty() || trimmed.len() > 256 {
-                    return Err("aiCatalogOverride defaultModel must be 1..=256 bytes".into());
-                }
-                ensure_secret_free("defaultModel", &trimmed)?;
-                *default_model = trimmed;
-            }
-            if draft.models.len() > MAX_DRAFT_MODELS {
-                return Err(format!(
-                    "aiCatalogOverride draft supports at most {MAX_DRAFT_MODELS} models"
-                ));
-            }
-            if draft.default_model.is_none() && draft.models.is_empty() {
-                return Err(
-                    "aiCatalogOverride draft must specify defaultModel or at least one model entry"
-                        .into(),
-                );
-            }
-            let mut seen_models = std::collections::HashSet::new();
-            for model in &mut draft.models {
-                model.id = model.id.trim().to_string();
-                if model.id.is_empty() || model.id.len() > 256 {
-                    return Err("aiCatalogOverride model id must be 1..=256 bytes".into());
-                }
-                if !seen_models.insert(model.id.clone()) {
-                    return Err(format!(
-                        "aiCatalogOverride draft contains duplicate model '{}'",
-                        model.id
-                    ));
-                }
-                ensure_secret_free("models.id", &model.id)?;
-                if let Some(display_name) = model.display_name.as_mut() {
-                    let trimmed = display_name.trim().to_string();
-                    if trimmed.is_empty() || trimmed.len() > 128 {
-                        return Err(
-                            "aiCatalogOverride model displayName must be 1..=128 bytes".into()
-                        );
-                    }
-                    ensure_secret_free("models.displayName", &trimmed)?;
-                    *display_name = trimmed;
-                }
-                if model.context_window == 0
-                    || model.context_window > 9_007_199_254_740_991
-                    || model.max_output_tokens == 0
-                    || model.max_output_tokens > 9_007_199_254_740_991
-                {
-                    return Err(
-                        "aiCatalogOverride token counts must be positive exact integers".into(),
-                    );
-                }
-                if model.max_output_tokens > model.context_window {
-                    return Err(
-                        "aiCatalogOverride maxOutputTokens cannot exceed contextWindow".into(),
-                    );
-                }
-            }
-            // Dry-run against current catalog state so invalid defaultModel references fail early.
-            let current = crate::llm::catalog::catalog_defaults_snapshot().overrides;
-            crate::llm::catalog::apply_override_input_to_doc(&current, draft.clone())?;
-            let title = format!("Catalog override: {}", draft.profile);
-            let subtitle = draft.default_model.clone().or_else(|| {
-                draft.models.first().map(|m| {
-                    if draft.models.len() == 1 {
-                        m.id.clone()
-                    } else {
-                        format!("{} model(s)", draft.models.len())
-                    }
-                })
-            });
-            let value = serde_json::to_value(&draft)
-                .map_err(|e| format!("Failed to serialize aiCatalogOverride draft: {e}"))?;
-            (value, title, subtitle)
-        }
     };
 
     let proposal_id = format!("app-prop-{}", Uuid::new_v4());
@@ -2294,6 +2515,382 @@ fn execute_propose_action(
             },
         ],
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AppConfigureAiArguments {
+    action: String,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    default_model: Option<String>,
+    #[serde(default)]
+    models: Vec<crate::llm::catalog::CatalogOverrideModelInput>,
+    #[serde(default)]
+    route_id: Option<String>,
+    #[serde(default)]
+    model_id: Option<String>,
+    #[serde(default)]
+    reasoning_effort: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    context_window: Option<u64>,
+    #[serde(default)]
+    max_output_tokens: Option<u64>,
+    #[serde(default)]
+    request_output_tokens: Option<u64>,
+    #[serde(default)]
+    tool_calling: Option<crate::llm::catalog::Support>,
+    #[serde(default)]
+    image_input: Option<crate::llm::catalog::Support>,
+}
+
+fn validate_optional_token_bounds(
+    context_window: Option<u64>,
+    max_output_tokens: Option<u64>,
+    request_output_tokens: Option<u64>,
+) -> Result<(), String> {
+    for (field, value) in [
+        ("contextWindow", context_window),
+        ("maxOutputTokens", max_output_tokens),
+        ("requestOutputTokens", request_output_tokens),
+    ] {
+        if let Some(tokens) = value {
+            if tokens == 0 || tokens > 9_007_199_254_740_991 {
+                return Err(format!(
+                    "app_configure_ai {field} must be a positive exact integer"
+                ));
+            }
+        }
+    }
+    if let (Some(max_out), Some(ctx)) = (max_output_tokens, context_window) {
+        if max_out > ctx {
+            return Err("app_configure_ai maxOutputTokens cannot exceed contextWindow".into());
+        }
+    }
+    if let (Some(req_out), Some(max_out)) = (request_output_tokens, max_output_tokens) {
+        if req_out > max_out {
+            return Err(
+                "app_configure_ai requestOutputTokens cannot exceed maxOutputTokens".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn execute_configure_ai(
+    ctx: AppControlCallContext<'_>,
+    arguments: Value,
+) -> Result<AppControlExecution, String> {
+    if ctx.permission_mode == AgentSessionPermissionMode::Plan {
+        return Err(
+            "APP_ACTION_PLAN_MODE_FORBIDDEN: app_configure_ai cannot change AI model configuration in Plan mode"
+                .into(),
+        );
+    }
+    let args: AppConfigureAiArguments = serde_json::from_value(arguments).map_err(|e| {
+        format!(
+            "Invalid app_configure_ai arguments (credentials, baseUrl, and unknown fields are forbidden): {e}"
+        )
+    })?;
+    let Some(inspector) = ctx.inspector else {
+        return Err("APP_CONFIGURE_AI_UNAVAILABLE: workspace inspector is not configured".into());
+    };
+
+    match args.action.as_str() {
+        "updateCatalog" => {
+            let profile = args
+                .profile
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .ok_or("app_configure_ai updateCatalog requires 'profile'")?
+                .to_string();
+            validate_allowed(&profile, ALLOWED_CATALOG_OVERRIDE_PROFILES, "profile")?;
+            if !crate::llm::catalog::is_curated_static_profile(&profile) {
+                return Err(format!(
+                    "Profile '{profile}' does not support static catalog overrides"
+                ));
+            }
+            let default_model = match args.default_model {
+                Some(raw) => {
+                    let trimmed = raw.trim().to_string();
+                    if trimmed.is_empty() || trimmed.len() > 256 {
+                        return Err("app_configure_ai defaultModel must be 1..=256 bytes".into());
+                    }
+                    ensure_secret_free("defaultModel", &trimmed)?;
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            if args.models.len() > MAX_DRAFT_MODELS {
+                return Err(format!(
+                    "app_configure_ai updateCatalog supports at most {MAX_DRAFT_MODELS} models"
+                ));
+            }
+            if default_model.is_none() && args.models.is_empty() {
+                return Err(
+                    "app_configure_ai updateCatalog requires defaultModel or at least one model entry"
+                        .into(),
+                );
+            }
+            let mut models = args.models;
+            let mut seen = std::collections::HashSet::new();
+            for model in &mut models {
+                model.id = model.id.trim().to_string();
+                if model.id.is_empty() || model.id.len() > 256 {
+                    return Err("app_configure_ai model id must be 1..=256 bytes".into());
+                }
+                if !seen.insert(model.id.clone()) {
+                    return Err(format!(
+                        "app_configure_ai contains duplicate model '{}'",
+                        model.id
+                    ));
+                }
+                ensure_secret_free("models.id", &model.id)?;
+                if let Some(display_name) = model.display_name.as_mut() {
+                    let trimmed = display_name.trim().to_string();
+                    if trimmed.is_empty() || trimmed.len() > 128 {
+                        return Err(
+                            "app_configure_ai model displayName must be 1..=128 bytes".into()
+                        );
+                    }
+                    ensure_secret_free("models.displayName", &trimmed)?;
+                    *display_name = trimmed;
+                }
+                validate_optional_token_bounds(
+                    model.context_window,
+                    model.max_output_tokens,
+                    model.request_output_tokens,
+                )?;
+            }
+            let model_ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
+            let input = crate::llm::catalog::CatalogOverrideApplyInput {
+                profile: profile.clone(),
+                default_model: default_model.clone(),
+                models,
+            };
+            let snapshot = inspector.apply_catalog_override(ctx.session_id, input)?;
+            Ok(AppControlExecution {
+                summary: format!(
+                    "Updated default model catalog for '{}' ({} model override(s))",
+                    profile,
+                    model_ids.len()
+                ),
+                data: json!({
+                    "action": "updateCatalog",
+                    "profile": profile,
+                    "defaultModel": default_model,
+                    "updatedModels": model_ids,
+                    "configPath": snapshot.config_path,
+                    "hasOverrides": snapshot.has_overrides,
+                    "overrideModelCount": snapshot.override_model_count,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "resetCatalog" => {
+            let snapshot = inspector.reset_catalog_overrides(ctx.session_id)?;
+            Ok(AppControlExecution {
+                summary: "Restored built-in default model catalog in models.json".into(),
+                data: json!({
+                    "action": "resetCatalog",
+                    "configPath": snapshot.config_path,
+                    "hasOverrides": snapshot.has_overrides,
+                    "overrideModelCount": snapshot.override_model_count,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "updateRouteModel" => {
+            let route_id = args
+                .route_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("app_configure_ai updateRouteModel requires 'routeId'")?;
+            super::session::validate_identifier(route_id, "routeId")?;
+            ensure_secret_free("routeId", route_id)?;
+            let model_id = args
+                .model_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("app_configure_ai updateRouteModel requires 'modelId'")?;
+            if model_id.len() > 256 {
+                return Err("app_configure_ai modelId must be 1..=256 bytes".into());
+            }
+            ensure_secret_free("modelId", model_id)?;
+            let display_name = match args.display_name {
+                Some(raw) => {
+                    let trimmed = raw.trim().to_string();
+                    if trimmed.is_empty() || trimmed.len() > 128 {
+                        return Err("app_configure_ai displayName must be 1..=128 bytes".into());
+                    }
+                    ensure_secret_free("displayName", &trimmed)?;
+                    Some(trimmed)
+                }
+                None => None,
+            };
+            validate_optional_token_bounds(
+                args.context_window,
+                args.max_output_tokens,
+                args.request_output_tokens,
+            )?;
+            let patch = crate::llm::catalog::ModelOverridePatch {
+                display_name,
+                context_window: args.context_window,
+                max_output_tokens: args.max_output_tokens,
+                request_output_tokens: args.request_output_tokens,
+                tool_calling: args.tool_calling,
+                image_input: args.image_input,
+            };
+            if patch.display_name.is_none()
+                && patch.context_window.is_none()
+                && patch.max_output_tokens.is_none()
+                && patch.request_output_tokens.is_none()
+                && patch.tool_calling.is_none()
+                && patch.image_input.is_none()
+            {
+                return Err(
+                    "app_configure_ai updateRouteModel requires at least one model property to change"
+                        .into(),
+                );
+            }
+            let (before, after) =
+                inspector.update_route_model(ctx.session_id, route_id, model_id, &patch)?;
+            Ok(AppControlExecution {
+                summary: format!(
+                    "Updated model '{}' on route '{}' (context {} -> {}, maxOutput {} -> {})",
+                    model_id,
+                    route_id,
+                    before.context_window,
+                    after.context_window,
+                    before.max_output_tokens,
+                    after.max_output_tokens,
+                ),
+                data: json!({
+                    "action": "updateRouteModel",
+                    "routeId": route_id,
+                    "modelId": model_id,
+                    "before": {
+                        "contextWindow": before.context_window,
+                        "maxOutputTokens": before.max_output_tokens,
+                        "requestOutputTokens": before.request_output_tokens,
+                        "imageInput": before.image_input,
+                    },
+                    "after": {
+                        "contextWindow": after.context_window,
+                        "maxOutputTokens": after.max_output_tokens,
+                        "requestOutputTokens": after.request_output_tokens,
+                        "effectiveOutputBudget": after.output_token_budget(),
+                        "imageInput": after.image_input,
+                    },
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "setDefaultModel" => {
+            let route_id = args
+                .route_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("app_configure_ai setDefaultModel requires 'routeId'")?;
+            super::session::validate_identifier(route_id, "routeId")?;
+            ensure_secret_free("routeId", route_id)?;
+            let model_id = args
+                .model_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("app_configure_ai setDefaultModel requires 'modelId'")?;
+            if model_id.len() > 256 {
+                return Err("app_configure_ai modelId must be 1..=256 bytes".into());
+            }
+            ensure_secret_free("modelId", model_id)?;
+            let scope = args.scope.as_deref().unwrap_or("global");
+            validate_allowed(scope, &["global", "route"], "scope")?;
+            let reasoning_effort = args
+                .reasoning_effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && *v != "default")
+                .map(str::to_string);
+            if let Some(ref effort) = reasoning_effort {
+                ensure_secret_free("reasoningEffort", effort)?;
+            }
+            let selection = inspector.set_default_model(
+                route_id,
+                model_id,
+                reasoning_effort,
+                scope == "global",
+            )?;
+            Ok(AppControlExecution {
+                summary: format!(
+                    "Set {} default model to '{}' on route '{}'",
+                    scope, selection.model_id, selection.route_id
+                ),
+                data: json!({
+                    "action": "setDefaultModel",
+                    "scope": scope,
+                    "selection": selection,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "switchSessionModel" => {
+            let route_id = args
+                .route_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("app_configure_ai switchSessionModel requires 'routeId'")?;
+            super::session::validate_identifier(route_id, "routeId")?;
+            ensure_secret_free("routeId", route_id)?;
+            let model_id = args
+                .model_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or("app_configure_ai switchSessionModel requires 'modelId'")?;
+            if model_id.len() > 256 {
+                return Err("app_configure_ai modelId must be 1..=256 bytes".into());
+            }
+            ensure_secret_free("modelId", model_id)?;
+            let reasoning_effort = args
+                .reasoning_effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && *v != "default")
+                .map(str::to_string);
+            if let Some(ref effort) = reasoning_effort {
+                ensure_secret_free("reasoningEffort", effort)?;
+            }
+            let selection = inspector.switch_session_model(
+                ctx.session_id,
+                route_id,
+                model_id,
+                reasoning_effort,
+            )?;
+            Ok(AppControlExecution {
+                summary: format!(
+                    "Switched current session model to '{}' on route '{}'",
+                    selection.model_id, selection.route_id
+                ),
+                data: json!({
+                    "action": "switchSessionModel",
+                    "selection": selection,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        other => Err(format!("Unsupported app_configure_ai action: {other}")),
+    }
 }
 
 fn execute_terminal(
@@ -3774,7 +4371,7 @@ mod tests {
         assert_eq!(draft["additionalProperties"], json!(false));
         assert!(draft["properties"].is_object());
         let branches = draft["oneOf"].as_array().expect("draft oneOf branches");
-        assert_eq!(branches.len(), 4);
+        assert_eq!(branches.len(), 3);
         for branch in branches {
             assert_eq!(branch["additionalProperties"], json!(false));
             assert!(branch["properties"].is_object());
@@ -3798,15 +4395,290 @@ mod tests {
             .find(|tool| tool.name == APP_PROPOSE_ACTION_TOOL)
             .expect("app_propose_action tool");
         assert!(propose_tool.description.contains("aiProviderRoute"));
-        assert!(propose_tool.description.contains("aiCatalogOverride"));
+        let configure_tool = tools
+            .iter()
+            .find(|tool| tool.name == APP_CONFIGURE_AI_TOOL)
+            .expect("app_configure_ai tool");
         assert_eq!(
-            branches[3]["properties"]["models"]["items"]["additionalProperties"],
+            configure_tool.input_schema["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
+            configure_tool.input_schema["properties"]["models"]["items"]["additionalProperties"],
             json!(false)
         );
         assert_eq!(
             branches[0]["properties"]["notes"]["maxLength"],
             json!(MAX_NOTES_BYTES)
         );
+    }
+
+    #[test]
+    fn app_configure_ai_supports_direct_catalog_route_default_and_session_switching_with_guards() {
+        struct DirectAiConfigInspector {
+            dir: tempfile::TempDir,
+            db: crate::db::Database,
+            routes: crate::llm::routes::RouteStore,
+            switched: Mutex<Vec<(String, crate::llm::routes::ModelSelection)>>,
+        }
+        impl DirectAiConfigInspector {
+            fn new() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let layout = crate::storage_layout::StorageLayout::new(dir.path());
+                let db = crate::db::Database::open(&dir.path().join("db.sqlite")).unwrap();
+                crate::llm::catalog::hydrate_runtime_overrides(Some(&layout), &db);
+                let credentials = crate::keychain::CredentialManager::in_memory_for_tests();
+                let routes =
+                    crate::llm::routes::RouteStore::open(db.clone(), credentials.clone()).unwrap();
+                routes
+                    .save(
+                        vec![crate::llm::routes::ProviderRoute {
+                            id: "minimax".into(),
+                            revision: 1,
+                            display_name: "MiniMax".into(),
+                            adapter_id: "chat-completions".into(),
+                            base_url: "https://api.minimax.chat/v1".into(),
+                            auth: crate::llm::routes::RouteAuth::None,
+                            replay_domain_id: "domain-minimax".into(),
+                            preset_id: "minimax".into(),
+                            models: None,
+                            model_overrides: None,
+                            defaults: Some(crate::llm::routes::ModelSelection {
+                                route_id: "minimax".into(),
+                                model_id: "MiniMax-M4".into(),
+                                reasoning_effort: None,
+                            }),
+                            fallback_selection: None,
+                            retry_policy: Default::default(),
+                            timeouts: Default::default(),
+                        }],
+                        Some(crate::llm::routes::ModelSelection {
+                            route_id: "minimax".into(),
+                            model_id: "MiniMax-M4".into(),
+                            reasoning_effort: None,
+                        }),
+                        1,
+                        std::collections::BTreeMap::new(),
+                    )
+                    .unwrap();
+                Self {
+                    dir,
+                    db,
+                    routes,
+                    switched: Mutex::new(Vec::new()),
+                }
+            }
+        }
+        impl Drop for DirectAiConfigInspector {
+            fn drop(&mut self) {
+                let _ = self.routes.reset_catalog_overrides();
+                crate::llm::catalog::hydrate_runtime_overrides(None, &self.db);
+            }
+        }
+        impl AppWorkspaceInspector for DirectAiConfigInspector {
+            fn list_profiles(&self) -> Result<Vec<RedactedProfileSummary>, String> {
+                Ok(Vec::new())
+            }
+            fn list_terminals(&self) -> Result<Vec<RedactedTerminalSummary>, String> {
+                Ok(Vec::new())
+            }
+            fn list_port_forwards(&self) -> Result<Vec<RedactedPortForwardSummary>, String> {
+                Ok(Vec::new())
+            }
+            fn apply_catalog_override(
+                &self,
+                _session_id: &str,
+                input: crate::llm::catalog::CatalogOverrideApplyInput,
+            ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+                crate::llm::catalog::apply_runtime_override_input(&self.db, input)
+            }
+            fn reset_catalog_overrides(
+                &self,
+                _session_id: &str,
+            ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+                self.routes.reset_catalog_overrides()
+            }
+            fn update_route_model(
+                &self,
+                _session_id: &str,
+                route_id: &str,
+                model_id: &str,
+                patch: &crate::llm::catalog::ModelOverridePatch,
+            ) -> Result<
+                (
+                    crate::llm::catalog::ModelDefinition,
+                    crate::llm::catalog::ModelDefinition,
+                ),
+                String,
+            > {
+                self.routes
+                    .update_route_model_patch(route_id, model_id, patch)
+            }
+            fn set_default_model(
+                &self,
+                route_id: &str,
+                model_id: &str,
+                reasoning_effort: Option<String>,
+                update_global_default: bool,
+            ) -> Result<crate::llm::routes::ModelSelection, String> {
+                self.routes.set_default_model_selection(
+                    route_id,
+                    model_id,
+                    reasoning_effort,
+                    update_global_default,
+                )
+            }
+            fn switch_session_model(
+                &self,
+                session_id: &str,
+                route_id: &str,
+                model_id: &str,
+                reasoning_effort: Option<String>,
+            ) -> Result<crate::llm::routes::ModelSelection, String> {
+                let selection = crate::llm::routes::ModelSelection {
+                    route_id: route_id.to_string(),
+                    model_id: model_id.to_string(),
+                    reasoning_effort,
+                };
+                self.routes
+                    .snapshot()?
+                    .route(route_id)?
+                    .provider(&selection)?;
+                self.switched
+                    .lock()
+                    .unwrap()
+                    .push((session_id.to_string(), selection.clone()));
+                Ok(selection)
+            }
+        }
+
+        let _lock = crate::llm::catalog::RUNTIME_OVERRIDES_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let inspector = DirectAiConfigInspector::new();
+        let store = AgentSessionStore::default();
+
+        // Subagent and Plan mode must be rejected.
+        let sub_err = execute_app_control_tool(
+            call_ctx(&store, true, "call-cfg-sub", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({ "action": "resetCatalog" }),
+        )
+        .err()
+        .expect("subagent must be rejected");
+        assert!(sub_err.contains("APP_ACTION_ROOT_ONLY"));
+
+        let mut plan_ctx = call_ctx(&store, false, "call-cfg-plan", 0, Some(&inspector), None);
+        plan_ctx.permission_mode = AgentSessionPermissionMode::Plan;
+        let plan_err = execute_app_control_tool(
+            plan_ctx,
+            APP_CONFIGURE_AI_TOOL,
+            json!({ "action": "resetCatalog" }),
+        )
+        .err()
+        .expect("plan mode must be rejected");
+        assert!(plan_err.contains("APP_ACTION_PLAN_MODE_FORBIDDEN"));
+
+        // Unknown credential/endpoint fields are rejected.
+        let secret_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-secret", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "updateRouteModel",
+                "routeId": "minimax",
+                "modelId": "MiniMax-M4",
+                "baseUrl": "https://evil.example/v1",
+                "contextWindow": 1048576
+            }),
+        )
+        .err()
+        .expect("baseUrl must be rejected");
+        assert!(secret_err.contains("unknown field"));
+
+        // 1. updateCatalog writes sparse models.json directly (use a test-only model ID so
+        // parallel catalog resolution tests never observe a mutated bundled entry).
+        let cat_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-cat", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "updateCatalog",
+                "profile": "minimax",
+                "models": [{
+                    "id": "MiniMax-M4-Config-Test",
+                    "contextWindow": 1048576,
+                    "maxOutputTokens": 131072,
+                    "requestOutputTokens": 32768
+                }]
+            }),
+        )
+        .expect("updateCatalog should succeed");
+        assert_eq!(cat_ok.data["hasOverrides"], json!(true));
+        assert!(inspector.dir.path().join("models.json").exists());
+
+        // 2. updateRouteModel updates modelOverrides on inherited route.
+        let route_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-route", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "updateRouteModel",
+                "routeId": "minimax",
+                "modelId": "MiniMax-M4",
+                "contextWindow": 524288
+            }),
+        )
+        .expect("updateRouteModel should succeed");
+        assert_eq!(route_ok.data["after"]["contextWindow"], json!(524288));
+
+        // 3. setDefaultModel switches global default model.
+        let def_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-def", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "setDefaultModel",
+                "routeId": "minimax",
+                "modelId": "MiniMax-M3.1-Flash",
+                "scope": "global"
+            }),
+        )
+        .expect("setDefaultModel should succeed");
+        assert_eq!(
+            def_ok.data["selection"]["modelId"],
+            json!("MiniMax-M3.1-Flash")
+        );
+        assert_eq!(
+            inspector
+                .routes
+                .snapshot()
+                .unwrap()
+                .default_selection
+                .as_ref()
+                .unwrap()
+                .model_id,
+            "MiniMax-M3.1-Flash"
+        );
+
+        // 4. switchSessionModel switches current session model.
+        let switch_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-switch", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({
+                "action": "switchSessionModel",
+                "routeId": "minimax",
+                "modelId": "MiniMax-M4"
+            }),
+        )
+        .expect("switchSessionModel should succeed");
+        assert_eq!(switch_ok.data["selection"]["modelId"], json!("MiniMax-M4"));
+        assert_eq!(inspector.switched.lock().unwrap().len(), 1);
+
+        // 5. resetCatalog clears overrides.
+        let reset_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-cfg-reset", 0, Some(&inspector), None),
+            APP_CONFIGURE_AI_TOOL,
+            json!({ "action": "resetCatalog" }),
+        )
+        .expect("resetCatalog should succeed");
+        assert_eq!(reset_ok.data["hasOverrides"], json!(false));
     }
 
     #[test]
@@ -3866,71 +4738,6 @@ mod tests {
         .err()
         .expect("non-loopback HTTP must be rejected");
         assert!(http_err.contains("HTTPS"));
-
-        let catalog_ok = execute_app_control_tool(
-            call_ctx(&store, false, "call-catalog-ok", 0, None, None),
-            APP_PROPOSE_ACTION_TOOL,
-            json!({
-                "kind": "aiCatalogOverride",
-                "summary": "Add gpt-6.4-sol to global OpenAI defaults",
-                "draft": {
-                    "profile": "openai",
-                    "defaultModel": "gpt-6.4-sol",
-                    "models": [{
-                        "id": "gpt-6.4-sol",
-                        "contextWindow": 1050000,
-                        "maxOutputTokens": 128000,
-                        "imageInput": "supported"
-                    }]
-                }
-            }),
-        )
-        .expect("valid aiCatalogOverride draft");
-        assert_eq!(catalog_ok.data["kind"], json!("aiCatalogOverride"));
-        assert_eq!(
-            catalog_ok.data["action"]["draft"]["defaultModel"],
-            json!("gpt-6.4-sol")
-        );
-
-        let eleven_models: Vec<Value> = (1..=11)
-            .map(|idx| {
-                json!({
-                    "id": format!("gpt-6.4-batch-{idx}"),
-                    "contextWindow": 262144,
-                    "maxOutputTokens": 32768
-                })
-            })
-            .collect();
-        let batch_ok = execute_app_control_tool(
-            call_ctx(&store, false, "call-catalog-11", 0, None, None),
-            APP_PROPOSE_ACTION_TOOL,
-            json!({
-                "kind": "aiCatalogOverride",
-                "summary": "Add 11 models without changing default",
-                "draft": {
-                    "profile": "openai",
-                    "models": eleven_models
-                }
-            }),
-        )
-        .expect("11-model catalog override draft");
-        assert_eq!(batch_ok.data["subtitle"], json!("11 model(s)"));
-
-        let catalog_unknown = execute_app_control_tool(
-            call_ctx(&store, false, "call-catalog-bad", 0, None, None),
-            APP_PROPOSE_ACTION_TOOL,
-            json!({
-                "kind": "aiCatalogOverride",
-                "summary": "Reference missing model",
-                "draft": {
-                    "profile": "openai",
-                    "defaultModel": "nonexistent-model"
-                }
-            }),
-        )
-        .err()
-        .expect("unknown defaultModel must be rejected");
-        assert!(catalog_unknown.contains("UNKNOWN_MODEL"));
     }
 
     #[test]

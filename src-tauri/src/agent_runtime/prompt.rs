@@ -223,6 +223,10 @@ fn identity_prompt(mode: WorkbenchPromptMode, tools: &[AgentRequestToolSchema]) 
         capabilities
             .push("prepare new connection or port-forward form drafts for user confirmation");
     }
+    if has_tool(super::app_actions::APP_CONFIGURE_AI_TOOL) {
+        capabilities
+            .push("directly adjust AI model capacities, default models, or the current session model without credentials");
+    }
     if has_tool(super::app_actions::APP_TERMINAL_TOOL) {
         capabilities.push("open or focus terminal tabs");
     }
@@ -807,6 +811,7 @@ fn tool_available_on_target(name: &str, header: &AgentSessionHeader) -> bool {
         }
         super::app_actions::APP_NAVIGATE_TOOL
         | super::app_actions::APP_PROPOSE_ACTION_TOOL
+        | super::app_actions::APP_CONFIGURE_AI_TOOL
         | super::app_actions::APP_TERMINAL_TOOL
         | super::app_actions::APP_SESSION_TOOL => {
             header.parent_session_id.is_none() && header.subagent.is_none()
@@ -1334,6 +1339,7 @@ pub(crate) fn is_pure_session_tool(name: &str) -> bool {
             | "app_inspect"
             | "app_navigate"
             | "app_propose_action"
+            | "app_configure_ai"
             | "app_terminal"
             | "app_session"
     ) || name == super::skills::SKILL_TOOL

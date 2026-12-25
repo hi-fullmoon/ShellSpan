@@ -458,7 +458,7 @@ pub fn run() {
             });
             app.manage(petdex);
             app.manage(credentials.clone());
-            llm::catalog::hydrate_runtime_overrides(&database);
+            llm::catalog::hydrate_runtime_overrides(Some(&layout), &database);
             let routes = llm::routes::RouteStore::open(database.clone(), credentials.clone())
                 .map_err(std::io::Error::other)?;
             app.manage(llm::runtime::LlmRuntime { routes });
@@ -593,6 +593,8 @@ pub fn run() {
             ai::ai_get_catalog_defaults,
             ai::ai_apply_catalog_override_draft,
             ai::ai_reset_catalog_overrides,
+            ai::ai_reload_catalog_overrides,
+            ai::ai_open_models_config,
             agent_runtime::agent_runtime_create_session,
             deep_link::drain_pending_deep_links,
             agent_runtime::agent_runtime_local_sandbox_status,

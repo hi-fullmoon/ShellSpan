@@ -774,6 +774,7 @@ function toolTitle(
   if (node.name === 'app_inspect' || node.nativeName === 'app_inspect') return t('ai.workspace.tool.title.appInspect');
   if (node.name === 'app_navigate' || node.nativeName === 'app_navigate') return t('ai.workspace.tool.title.appNavigate');
   if (node.name === 'app_propose_action' || node.nativeName === 'app_propose_action') return t('ai.workspace.tool.title.appPropose');
+  if (node.name === 'app_configure_ai' || node.nativeName === 'app_configure_ai') return t('ai.workspace.tool.title.appConfigureAi');
   if (node.name === 'app_terminal' || node.nativeName === 'app_terminal') return t('ai.workspace.tool.title.appTerminal');
   if (node.name === 'app_session' || node.nativeName === 'app_session') return t('ai.workspace.tool.title.appSession');
   if (node.name === 'trash_file') return t('ai.workspace.approval.action.trashFile');

@@ -459,30 +459,41 @@ impl RouteStore {
         }
         Ok(current.clone())
     }
-    /// Resets runtime catalog overrides while reconciling any inherited routes
-    /// or selections that referenced override-only models, so persisted routes
-    /// remain valid both immediately and on next app startup.
-    pub fn reset_catalog_overrides(&self) -> Result<catalog::CatalogDefaultsSnapshot, String> {
+    fn reconcile_inherited_routes_against_catalog(
+        &self,
+        target_overrides: &catalog::CatalogOverridesDocument,
+    ) -> Result<(), String> {
         let mut current = self.current.lock().map_err(|_| "ROUTE_STORE_UNAVAILABLE")?;
         let mut candidate = (**current).clone();
         let mut snapshot_changed = false;
 
-        let mut bundled_by_route: BTreeMap<String, BTreeMap<String, ModelDefinition>> =
+        let mut target_by_route: BTreeMap<String, BTreeMap<String, ModelDefinition>> =
             BTreeMap::new();
         for route in &mut candidate.routes {
             if route.models.is_some() {
                 continue;
             }
             let kind = route.kind()?;
-            let Ok(bundled_models) = catalog::bundled_preset_models(&route.preset_id, kind) else {
+            let Ok(mut target_models) = catalog::bundled_preset_models(&route.preset_id, kind)
+            else {
                 continue;
             };
+            if let Some(override_preset) = target_overrides.presets.get(&route.preset_id) {
+                for (id, def) in &override_preset.models {
+                    target_models.insert(id.clone(), def.clone());
+                }
+            }
+            let target_default_model = target_overrides
+                .presets
+                .get(&route.preset_id)
+                .and_then(|o| o.default_model.as_deref())
+                .or_else(|| catalog::bundled_preset_default_model(&route.preset_id));
             let mut route_changed = false;
             let mut identity_changed = false;
 
             if let Some(overrides) = route.model_overrides.as_mut() {
                 let before = overrides.len();
-                overrides.retain(|id, _| bundled_models.contains_key(id));
+                overrides.retain(|id, _| target_models.contains_key(id));
                 if overrides.len() != before {
                     route_changed = true;
                     identity_changed = true;
@@ -497,12 +508,10 @@ impl RouteStore {
                     .model_overrides
                     .as_ref()
                     .and_then(|o| o.get(&defaults.model_id))
-                    .or_else(|| bundled_models.get(&defaults.model_id));
+                    .or_else(|| target_models.get(&defaults.model_id));
                 match effective {
                     None => {
-                        if let Some(default_model) =
-                            catalog::bundled_preset_default_model(&route.preset_id)
-                        {
+                        if let Some(default_model) = target_default_model {
                             defaults.model_id = default_model.to_string();
                             defaults.reasoning_effort = None;
                         } else {
@@ -528,7 +537,7 @@ impl RouteStore {
                 }
                 snapshot_changed = true;
             }
-            bundled_by_route.insert(route.id.clone(), bundled_models);
+            target_by_route.insert(route.id.clone(), target_models);
         }
 
         let route_defaults: BTreeMap<String, Option<ModelSelection>> = candidate
@@ -548,14 +557,14 @@ impl RouteStore {
                 let Some(sel) = selection.as_mut() else {
                     return false;
                 };
-                let Some(bundled_models) = bundled_by_route.get(&sel.route_id) else {
+                let Some(target_models) = target_by_route.get(&sel.route_id) else {
                     return false;
                 };
                 let effective = route_overrides
                     .get(&sel.route_id)
                     .and_then(|o| o.as_ref())
                     .and_then(|o| o.get(&sel.model_id))
-                    .or_else(|| bundled_models.get(&sel.model_id));
+                    .or_else(|| target_models.get(&sel.model_id));
                 match effective {
                     None => {
                         *selection = if fallback_to_route_default {
@@ -602,8 +611,134 @@ impl RouteStore {
                 .commit_llm_routes(Some(previous_revision), &raw)?;
             *current = Arc::new(candidate);
         }
+        Ok(())
+    }
 
+    /// Resets runtime catalog overrides while reconciling any inherited routes
+    /// or selections that referenced override-only models, so persisted routes
+    /// remain valid both immediately and on next app startup.
+    pub fn reset_catalog_overrides(&self) -> Result<catalog::CatalogDefaultsSnapshot, String> {
+        let empty = catalog::CatalogOverridesDocument::default();
+        self.reconcile_inherited_routes_against_catalog(&empty)?;
         catalog::reset_runtime_overrides(&self.database)
+    }
+
+    /// Reloads `~/.shellspan/models.json`, reconciling inherited routes if any
+    /// override-only model was removed. Invalid files preserve the previous
+    /// active overrides and surface the parse/validation error in the snapshot.
+    pub fn reload_catalog_overrides(&self) -> Result<catalog::CatalogDefaultsSnapshot, String> {
+        match catalog::preview_reload_from_disk() {
+            Ok(Some((file, resolved))) => {
+                self.reconcile_inherited_routes_against_catalog(&resolved)?;
+                catalog::commit_reloaded_runtime_overrides(file, resolved)
+            }
+            Ok(None) => Ok(catalog::catalog_defaults_snapshot()),
+            Err(error) => catalog::record_reload_error(error),
+        }
+    }
+
+    /// Updates a single model's non-secret capacity/capability parameters on an
+    /// existing route (writing to `model_overrides` on inherited routes or
+    /// updating `models[model_id]` on explicit routes) without touching
+    /// credentials or endpoints.
+    pub fn update_route_model_patch(
+        &self,
+        route_id: &str,
+        model_id: &str,
+        patch: &catalog::ModelOverridePatch,
+    ) -> Result<(ModelDefinition, ModelDefinition), String> {
+        let mut current = self.current.lock().map_err(|_| "ROUTE_STORE_UNAVAILABLE")?;
+        let mut candidate = (**current).clone();
+        let previous_revision = candidate.revision;
+        let route = candidate
+            .routes
+            .iter_mut()
+            .find(|r| r.id == route_id)
+            .ok_or_else(|| format!("UNKNOWN_ROUTE: {route_id}"))?;
+        let kind = route.kind()?;
+        let catalog_map = route.model_catalog()?;
+        let before = catalog_map
+            .get(model_id)
+            .cloned()
+            .ok_or_else(|| format!("UNKNOWN_MODEL: {model_id}"))?;
+        let updated = catalog::apply_patch_to_existing_definition(
+            &route.preset_id,
+            kind,
+            model_id,
+            before.clone(),
+            patch,
+        )?;
+        if let Some(explicit) = route.models.as_mut() {
+            explicit.insert(model_id.to_string(), updated.clone());
+        } else {
+            let preset_baseline = catalog::preset_models(&route.preset_id, kind)
+                .ok()
+                .and_then(|mut map| map.remove(model_id));
+            if preset_baseline.as_ref() == Some(&updated) {
+                if let Some(overrides) = route.model_overrides.as_mut() {
+                    overrides.remove(model_id);
+                    if overrides.is_empty() {
+                        route.model_overrides = None;
+                    }
+                }
+            } else {
+                route
+                    .model_overrides
+                    .get_or_insert_with(BTreeMap::new)
+                    .insert(model_id.to_string(), updated.clone());
+            }
+        }
+        route.revision = route.revision.saturating_add(1);
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
+            .ok_or("REVISION_EXHAUSTED")?;
+        candidate.validate()?;
+        let raw = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
+        self.database
+            .commit_llm_routes(Some(previous_revision), &raw)?;
+        *current = Arc::new(candidate);
+        Ok((before, updated))
+    }
+
+    /// Updates a route's default model selection and optionally promotes it to
+    /// the global default selection without modifying credentials or endpoints.
+    pub fn set_default_model_selection(
+        &self,
+        route_id: &str,
+        model_id: &str,
+        reasoning_effort: Option<String>,
+        update_global_default: bool,
+    ) -> Result<ModelSelection, String> {
+        let mut current = self.current.lock().map_err(|_| "ROUTE_STORE_UNAVAILABLE")?;
+        let mut candidate = (**current).clone();
+        let previous_revision = candidate.revision;
+        let selection = ModelSelection {
+            route_id: route_id.to_string(),
+            model_id: model_id.to_string(),
+            reasoning_effort,
+        };
+        let route = candidate
+            .routes
+            .iter_mut()
+            .find(|r| r.id == route_id)
+            .ok_or_else(|| format!("UNKNOWN_ROUTE: {route_id}"))?;
+        route.provider(&selection)?;
+        route.defaults = Some(selection.clone());
+        route.revision = route.revision.saturating_add(1);
+        if update_global_default {
+            candidate.default_selection = Some(selection.clone());
+        }
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
+            .ok_or("REVISION_EXHAUSTED")?;
+        candidate.validate()?;
+        let raw = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
+        self.database
+            .commit_llm_routes(Some(previous_revision), &raw)?;
+        *current = Arc::new(candidate);
+        Ok(selection)
     }
 
     pub fn credential(&self, route: &ProviderRoute) -> Result<Option<String>, String> {

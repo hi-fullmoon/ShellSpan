@@ -317,6 +317,8 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   const resolution = useResolvedModel(draft ? { ...draft, id: provider?.id ?? 'draft' } : undefined);
   const [providerModels, setProviderModels] = useState<ProviderModelDraft[]>([]);
   const [modelCatalogMode, setModelCatalogMode] = useState<ModelCatalogMode>('explicit');
+  const [inheritedBaseline, setInheritedBaseline] = useState<Readonly<Record<string, ModelDefinition>>>({});
+  const [catalogEdited, setCatalogEdited] = useState(false);
   const [hasStoredApiKey, setHasStoredApiKey] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [revealedApiKey, setRevealedApiKey] = useState<string>();
@@ -441,13 +443,31 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
         || isBundledCatalogModel(presetForDraft.profile, initialDraft.model)
       ),
     );
+    const baselineMap: Record<string, ModelDefinition> = {};
+    if (route && !route.models) {
+      for (const model of resolvedModels) {
+        if (!route.modelOverrides?.[model.modelId]) {
+          baselineMap[model.modelId] = modelDefinitionOf(model);
+        }
+      }
+    }
+    setInheritedBaseline(baselineMap);
+    const allDraftModelsInInheritedRoute = Boolean(
+      route
+      && !route.models
+      && initialDraft?.models?.length
+      && initialDraft.models.every((proposed) => resolvedModels.some((item) => item.modelId === proposed.id)),
+    );
     const hasCustomDraftModels = Boolean(
-      initialDraft?.models?.length
+      (initialDraft?.models?.length && !allDraftModelsInInheritedRoute)
       || (initialDraft?.model && !provider && presetForDraft && !proposedModelKnownInPreset)
       || (initialDraft?.model && provider && !resolvedModels.some((item) => item.modelId === initialDraft.model)),
     );
+    setCatalogEdited(Boolean(allDraftModelsInInheritedRoute));
     setModelCatalogMode(hasCustomDraftModels
       ? 'explicit'
+      : allDraftModelsInInheritedRoute
+        ? 'overrides'
       : route?.models
         ? 'explicit'
         : route?.modelOverrides
@@ -611,7 +631,21 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   const handleModelsChange = (models: ProviderModelDraft[]): void => {
     cancelConnectionTest();
     declarationRequestGeneration.current += 1;
-    setModelCatalogMode('explicit');
+    setCatalogEdited(true);
+    const existingRoute = provider ? routeSnapshot?.routes.find((item) => item.id === provider.id) : undefined;
+    const inheritedIds = existingRoute && !existingRoute.models
+      ? (routeModels[provider!.id] ?? []).map((item) => item.modelId)
+      : undefined;
+    const nextIds = models.map((model) => model.id.trim());
+    const staysWithinInheritedCatalog = Boolean(
+      inheritedIds
+      && inheritedIds.length > 0
+      && modelCatalogMode !== 'explicit'
+      && nextIds.length === inheritedIds.length
+      && nextIds.every((id) => Boolean(id) && inheritedIds.includes(id))
+      && new Set(nextIds).size === inheritedIds.length,
+    );
+    setModelCatalogMode(staysWithinInheritedCatalog ? 'overrides' : 'explicit');
     setProviderModels(models);
     setModelDiscoveryError(undefined);
     setDraft((current) => {
@@ -711,6 +745,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     declarationRequestGeneration.current += 1;
     setCatalogResetVersion((version) => version + 1);
     setModelCatalogMode('inherited');
+    setCatalogEdited(false);
     setProviderModels(defaultModel ? [{ id: defaultModel }] : []);
     setDraft((current) => current ? { ...current, model: defaultModel, modelDefinition: undefined } : current);
     setFeedback(undefined);
@@ -742,7 +777,9 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
           })()
         : undefined;
       const profile = resolveProviderProfile(draft);
-      const resolvedEntries = modelCatalogMode !== 'explicit'
+      const shouldResolveModels = modelCatalogMode === 'explicit'
+        || (modelCatalogMode === 'overrides' && catalogEdited);
+      const resolvedEntries = !shouldResolveModels
         ? []
         : await Promise.all(providerModels.map(async (model) => {
             if (model.definition) {
@@ -761,7 +798,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
           }));
       const selectedDefinition = modelCatalogMode === 'inherited'
         ? inheritedResolved && modelDefinitionOf(inheritedResolved)
-        : modelCatalogMode === 'explicit'
+        : shouldResolveModels
           ? resolvedEntries.find(([modelId]) => modelId === draft.model)?.[1]
           : providerModels.find((model) => model.id.trim() === draft.model)?.definition;
       const changes = {
@@ -786,13 +823,24 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
       if (!providerId) throw new Error(t('settings.ai.providerSaveFailed'));
       if (routeSnapshot) {
         const existing=routeSnapshot.routes.find(route=>route.id===providerId);
+        let computedOverrides = existing?.modelOverrides;
+        if (modelCatalogMode === 'overrides' && catalogEdited) {
+          const overrideEntries: [string, ModelDefinition][] = [];
+          for (const [modelId, def] of resolvedEntries) {
+            const baseline = inheritedBaseline[modelId];
+            if (!baseline || JSON.stringify(def) !== JSON.stringify(baseline)) {
+              overrideEntries.push([modelId, def]);
+            }
+          }
+          computedOverrides = overrideEntries.length > 0 ? Object.fromEntries(overrideEntries) : undefined;
+        }
         const route={
           ...(existing ?? { id:providerId, revision:routeSnapshot.revision, replayDomainId:'pending', auth:draft.requiresApiKey?{kind:'keychain' as const,reference:'pending'}:{kind:'none' as const}, timeouts:{requestHeadersMs:30000,firstByteMs:30000,streamIdleMs:300000} }),
           auth:draft.requiresApiKey?(existing?.auth.kind==='keychain'?existing.auth:{kind:'keychain' as const,reference:'pending'}):{kind:'none' as const},
           displayName:draft.name.trim(), adapterId:(draft.kind==='openAi'?'responses':draft.kind==='ollama'?'ollama':draft.kind==='anthropicMessages'?'anthropic-messages':'chat-completions') as 'responses'|'ollama'|'anthropic-messages'|'chat-completions',
           baseUrl:draft.baseUrl.trim(), presetId:resolveProviderProfile(draft), retryPolicy:{...DEFAULT_RETRY_POLICY},
           models:modelCatalogMode==='explicit'?Object.fromEntries(resolvedEntries):undefined,
-          modelOverrides:modelCatalogMode==='overrides'?existing?.modelOverrides:undefined,
+          modelOverrides:modelCatalogMode==='overrides'?computedOverrides:undefined,
           defaults:{routeId:providerId,modelId:draft.model,...(draft.reasoningEffort?{reasoningEffort:draft.reasoningEffort}:{})},
         };
         const defaultSelection = routeSnapshot.defaultSelection?.routeId === providerId
@@ -1130,6 +1178,13 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                   ? resolution.model.imageInput
                   : undefined
               }
+              baselineDefinitions={inheritedBaseline}
+              overriddenModelIds={
+                provider && routeSnapshot
+                  ? new Set(Object.keys(routeSnapshot.routes.find((item) => item.id === provider.id)?.modelOverrides ?? {}))
+                  : undefined
+              }
+              initialExpandedModelIds={initialDraft?.models?.map((item) => item.id)}
               inherited={modelCatalogMode === 'inherited'}
               canReset={Boolean(
                 draft
