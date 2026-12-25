@@ -127,12 +127,7 @@ export function PreflightStepRow({
   const endpoint = step.host && step.port !== undefined ? `${step.host}:${step.port}` : undefined;
 
   return (
-    <li
-      className={cn(
-        'flex flex-col gap-1 px-3 py-2.5',
-        step.status === 'failed' && 'bg-destructive/5',
-      )}
-    >
+    <li className="flex flex-col gap-1 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="flex shrink-0 items-center gap-1">
@@ -316,30 +311,19 @@ export function ConnectionPreflightDialog({
             <div
               role="status"
               aria-live="polite"
-              className={cn(
-                'flex items-start justify-between gap-2 px-3 py-2.5',
-                view.checking
-                  ? 'bg-muted/35 text-foreground'
-                  : destructive
-                    ? 'bg-destructive/10 text-destructive'
-                    : passed
-                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                      : attention
-                        ? 'bg-app-warning/10 text-app-warning'
-                        : 'bg-muted/40 text-muted-foreground',
-              )}
+              className="flex items-start justify-between gap-2 bg-card px-3 py-2.5 text-foreground"
             >
               <div className="flex min-w-0 items-start gap-1">
                 {view.checking ? (
                   <LoaderCircleIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 animate-spin text-primary" />
                 ) : destructive ? (
-                  <XCircleIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
+                  <XCircleIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-destructive" />
                 ) : passed ? (
-                  <CheckCircle2Icon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
+                  <CheckCircle2Icon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-app-success" />
                 ) : attention ? (
-                  <AlertTriangleIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
+                  <AlertTriangleIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-app-warning" />
                 ) : (
-                  <CircleDashedIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
+                  <CircleDashedIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />
                 )}
                 <div className="min-w-0">
                   <p className="text-xs leading-5 font-medium">{summaryTitle}</p>

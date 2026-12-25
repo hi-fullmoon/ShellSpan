@@ -4,6 +4,7 @@ import {
   BanIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
+  CircleAlertIcon,
   CircleDashedIcon,
   InfoIcon,
   LoaderCircleIcon,
@@ -749,7 +750,12 @@ export function ConnectionSandboxDialog({
           />
           <CompactDialogBody className="flex-1" aria-busy={loading || runningAsyncOp || trusting}>
             {loading && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.loading')}</p>}
-            {loadFailed && <Alert variant="destructiveSubtle" size="sm"><AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription></Alert>}
+            {loadFailed && (
+              <Alert variant="destructiveSubtle" size="sm">
+                <CircleAlertIcon aria-hidden="true" />
+                <AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription>
+              </Alert>
+            )}
             {saved && <FieldGroup className="gap-3.5">
               <Field className="gap-1.5">
                 <FieldLabel id={`${id}-mode-label`}>{t('connection.sandbox.mode')}</FieldLabel>
@@ -1217,7 +1223,12 @@ export function ConnectionSandboxDialog({
                   <span>{t('connection.sandbox.creatingWorkspace')}</span>
                 </div>
               )}
-              {testError && <Alert variant="destructiveSubtle" size="sm"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
+              {testError && (
+                <Alert variant="destructiveSubtle" size="sm">
+                  <CircleAlertIcon aria-hidden="true" />
+                  <AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription>
+                </Alert>
+              )}
             {deployResult && (() => {
               const isFinishedCheckSteps =
                 !deployResult.cancelled
@@ -1245,28 +1256,22 @@ export function ConnectionSandboxDialog({
                   variant={deployVariant}
                   size="sm"
                   data-testid="connection-sandbox-deploy-result"
-                  className={cn(
-                    'min-w-0 gap-0 overflow-hidden p-0',
-                    deployResult.succeeded && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-                    deployResult.cancelled && 'bg-muted/40 text-muted-foreground',
-                  )}
+                  className="min-w-0 gap-0 overflow-hidden p-0"
                 >
                   <div className="flex min-w-0 items-start gap-1 px-3 py-2.5">
                     {deployResult.succeeded ? (
-                      <CheckCircle2Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                      <CheckCircle2Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-app-success" />
                     ) : deployResult.cancelled ? (
-                      <BanIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                      <BanIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                     ) : isFinishedCheckSteps ? (
-                      <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                      <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-app-warning" />
                     ) : (
                       <XCircleIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                     )}
                     <AlertDescription
                       className={cn(
                         'min-w-0 flex-1 leading-4.5',
-                        deployResult.succeeded || deployResult.cancelled || isFinishedCheckSteps
-                          ? 'text-current'
-                          : 'text-foreground',
+                        deployResult.cancelled ? 'text-muted-foreground' : 'text-foreground',
                       )}
                     >
                       <span>{t(deployMessageKey)}</span>
@@ -1710,10 +1715,7 @@ export function ConnectionSandboxDialog({
                           return (
                             <div
                               key={step.id}
-                              className={cn(
-                                'flex flex-col gap-1.5 px-3 py-2 text-xs',
-                                step.status === 'failed' && 'bg-destructive/5',
-                              )}
+                              className="flex flex-col gap-1.5 px-3 py-2 text-xs"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
@@ -1757,10 +1759,7 @@ export function ConnectionSandboxDialog({
                       {report.steps.map(([step, status]) => (
                         <div
                           key={step}
-                          className={cn(
-                            'flex flex-col gap-1 px-3 py-2 text-xs',
-                            status === 'failed' && 'bg-destructive/5',
-                          )}
+                          className="flex flex-col gap-1 px-3 py-2 text-xs"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="flex min-w-0 items-center gap-1 text-foreground">

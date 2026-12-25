@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ChevronRightIcon,
+  CircleAlertIcon,
   InfoIcon,
   SparklesIcon,
   Trash2Icon,
@@ -469,6 +470,7 @@ export function ConnectionSudoPolicyDialog({
         <CompactDialogBody className="flex-1">
           {loadingFailed ? (
             <Alert variant="destructiveSubtle">
+              <CircleAlertIcon aria-hidden="true" />
               <AlertDescription className="flex flex-col gap-2">
                 {t('connection.sudo.loadFailed')}
                 <Button size="sm" variant="soft" className="self-start" onClick={() => setLoadVersion((value) => value + 1)}>
@@ -494,11 +496,11 @@ export function ConnectionSudoPolicyDialog({
 
               {isRootProfile && draft.length > 0 ? (
                 <Alert
-                  variant="default"
+                  variant="warning"
                   size="sm"
                   role="alert"
                   data-testid="connection-sudo-root-operations-alert"
-                  className="flex flex-col gap-1.5 border-app-warning/30 bg-app-warning/[0.06] px-3 py-2.5 text-foreground"
+                  className="flex flex-col gap-1.5 px-3 py-2.5 text-foreground"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                     <div className="flex min-w-0 items-center gap-1">
@@ -537,11 +539,11 @@ export function ConnectionSudoPolicyDialog({
                 </Alert>
               ) : !runnerEnabled && draft.length > 0 && (
                 <Alert
-                  variant="default"
+                  variant="warning"
                   size="sm"
                   role="alert"
                   data-testid="connection-sudo-runner-draft-notice"
-                  className="flex flex-col gap-1.5 border-app-warning/30 bg-app-warning/[0.06] px-3 py-2.5 text-foreground"
+                  className="flex flex-col gap-1.5 px-3 py-2.5 text-foreground"
                 >
                   <div className="flex min-w-0 items-center gap-1">
                     <TriangleAlertIcon

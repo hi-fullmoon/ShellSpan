@@ -3,6 +3,9 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
+const UNTITLED_DESCRIPTION_FOREGROUND =
+  "[&:not(:has([data-slot=alert-title]:not(.sr-only)))]:*:data-[slot=alert-description]:text-foreground"
+
 // Align to the first text line. Notices with padded text can add the same inset
 // without replacing the line-height calculation (including when text wraps).
 const alertVariants = cva(
@@ -10,20 +13,20 @@ const alertVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-card text-card-foreground",
+        default: "border-border bg-card text-card-foreground",
         info:
-          "border-primary/30 bg-primary/10 text-foreground *:data-[slot=alert-description]:text-foreground *:[svg]:text-primary",
+          `border-border bg-card text-foreground *:[svg]:text-primary ${UNTITLED_DESCRIPTION_FOREGROUND}`,
         subtle:
           "border-transparent bg-transparent text-[color:var(--app-primary)] *:data-[slot=alert-description]:text-current",
         warning:
-          "border-app-warning/40 bg-app-warning/10 text-app-warning *:data-[slot=alert-description]:text-app-warning/90",
+          `border-border bg-card text-foreground *:[svg]:text-app-warning ${UNTITLED_DESCRIPTION_FOREGROUND}`,
         destructive:
-          "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90",
+          "border-border bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-destructive",
         destructiveSubtle:
-          "border-destructive/20 bg-destructive/5 text-foreground *:data-[slot=alert-description]:text-muted-foreground *:[svg]:text-destructive",
+          `border-border bg-card text-foreground *:[svg]:text-destructive ${UNTITLED_DESCRIPTION_FOREGROUND}`,
       },
       size: {
-        default: "gap-0.5 px-2.5 py-2 text-sm has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-4",
+        default: "gap-1 px-3 py-2.5 text-sm has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-4",
         sm: "gap-0.5 px-2 py-1.5 text-xs has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-3.5",
         xs: "gap-0 px-1.5 py-1 text-xs has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-3.5",
       },
@@ -37,13 +40,14 @@ const alertVariants = cva(
 
 function Alert({
   className,
-  variant,
+  variant = "default",
   size = "default",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
   return (
     <div
       data-slot="alert"
+      data-variant={variant}
       data-size={size}
       role="alert"
       className={cn(alertVariants({ variant, size }), className)}

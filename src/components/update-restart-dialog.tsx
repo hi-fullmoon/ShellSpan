@@ -1,4 +1,5 @@
 import React from 'react';
+import { TriangleAlertIcon } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -72,9 +73,10 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
 
                 {warnings.length > 0 && (
                   <Alert variant="destructiveSubtle" data-testid="update-restart-impact-alert">
+                    <TriangleAlertIcon aria-hidden="true" />
                     <AlertTitle>{t('update.restartDialog.impactTitle')}</AlertTitle>
                     <AlertDescription>
-                      <ul className="mt-1 flex flex-col gap-1.5 pl-4 text-xs leading-5 list-disc marker:text-destructive/70">
+                      <ul className="mt-1 flex flex-col gap-1.5 pl-4 text-xs leading-5 list-disc marker:text-muted-foreground/70">
                         {warnings.map((item) => (
                           <li key={item.key}>{item.text}</li>
                         ))}

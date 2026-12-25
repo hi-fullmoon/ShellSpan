@@ -110,7 +110,7 @@ export const UpdateSection: React.FC = () => {
       </div>
 
       {failed && (
-        <Alert variant="destructiveSubtle" size="sm" className="min-w-0 border-transparent @min-[32rem]:col-span-2">
+        <Alert variant="destructiveSubtle" size="sm" className="min-w-0 @min-[32rem]:col-span-2">
           <CircleAlertIcon aria-hidden="true" />
           <AlertDescription className="min-w-0 wrap-anywhere">
             {error || t('update.failedFriendly')}

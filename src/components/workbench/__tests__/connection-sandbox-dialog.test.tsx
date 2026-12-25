@@ -211,7 +211,8 @@ describe('sandbox installation copy', () => {
 
     const resultAlert = await screen.findByTestId('connection-sandbox-deploy-result');
     expect(resultAlert).toHaveAttribute('data-size', 'sm');
-    expect(resultAlert).toHaveClass('bg-app-warning/10', 'overflow-hidden', 'p-0');
+    expect(resultAlert).toHaveAttribute('data-variant', 'warning');
+    expect(resultAlert).toHaveClass('bg-card', 'border-border', 'overflow-hidden', 'p-0');
     expect(resultAlert).toHaveTextContent('connection.sandbox.deployFinishedCheckSteps');
     expect(resultAlert.querySelector('[data-slot="alert-description"]')).not.toHaveClass('text-pretty', 'text-balance');
     expect(resultAlert.querySelector('p')).toBeNull();
