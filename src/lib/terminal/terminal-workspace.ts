@@ -1,5 +1,6 @@
 import type { TerminalSession, TerminalWorkspaceSession } from '@/stores/terminalStore';
 import type { TerminalLayoutNode } from '@/components/terminal/terminal-split';
+import type { LocalTerminalProfile } from '@/types';
 import { MAX_TAB_TITLE_LENGTH } from './tab-title';
 
 export interface TerminalWorkspaceSnapshot {
@@ -12,6 +13,25 @@ const MAX_WORKSPACE_BYTES = 1024 * 1024;
 const MAX_SESSIONS = 100;
 const MAX_STRING_LENGTH = 4096;
 const MAX_LAYOUT_DEPTH = 16;
+
+function isValidLocalTerminalProfile(value: unknown): value is LocalTerminalProfile {
+  return value === 'shellSpanBash';
+}
+
+function isRestorableLocalSession(session: TerminalSession): boolean {
+  return session.host === 'local'
+    && session.port === 0
+    && !session.profileId
+    && !session.ptyInfo?.sandboxBinding;
+}
+
+function sanitizeWorkingDirectory(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed.length > MAX_STRING_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+}
 
 function stripExcludedLayoutSessions(
   node: TerminalLayoutNode | null,
@@ -47,37 +67,48 @@ export function serializeTerminalWorkspace(
   layout: TerminalLayoutNode | null,
 ): string {
   const snapshots: TerminalWorkspaceSession[] = sessions
-    .filter((session) => Boolean(session.profileId))
+    .filter((session) => Boolean(session.profileId) || isRestorableLocalSession(session))
     .slice(0, MAX_SESSIONS)
-    .map(({
-      sessionId,
-      title,
-      baseTitle,
-      manualTitle,
-      currentDirectory,
-      oscTitle,
-      titleIndex,
-      host,
-      port,
-      username,
-      profileId,
-      pinned,
-      color,
-      readOnly,
-    }) => ({
-      sessionId,
-      title: manualTitle ?? ((currentDirectory || oscTitle) ? baseTitle ?? title : title),
-      baseTitle,
-      manualTitle,
-      titleIndex,
-      host,
-      port,
-      username,
-      profileId,
-      pinned,
-      color,
-      readOnly,
-    }));
+    .map((session) => {
+      const {
+        sessionId,
+        title,
+        baseTitle,
+        manualTitle,
+        currentDirectory,
+        oscTitle,
+        titleIndex,
+        host,
+        port,
+        username,
+        profileId,
+        localProfile,
+        ptyInfo,
+        pinned,
+        color,
+        readOnly,
+      } = session;
+      const isLocal = isRestorableLocalSession(session);
+      const savedDirectory = isLocal ? sanitizeWorkingDirectory(currentDirectory) : undefined;
+      const rawLocalProfile = isLocal ? (ptyInfo?.localProfile ?? localProfile) : undefined;
+      const savedLocalProfile = isValidLocalTerminalProfile(rawLocalProfile) ? rawLocalProfile : undefined;
+      return {
+        sessionId,
+        title: manualTitle ?? ((currentDirectory || oscTitle) ? baseTitle ?? title : title),
+        baseTitle,
+        manualTitle,
+        titleIndex,
+        host,
+        port,
+        username,
+        ...(profileId ? { profileId } : {}),
+        ...(savedLocalProfile ? { localProfile: savedLocalProfile } : {}),
+        ...(savedDirectory ? { currentDirectory: savedDirectory } : {}),
+        pinned,
+        color,
+        readOnly,
+      };
+    });
   const persistedIds = new Set(snapshots.map((session) => session.sessionId));
   const excludedIds = new Set<string>();
   for (const session of sessions) {
@@ -117,7 +148,7 @@ export function parseTerminalWorkspace(raw: string | null): TerminalWorkspaceSna
 function isTerminalWorkspaceSession(value: unknown): value is TerminalWorkspaceSession {
   if (!value || typeof value !== 'object') return false;
   const session = value as Record<string, unknown>;
-  return typeof session.sessionId === 'string'
+  const hasValidCommonFields = typeof session.sessionId === 'string'
     && session.sessionId.length > 0
     && session.sessionId.length <= MAX_STRING_LENGTH
     && typeof session.title === 'string'
@@ -129,16 +160,29 @@ function isTerminalWorkspaceSession(value: unknown): value is TerminalWorkspaceS
     && session.host.length <= MAX_STRING_LENGTH
     && typeof session.port === 'number'
     && Number.isInteger(session.port)
-    && session.port >= 1
-    && session.port <= 65535
     && typeof session.username === 'string'
     && session.username.length <= MAX_STRING_LENGTH
-    && typeof session.profileId === 'string'
-    && session.profileId.length > 0
-    && session.profileId.length <= MAX_STRING_LENGTH
     && (session.pinned === undefined || typeof session.pinned === 'boolean')
     && (session.color === undefined || (typeof session.color === 'string' && session.color.length <= MAX_STRING_LENGTH))
     && (session.readOnly === undefined || typeof session.readOnly === 'boolean');
+  if (!hasValidCommonFields) return false;
+
+  if (session.host === 'local' && session.port === 0 && session.profileId === undefined) {
+    return (session.localProfile === undefined || isValidLocalTerminalProfile(session.localProfile))
+      && (session.currentDirectory === undefined
+        || (typeof session.currentDirectory === 'string'
+          && session.currentDirectory.length > 0
+          && session.currentDirectory.length <= MAX_STRING_LENGTH
+          && !/[\u0000-\u001f\u007f]/.test(session.currentDirectory)));
+  }
+
+  return (session.port as number) >= 1
+    && (session.port as number) <= 65535
+    && typeof session.profileId === 'string'
+    && session.profileId.length > 0
+    && session.profileId.length <= MAX_STRING_LENGTH
+    && session.localProfile === undefined
+    && session.currentDirectory === undefined;
 }
 
 function isTerminalLayoutNode(value: unknown, depth: number): value is TerminalLayoutNode {

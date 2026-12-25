@@ -4,7 +4,7 @@ import type { TerminalSession } from '@/stores/terminalStore';
 import type { TerminalSplitState } from '@/components/terminal/terminal-split';
 
 describe('terminal workspace serialization', () => {
-  it('persists only profile-backed restorable metadata and layout', () => {
+  it('persists restorable remote and local metadata and layout while excluding sandbox and malformed sessions', () => {
     const sessions: TerminalSession[] = [
       {
         sessionId: 'session-1',
@@ -20,6 +20,38 @@ describe('terminal workspace serialization', () => {
       },
       {
         sessionId: 'local-1',
+        title: 'zsh',
+        baseTitle: 'zsh',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+        status: 'connected',
+        currentDirectory: '/Users/alice/projects/app',
+        ptyInfo: {
+          transportKind: 'localPty',
+          localProfile: 'shellSpanBash',
+        },
+      },
+      {
+        sessionId: 'sandbox-1',
+        title: 'Sandbox',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+        status: 'connected',
+        ptyInfo: {
+          transportKind: 'localPty',
+          sandboxBinding: {
+            agentSessionId: 'agent-1',
+            kind: 'macNono',
+            workspaceRoot: '/sandbox/work',
+            policyDigest: 'digest',
+            networkMode: 'blocked',
+          },
+        },
+      },
+      {
+        sessionId: 'malformed-local',
         title: 'Local',
         host: '',
         port: 0,
@@ -40,23 +72,35 @@ describe('terminal workspace serialization', () => {
       second: {
         kind: 'group',
         id: 'second',
-        sessionIds: [],
-        activeSessionId: '',
+        sessionIds: ['local-1'],
+        activeSessionId: 'local-1',
       },
     };
 
     expect(JSON.parse(serializeTerminalWorkspace(sessions, layout))).toEqual({
       version: 1,
-      sessions: [{
-        sessionId: 'session-1',
-        title: 'Production',
-        host: 'prod.example.com',
-        port: 22,
-        username: 'alice',
-        profileId: 'profile-1',
-        pinned: true,
-        color: '#22d3ee',
-      }],
+      sessions: [
+        {
+          sessionId: 'session-1',
+          title: 'Production',
+          host: 'prod.example.com',
+          port: 22,
+          username: 'alice',
+          profileId: 'profile-1',
+          pinned: true,
+          color: '#22d3ee',
+        },
+        {
+          sessionId: 'local-1',
+          title: 'zsh',
+          baseTitle: 'zsh',
+          host: 'local',
+          port: 0,
+          username: 'alice',
+          localProfile: 'shellSpanBash',
+          currentDirectory: '/Users/alice/projects/app',
+        },
+      ],
       layout,
     });
   });
@@ -102,7 +146,40 @@ describe('terminal workspace serialization', () => {
     expect(parsed.layout).toEqual(layout);
   });
 
-  it('strips excluded local session ids from serialized layout', () => {
+  it('round-trips local sessions including unstarted restored localProfile and currentDirectory', () => {
+    const sessions: TerminalSession[] = [{
+      sessionId: 'local-1',
+      title: 'app',
+      baseTitle: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      status: 'disconnected',
+      pendingLocalRestore: true,
+      localProfile: 'shellSpanBash',
+      currentDirectory: '/Users/alice/app',
+      pinned: true,
+      color: '#10b981',
+      readOnly: true,
+    }];
+    const serialized = serializeTerminalWorkspace(sessions, null);
+    const parsed = parseTerminalWorkspace(serialized);
+    expect(parsed.sessions).toEqual([{
+      sessionId: 'local-1',
+      title: 'zsh',
+      baseTitle: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      localProfile: 'shellSpanBash',
+      currentDirectory: '/Users/alice/app',
+      pinned: true,
+      color: '#10b981',
+      readOnly: true,
+    }]);
+  });
+
+  it('strips excluded sandbox session ids from serialized layout while keeping regular local sessions', () => {
     const sessions: TerminalSession[] = [
       {
         sessionId: 'remote-1',
@@ -115,11 +192,29 @@ describe('terminal workspace serialization', () => {
       },
       {
         sessionId: 'local-1',
-        title: 'Local',
+        title: 'zsh',
         host: 'local',
         port: 0,
         username: 'alice',
         status: 'connected',
+      },
+      {
+        sessionId: 'sandbox-1',
+        title: 'Sandbox',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+        status: 'connected',
+        ptyInfo: {
+          transportKind: 'localPty',
+          sandboxBinding: {
+            agentSessionId: 'agent-1',
+            kind: 'macNono',
+            workspaceRoot: '/sandbox/work',
+            policyDigest: 'digest',
+            networkMode: 'blocked',
+          },
+        },
       },
     ];
     const layout: TerminalSplitState = {
@@ -128,14 +223,14 @@ describe('terminal workspace serialization', () => {
       first: {
         kind: 'group',
         id: 'first',
-        sessionIds: ['remote-1', 'local-1'],
-        activeSessionId: 'local-1',
+        sessionIds: ['remote-1', 'sandbox-1'],
+        activeSessionId: 'sandbox-1',
       },
       second: {
         kind: 'group',
         id: 'second',
-        sessionIds: ['local-1'],
-        activeSessionId: 'local-1',
+        sessionIds: ['local-1', 'sandbox-1'],
+        activeSessionId: 'sandbox-1',
       },
     };
     const parsed = parseTerminalWorkspace(serializeTerminalWorkspace(sessions, layout));
@@ -151,10 +246,62 @@ describe('terminal workspace serialization', () => {
       second: {
         kind: 'group',
         id: 'second',
-        sessionIds: [],
-        activeSessionId: '',
+        sessionIds: ['local-1'],
+        activeSessionId: 'local-1',
       },
     });
+  });
+
+  it('rejects invalid localProfile, control-character directories, or local-only fields on remote sessions', () => {
+    const parsed = parseTerminalWorkspace(JSON.stringify({
+      version: 1,
+      sessions: [
+        {
+          sessionId: 'bad-profile',
+          title: 'zsh',
+          host: 'local',
+          port: 0,
+          username: 'alice',
+          localProfile: 'invalidProfile',
+        },
+        {
+          sessionId: 'bad-cwd',
+          title: 'zsh',
+          host: 'local',
+          port: 0,
+          username: 'alice',
+          currentDirectory: '/tmp/\nrm -rf /',
+        },
+        {
+          sessionId: 'remote-with-cwd',
+          title: 'Prod',
+          host: 'example.com',
+          port: 22,
+          username: 'alice',
+          profileId: 'profile-1',
+          currentDirectory: '/root',
+        },
+        {
+          sessionId: 'good-local',
+          title: 'zsh',
+          host: 'local',
+          port: 0,
+          username: 'alice',
+          currentDirectory: '/Users/alice/work',
+          localProfile: 'shellSpanBash',
+        },
+      ],
+      layout: null,
+    }));
+    expect(parsed.sessions).toEqual([{
+      sessionId: 'good-local',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      currentDirectory: '/Users/alice/work',
+      localProfile: 'shellSpanBash',
+    }]);
   });
 
   it('rejects non-boolean readOnly fields in persisted workspace entries', () => {

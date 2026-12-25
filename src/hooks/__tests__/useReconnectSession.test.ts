@@ -774,4 +774,108 @@ describe('useReconnectSession', () => {
       });
     });
   });
+
+  it('restores a workspace local session with saved directory and localProfile without closing synthetic id', async () => {
+    useTerminalStore.getState().addRestoredSessions([{
+      sessionId: 'restored-local-1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      currentDirectory: '/Users/alice/work',
+      localProfile: 'shellSpanBash',
+    }]);
+    terminalRegistry.create('restored-local-1', vi.fn(), vi.fn(), () => 'disconnected', vi.fn());
+
+    const { invokeCreateLocalSession, invokeCloseSession } = await import('@/lib/ipc/tauri');
+    const { result } = renderHook(() => useReconnectSession());
+    await result.current('restored-local-1');
+
+    expect(invokeCreateLocalSession).toHaveBeenCalledTimes(1);
+    expect(invokeCreateLocalSession).toHaveBeenCalledWith(
+      80,
+      24,
+      undefined,
+      undefined,
+      'shellSpanBash',
+      '/Users/alice/work',
+    );
+    expect(invokeCloseSession).not.toHaveBeenCalled();
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      sessionId: 's3',
+      localProfile: 'shellSpanBash',
+      status: 'connecting',
+    });
+  });
+
+  it('falls back to default directory when a saved local working directory no longer exists', async () => {
+    useTerminalStore.getState().addRestoredSessions([{
+      sessionId: 'restored-local-missing-dir',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      currentDirectory: '/Users/alice/deleted-dir',
+      localProfile: 'shellSpanBash',
+    }]);
+    terminalRegistry.create('restored-local-missing-dir', vi.fn(), vi.fn(), () => 'disconnected', vi.fn());
+
+    const { invokeCreateLocalSession } = await import('@/lib/ipc/tauri');
+    vi.mocked(invokeCreateLocalSession)
+      .mockRejectedValueOnce(new Error('working directory must be an existing absolute directory'))
+      .mockResolvedValueOnce({
+        sessionId: 'live-fallback',
+        title: 'bash',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+      });
+
+    const { result } = renderHook(() => useReconnectSession());
+    await result.current('restored-local-missing-dir');
+
+    expect(invokeCreateLocalSession).toHaveBeenNthCalledWith(
+      1,
+      80,
+      24,
+      undefined,
+      undefined,
+      'shellSpanBash',
+      '/Users/alice/deleted-dir',
+    );
+    expect(invokeCreateLocalSession).toHaveBeenNthCalledWith(
+      2,
+      80,
+      24,
+      undefined,
+      undefined,
+      'shellSpanBash',
+      undefined,
+    );
+    expect(useTerminalStore.getState().sessions[0]?.sessionId).toBe('live-fallback');
+  });
+
+  it('clears pendingLocalRestore and enters error state when a restored local shell fails to launch', async () => {
+    useTerminalStore.getState().addRestoredSessions([{
+      sessionId: 'restored-local-bad-shell',
+      title: 'bash',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      localProfile: 'shellSpanBash',
+    }]);
+
+    const { invokeCreateLocalSession } = await import('@/lib/ipc/tauri');
+    vi.mocked(invokeCreateLocalSession).mockRejectedValueOnce(new Error('TERMINAL_NATIVE_PROFILE_UNSUPPORTED'));
+
+    const { result } = renderHook(() => useReconnectSession());
+    await result.current('restored-local-bad-shell');
+
+    expect(invokeCreateLocalSession).toHaveBeenCalledTimes(1);
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      sessionId: 'restored-local-bad-shell',
+      status: 'error',
+      pendingLocalRestore: undefined,
+    });
+  });
 });

@@ -775,6 +775,20 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     isVisible,
     controller ?? null,
   );
+  const hasPendingRestoredLayout = useTerminalStore((state) => state.restoredLayout !== null);
+  useEffect(() => {
+    if (!isVisible || hasPendingRestoredLayout || !activeSession?.pendingLocalRestore) return;
+    if (activeSession.status !== 'disconnected' || activeSession.reconnecting) return;
+    void reconnectSession(activeSession.sessionId);
+  }, [
+    isVisible,
+    hasPendingRestoredLayout,
+    activeSession?.sessionId,
+    activeSession?.pendingLocalRestore,
+    activeSession?.status,
+    activeSession?.reconnecting,
+    reconnectSession,
+  ]);
   const [foregroundTakeoverPending, setForegroundTakeoverPending] = useState(false);
   useEffect(() => {
     setForegroundTakeoverPending(false);
@@ -1299,7 +1313,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <span className="text-xs">{t('terminal.status.connecting')}...</span>
           </div>
         )}
-        {activeSession?.reconnecting && (
+        {activeSession?.reconnecting && !activeSession.pendingLocalRestore && (
           <TerminalPromptIndicator
             label={activeSession.status === 'connecting' && activeSession.statusMessage
               ? activeSession.statusMessage : t('terminal.notice.reconnectingLabel')}

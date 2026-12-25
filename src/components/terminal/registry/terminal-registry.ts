@@ -537,10 +537,13 @@ class TerminalControllerImpl implements TerminalController {
     }
     if (this.isReadOnly()) return;
 
-    // While the session is still connecting the pane shows a connecting
-    // overlay, so stray keystrokes are dropped silently instead of printing a
+    // While the session is still connecting (or a restored local tab is
+    // auto-starting), drop stray keystrokes silently instead of printing a
     // misleading "disconnected" hint.
-    if (shouldDisableTerminalInput(status)) {
+    if (
+      shouldDisableTerminalInput(status)
+      || useTerminalStore.getState().sessions.find((s) => s.sessionId === this.sessionId)?.pendingLocalRestore
+    ) {
       return;
     }
 

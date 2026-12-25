@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { getTerminalGroups, pruneEmptyTerminalGroups, replaceTerminalSessionId, type TerminalLayoutNode, type TerminalSplitState } from '@/components/terminal/terminal-split';
 import type {
   ClosedEvent,
+  LocalTerminalProfile,
   SessionStatus,
   SessionSummary,
   SessionPtyInfo,
@@ -58,10 +59,13 @@ export interface TerminalSession {
   statusMessage?: string;
   closed?: ClosedEvent;
   profileId?: string;
+  localProfile?: LocalTerminalProfile;
   pinned?: boolean;
   color?: string;
   reconnecting?: boolean;
   pendingConnection?: boolean;
+  /** Ephemeral marker for a workspace-restored local terminal awaiting first visible start. */
+  pendingLocalRestore?: true;
   /** Ephemeral predecessor used to keep split layout stable while a connection id changes. */
   replacesSessionId?: string;
   /** Bounded, in-memory reconnect ancestry; never used as backend authorization. */
@@ -83,7 +87,7 @@ export interface PendingTerminalConnection {
 
 export type TerminalWorkspaceSession = Pick<
   TerminalSession,
-  'sessionId' | 'title' | 'baseTitle' | 'manualTitle' | 'titleIndex' | 'host' | 'port' | 'username' | 'profileId' | 'pinned' | 'color' | 'readOnly'
+  'sessionId' | 'title' | 'baseTitle' | 'manualTitle' | 'titleIndex' | 'host' | 'port' | 'username' | 'profileId' | 'localProfile' | 'currentDirectory' | 'pinned' | 'color' | 'readOnly'
 >;
 
 const sortSessions = (sessions: TerminalSession[]): TerminalSession[] => {
@@ -435,28 +439,34 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
   addRestoredSessions: (restored, layout) =>
     set((state) => {
       if (state.sessions.length > 0 || restored.length === 0) return state;
-      const sessions = restored.map((session) => ({
-        sessionId: session.sessionId,
-        title: session.title,
-        baseTitle: session.baseTitle ?? session.title,
-        manualTitle: session.manualTitle ?? (session.baseTitle === undefined
-          && session.title !== (useProfileStore.getState().getProfile(session.profileId ?? '')?.name || session.host)
-          ? session.title : undefined),
-        titleIndex: session.titleIndex,
-        host: session.host,
-        port: session.port,
-        username: session.username,
-        profileId: session.profileId,
-        pinned: session.pinned,
-        color: session.color,
-        readOnly: session.readOnly,
-        status: 'disconnected' as const,
-        closed: {
+      const sessions = restored.map((session) => {
+        const isLocal = session.host === 'local' && session.port === 0 && !session.profileId;
+        return {
           sessionId: session.sessionId,
-          reasonKind: 'transport_disconnect' as const,
-          retryable: true,
-        },
-      }));
+          title: session.title,
+          baseTitle: session.baseTitle ?? session.title,
+          manualTitle: session.manualTitle ?? (!isLocal && session.baseTitle === undefined
+            && session.title !== (useProfileStore.getState().getProfile(session.profileId ?? '')?.name || session.host)
+            ? session.title : undefined),
+          titleIndex: session.titleIndex,
+          host: session.host,
+          port: session.port,
+          username: session.username,
+          profileId: isLocal ? undefined : session.profileId,
+          localProfile: isLocal ? session.localProfile : undefined,
+          currentDirectory: isLocal ? session.currentDirectory : undefined,
+          pinned: session.pinned,
+          color: session.color,
+          readOnly: session.readOnly,
+          pendingLocalRestore: isLocal ? true as const : undefined,
+          status: 'disconnected' as const,
+          closed: {
+            sessionId: session.sessionId,
+            reasonKind: 'transport_disconnect' as const,
+            retryable: true,
+          },
+        };
+      });
       return {
         sessions,
         activeSessionId: sessions[0]?.sessionId ?? null,
@@ -505,10 +515,12 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         sshRouteKey: summary.sshRouteKey,
         status: 'connecting',
         profileId,
+        localProfile: profileId ? undefined : (summary.ptyInfo?.localProfile ?? old.localProfile),
         pinned: old.pinned,
         color: old.color,
         readOnly: old.readOnly,
         reconnecting: true,
+        pendingLocalRestore: old.pendingLocalRestore,
         replacesSessionId: oldSessionId,
         replacedSessionIds: [...(old.replacedSessionIds ?? []), oldSessionId].slice(-32),
         brokerReplacedSessionIds: brokerContinued
@@ -557,11 +569,15 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         if (session.sessionId !== sessionId) return session;
         const nextPending = event.status === 'error' ? false : session.pendingConnection;
         const nextReconnecting = event.status === 'connecting' ? session.reconnecting : false;
+        const nextPendingLocalRestore = event.status === 'connecting'
+          ? session.pendingLocalRestore
+          : undefined;
         if (
           session.status === event.status
           && session.statusMessage === event.message
           && session.pendingConnection === nextPending
           && session.reconnecting === nextReconnecting
+          && session.pendingLocalRestore === nextPendingLocalRestore
         ) {
           return session;
         }
@@ -572,6 +588,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           statusMessage: event.message,
           pendingConnection: nextPending,
           reconnecting: nextReconnecting,
+          pendingLocalRestore: nextPendingLocalRestore,
         };
       });
       return changed ? { sessions } : state;
@@ -586,6 +603,8 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           ...session,
           closed: event,
           status: event.reasonKind === 'error' ? 'error' : 'disconnected',
+          reconnecting: false,
+          pendingLocalRestore: undefined,
           recording: undefined,
           vimAttached: false,
           vimEditor: undefined,

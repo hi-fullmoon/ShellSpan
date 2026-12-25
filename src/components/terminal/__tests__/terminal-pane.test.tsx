@@ -51,6 +51,7 @@ vi.mock('@/components/terminal/registry/terminal-registry', async (importOrigina
     terminalRegistry: {
       get: vi.fn(),
       create: vi.fn(),
+      rebindSession: vi.fn(),
       dispose: vi.fn(),
       disposeAll: vi.fn(),
       subscribe: vi.fn(() => () => {}),
@@ -1587,5 +1588,77 @@ describe('TerminalPane', () => {
     const surfaceWrapper = measureHost?.parentElement;
     expect(surfaceWrapper).toBeInTheDocument();
     expect(surfaceWrapper?.className).not.toMatch(/\bpl-\S+/);
+  });
+
+  it('auto-starts a restored local session only when visible and after any pending restored split layout settles', async () => {
+    const tauri = await import('@/lib/ipc/tauri');
+    const createLocalSpy = vi.spyOn(tauri, 'invokeCreateLocalSession').mockResolvedValue({
+      sessionId: 'live-local-1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+    });
+    onTestFinished(() => createLocalSpy.mockRestore());
+
+    const restoredLocal = makeSession({
+      sessionId: 'restored-local-1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      status: 'disconnected',
+      pendingLocalRestore: true,
+      currentDirectory: '/Users/alice/project',
+      localProfile: 'shellSpanBash',
+    });
+    useTerminalStore.setState({
+      sessions: [restoredLocal],
+      activeSessionId: restoredLocal.sessionId,
+      restoredLayout: {
+        kind: 'split',
+        orientation: 'horizontal',
+        first: { kind: 'group', id: 'first', sessionIds: ['restored-local-1'], activeSessionId: 'restored-local-1' },
+        second: { kind: 'group', id: 'second', sessionIds: ['other'], activeSessionId: 'other' },
+      },
+    });
+
+    // Hidden pane must not auto-start.
+    const { rerender } = render(<TerminalPane activeSession={restoredLocal} isVisible={false} />);
+    expect(createLocalSpy).not.toHaveBeenCalled();
+
+    // Visible pane with pending restoredLayout waits until Terminal applies the split layout.
+    rerender(<TerminalPane activeSession={restoredLocal} isVisible />);
+    expect(createLocalSpy).not.toHaveBeenCalled();
+
+    // Once restoredLayout clears, visible restored local session starts automatically.
+    act(() => {
+      useTerminalStore.getState().clearRestoredLayout();
+    });
+    await waitFor(() => {
+      expect(createLocalSpy).toHaveBeenCalledWith(
+        120,
+        30,
+        undefined,
+        undefined,
+        'shellSpanBash',
+        '/Users/alice/project',
+      );
+    });
+  });
+
+  it('does not flash the warning reconnecting badge while a restored local session is starting', () => {
+    const startingRestoredLocal = makeSession({
+      sessionId: 'restored-local-1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      status: 'connecting',
+      reconnecting: true,
+      pendingLocalRestore: true,
+    });
+    render(<TerminalPane activeSession={startingRestoredLocal} isVisible />);
+    expect(screen.queryByRole('status', { name: 'terminal.notice.reconnectingLabel' })).toBeNull();
   });
 });

@@ -399,6 +399,38 @@ describe('TerminalControllerLayer', () => {
     expect(content).toContain(t('terminal.notice.disconnectedHint'));
   });
 
+  it('keeps restored local sessions free of the disconnected hint until launch fails', async () => {
+    render(<TerminalControllerLayer />);
+    act(() => {
+      useTerminalStore.getState().addRestoredSessions([
+        {
+          sessionId: 'local-restored',
+          title: 'zsh',
+          host: 'local',
+          port: 0,
+          username: 'alice',
+          currentDirectory: '/Users/alice',
+        },
+      ]);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const controller = terminalRegistry.get('local-restored');
+    expect(controller).toBeDefined();
+    // Stray keystrokes before the auto-start completes must not print a disconnected hint.
+    controller!.terminal.input('l', true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const buffer = controller!.terminal.buffer.active;
+    const content = Array.from(
+      { length: buffer.length },
+      (_, index) => buffer.getLine(index)?.translateToString(true) ?? '',
+    ).join('\n');
+    expect(content).not.toContain(t('terminal.notice.disconnectedHint'));
+  });
+
   it('does not write a disconnected hint for fresh connecting sessions', () => {
     render(<TerminalControllerLayer />);
     act(() => {

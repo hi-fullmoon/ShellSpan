@@ -535,6 +535,101 @@ describe('terminalStore', () => {
     expect(useTerminalStore.getState().restoredLayout).toEqual(layout);
   });
 
+  it('restores local sessions with pendingLocalRestore, directory, and localProfile without fabricating manualTitle', () => {
+    useTerminalStore.getState().addRestoredSessions([
+      {
+        sessionId: 'local-1',
+        title: 'zsh',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+        currentDirectory: '/Users/alice/work',
+        localProfile: 'shellSpanBash',
+      },
+      {
+        sessionId: 'local-2',
+        title: 'Dev Server',
+        baseTitle: 'zsh',
+        manualTitle: 'Dev Server',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+      },
+    ]);
+
+    const [first, second] = useTerminalStore.getState().sessions;
+    expect(first).toMatchObject({
+      sessionId: 'local-1',
+      title: 'zsh',
+      baseTitle: 'zsh',
+      manualTitle: undefined,
+      host: 'local',
+      port: 0,
+      profileId: undefined,
+      currentDirectory: '/Users/alice/work',
+      localProfile: 'shellSpanBash',
+      pendingLocalRestore: true,
+      status: 'disconnected',
+    });
+    expect(second).toMatchObject({
+      sessionId: 'local-2',
+      title: 'Dev Server',
+      baseTitle: 'zsh',
+      manualTitle: 'Dev Server',
+      pendingLocalRestore: true,
+    });
+
+    useTerminalStore.getState().reconnectSession('local-1', {
+      sessionId: 'live-local-1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+      ptyInfo: { transportKind: 'localPty', localProfile: 'shellSpanBash' },
+    });
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      sessionId: 'live-local-1',
+      localProfile: 'shellSpanBash',
+      pendingLocalRestore: true,
+      status: 'connecting',
+    });
+
+    useTerminalStore.getState().setStatus('live-local-1', { sessionId: 'live-local-1', status: 'connected' });
+    expect(useTerminalStore.getState().sessions[0]?.pendingLocalRestore).toBeUndefined();
+
+    useTerminalStore.getState().setStatus('local-2', { sessionId: 'local-2', status: 'error', message: 'spawn failed' });
+    expect(useTerminalStore.getState().sessions[1]?.pendingLocalRestore).toBeUndefined();
+    expect(useTerminalStore.getState().sessions[1]?.status).toBe('error');
+
+    // Immediate exit before connected must also clear pendingLocalRestore and reconnecting.
+    useTerminalStore.setState({ sessions: [], activeSessionId: null });
+    useTerminalStore.getState().addRestoredSessions([{
+      sessionId: 'local-early-exit',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+    }]);
+    useTerminalStore.getState().reconnectSession('local-early-exit', {
+      sessionId: 'live-early-exit',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'alice',
+    });
+    useTerminalStore.getState().setClosed('live-early-exit', {
+      sessionId: 'live-early-exit',
+      reasonKind: 'transport_disconnect',
+      retryable: true,
+    });
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      sessionId: 'live-early-exit',
+      status: 'disconnected',
+      reconnecting: false,
+      pendingLocalRestore: undefined,
+    });
+  });
+
   it('inserts a duplicated session after the source tab', () => {
     const store = useTerminalStore.getState();
     store.addSession({ sessionId: 's1', title: 'A', host: 'h', port: 22, username: 'u' }, 'p1');

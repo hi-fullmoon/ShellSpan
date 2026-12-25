@@ -58,6 +58,10 @@ function reconnectInitialDirectory(
   return dir;
 }
 
+function isInvalidWorkingDirectoryError(error: unknown): boolean {
+  return /working directory must be an existing absolute directory/i.test(getErrorMessage(error));
+}
+
 function hasSilentReconnectCredentials(profile: ConnectionProfile): boolean {
   if (profile.authMethod === 'password' && !profile.password) return false;
   if (profile.authMethod === 'keyboardInteractive') return false;
@@ -185,13 +189,29 @@ export function useReconnectSession(): (
       if (!session.profileId) {
         const predecessorConnected = (): boolean => useTerminalStore.getState().sessions
           .some((item) => item.sessionId === sessionId && item.status === 'connected');
+        const restoringLocal = Boolean(session.pendingLocalRestore);
         setReconnecting(sessionId, true);
         logger.info(`Reconnecting local session ${sessionId}`);
         try {
-          const localProfile = session.ptyInfo?.localProfile;
-          const summary = localProfile
-            ? await invokeCreateLocalSession(cols, rows, replacesSessionId, undefined, localProfile)
-            : await invokeCreateLocalSession(cols, rows, replacesSessionId);
+          const localProfile = session.ptyInfo?.localProfile ?? session.localProfile;
+          const createLocal = (directory?: string): Promise<SessionSummary> => (
+            localProfile || directory
+              ? invokeCreateLocalSession(cols, rows, replacesSessionId, undefined, localProfile, directory)
+              : invokeCreateLocalSession(cols, rows, replacesSessionId)
+          );
+          let summary: SessionSummary;
+          try {
+            summary = await createLocal(initialDirectory);
+          } catch (error) {
+            if (!initialDirectory || !isInvalidWorkingDirectoryError(error)) {
+              throw error;
+            }
+            logger.warn(
+              `Saved working directory for local session ${sessionId} is unavailable; falling back to default directory`,
+              error,
+            );
+            summary = await createLocal(undefined);
+          }
 
           if (isSessionClosing(sessionId) || !useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) {
             logger.info(`Discarding replacement local session ${summary.sessionId}; source ${sessionId} was closed`);
@@ -203,9 +223,11 @@ export function useReconnectSession(): (
           terminalRegistry.rebindSession(sessionId, summary.sessionId, summary.ptyInfo, options);
           reconnectSession(sessionId, summary);
           logger.info(`Reconnected local session ${sessionId} as session ${summary.sessionId}`);
-          invokeCloseSession(sessionId).catch((error) => {
-            logger.warn(`Failed to close replaced session ${sessionId}`, error);
-          });
+          if (!restoringLocal) {
+            invokeCloseSession(sessionId).catch((error) => {
+              logger.warn(`Failed to close replaced session ${sessionId}`, error);
+            });
+          }
         } catch (error) {
           logger.error(`Failed to reconnect local session ${sessionId}`, error);
           const message = getToastErrorMessage(error);

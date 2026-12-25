@@ -28,6 +28,7 @@ function isEligibleForResumeReconnect(session: TerminalSession | undefined): ses
   return Boolean(
     session
     && !session.pendingConnection
+    && !session.pendingLocalRestore
     && !session.reconnecting
     && !session.readOnly
     && !session.nativeRecoveryRequired
@@ -143,10 +144,11 @@ export const TerminalControllerLayer: React.FC = () => {
             (currentSessionId, automatic) => reconnectSessionRef.current(currentSessionId, automatic),
             session.ptyInfo,
           );
-          // Restored workspace sessions start disconnected and have no backend
+          // Restored remote workspace sessions start disconnected and have no backend
           // process, so the closed-event hint never fires for them; show it up
-          // front so the pane isn't blank.
-          if (session.status === 'disconnected') {
+          // front so the pane isn't blank. Restored local sessions auto-start on
+          // first visible render and stay clean unless launch fails.
+          if (session.status === 'disconnected' && !session.pendingLocalRestore) {
             controller.writeDisconnectedHint();
           }
         }
