@@ -2753,6 +2753,24 @@ export function AgentWorkspaceSidebar({
                         </Tooltip>
                       </div>
 
+                      {!projectGroups.general.visible && unpinnedProjects.length === 0 && pinnedProjects.length === 0 && (
+                        <button
+                          type="button"
+                          data-slot="agent-workspace-projects-empty-action"
+                          disabled={!folderPickerAvailable || pickingFolder}
+                          onClick={() => void handleAddProject()}
+                          className={cn(
+                            'flex h-7 w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg pr-2 pl-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none',
+                            pickingFolder && 'opacity-50',
+                          )}
+                        >
+                          <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">
+                            {t('agentWorkspace.sidebar.noProjects')}
+                          </span>
+                        </button>
+                      )}
+
                       {/* General / Ungrouped sessions (shown on demand) */}
                       {projectGroups.general.visible && (() => {
                         const effectiveGeneralCollapsed = isFilteringGroups

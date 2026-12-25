@@ -526,6 +526,7 @@ export default {
   'agentWorkspace.sidebar.copyPathDone': '已复制项目路径',
   'agentWorkspace.sidebar.revealProject': '在文件管理器中显示',
   'agentWorkspace.sidebar.projectsTitle': '项目',
+  'agentWorkspace.sidebar.noProjects': '暂无本地项目',
   'agentWorkspace.sidebar.projectActions': '项目「{name}」更多操作',
   'agentWorkspace.sidebar.pinProject': '置顶项目',
   'agentWorkspace.sidebar.unpinProject': '取消置顶',

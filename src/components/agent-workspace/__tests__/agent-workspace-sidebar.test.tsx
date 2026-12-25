@@ -1457,6 +1457,40 @@ describe('AgentWorkspaceSidebar', () => {
     expect(screen.getByText('clean-repo')).toBeVisible();
   });
 
+  it('shows an actionable empty projects hint only when both projects and general sessions are absent', async () => {
+    const user = userEvent.setup();
+    const onPickFolder = vi.fn(async () => '/Users/dev/new-repo');
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge()}
+          terminalBridge={makeBridge()}
+          onPickFolder={onPickFolder}
+        />
+      </TooltipProvider>,
+    );
+
+    const projectsSection = document.querySelector('[data-slot="agent-workspace-projects-section"]') as HTMLElement;
+    expect(projectsSection).not.toBeNull();
+    const emptyProjectAction = projectsSection.querySelector<HTMLButtonElement>('[data-slot="agent-workspace-projects-empty-action"]');
+    expect(emptyProjectAction).not.toBeNull();
+    expect(emptyProjectAction).toHaveTextContent(t('agentWorkspace.sidebar.noProjects'));
+    expect(emptyProjectAction).toHaveClass('h-7', 'gap-1');
+    expect(emptyProjectAction).toBeEnabled();
+
+    await user.click(emptyProjectAction!);
+    await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('new-repo')).toBeVisible();
+    expect(projectsSection.querySelector('[data-slot="agent-workspace-projects-empty-action"]')).toBeNull();
+
+    // Pinning the only project moves it to Pinned without showing a false "No local projects" hint.
+    act(() => {
+      useWorkbenchWorkspaceStore.getState().togglePinProject('/Users/dev/new-repo');
+    });
+    expect(projectsSection.querySelector('[data-slot="agent-workspace-projects-empty-action"]')).toBeNull();
+  });
+
   it('renders session status dots at an even integer size centered inside the 14px status slot', () => {
     const projectBridge = makeBridge({
       sessions: [

@@ -526,6 +526,7 @@ export default {
   'agentWorkspace.sidebar.copyPathDone': 'Project path copied',
   'agentWorkspace.sidebar.revealProject': 'Reveal in file manager',
   'agentWorkspace.sidebar.projectsTitle': 'Projects',
+  'agentWorkspace.sidebar.noProjects': 'No local projects',
   'agentWorkspace.sidebar.projectActions': 'Actions for {name}',
   'agentWorkspace.sidebar.pinProject': 'Pin project',
   'agentWorkspace.sidebar.unpinProject': 'Unpin project',
