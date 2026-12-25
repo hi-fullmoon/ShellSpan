@@ -10,7 +10,7 @@ use super::{
 };
 
 pub(crate) const READ_TOOL_RESULT: &str = "read_tool_result";
-pub(crate) const READ_TOOL_RESULT_PAGE_BYTES: usize = 8192;
+pub(crate) const READ_TOOL_RESULT_PAGE_BYTES: usize = 32 * 1024;
 
 static ARTIFACT_REFERENCES: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?-u:\b)artifact-[0-9a-f]{32}(?-u:\b)")

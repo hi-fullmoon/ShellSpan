@@ -73,6 +73,13 @@ export function isHiddenApprovalMarker(node: AiConversationNode): boolean {
   return Boolean(node.automatic || isAutomaticApprovalReason(node.reason));
 }
 
+export function isHiddenContextInjection(node: AiConversationNode): boolean {
+  if (node.kind !== 'contextInjection') return false;
+  return node.provenance.kind === 'runtime'
+    || node.provenance.kind === 'agent-instructions'
+    || node.provenance.kind === 'skill-catalog';
+}
+
 export function isHiddenTurnProcessTool(
   node: AiConversationNode,
   siblings?: readonly AiTurnProcessChildNode[],
@@ -94,6 +101,65 @@ export function isGroupableReadOnlyTool(node: AiConversationNode): node is AiCon
   return variant === 'read' || variant === 'search';
 }
 
+function mergeReasoningNodes(
+  nodes: readonly AiConversationNodeOf<'reasoning'>[],
+): AiConversationNodeOf<'reasoning'> {
+  if (nodes.length === 1) return nodes[0];
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  let content = '';
+  for (const item of nodes) {
+    if (!item.content) continue;
+    if (!content) {
+      content = item.content;
+    } else {
+      const trimmedPrev = content.trimEnd();
+      const trimmedNext = item.content.trimStart();
+      if (!trimmedPrev) {
+        content = item.content;
+      } else if (trimmedNext) {
+        content = `${trimmedPrev}\n\n${trimmedNext}`;
+      }
+    }
+  }
+
+  let priorDurationMs = 0;
+  for (let index = 0; index < nodes.length - 1; index += 1) {
+    const duration = nodes[index].durationMs;
+    if (typeof duration === 'number') priorDurationMs += duration;
+  }
+
+  let durationMs: number | null;
+  let startedAtUnixMs = first.startedAtUnixMs;
+  if (last.state === 'streaming') {
+    durationMs = null;
+    if (typeof last.startedAtUnixMs === 'number') {
+      startedAtUnixMs = last.startedAtUnixMs - priorDurationMs;
+    }
+  } else {
+    let totalDurationMs = 0;
+    let hasDuration = false;
+    for (const item of nodes) {
+      if (typeof item.durationMs === 'number') {
+        totalDurationMs += item.durationMs;
+        hasDuration = true;
+      }
+    }
+    durationMs = hasDuration ? totalDurationMs : null;
+  }
+
+  return {
+    ...first,
+    lastSeq: last.lastSeq,
+    requestId: last.requestId,
+    summary: first.summary || last.summary,
+    content,
+    state: last.state,
+    startedAtUnixMs,
+    durationMs,
+  };
+}
+
 const groupedChildrenCache = new WeakMap<readonly AiTurnProcessChildNode[], AiGroupedTurnProcessEntry[]>();
 const processChildKeysCache = new WeakMap<readonly AiGroupedTurnProcessEntry[], readonly string[]>();
 
@@ -103,26 +169,44 @@ export function groupTurnProcessChildren(
   const cached = groupedChildrenCache.get(children);
   if (cached) return cached;
   const entries: AiGroupedTurnProcessEntry[] = [];
-  let run: AiConversationNodeOf<'tool'>[] = [];
-  const flushRun = (): void => {
-    if (run.length === 0) return;
-    if (run.length >= 2) {
-      entries.push({ node: run[0], groupedTools: run });
+  let toolRun: AiConversationNodeOf<'tool'>[] = [];
+  let reasoningRun: AiConversationNodeOf<'reasoning'>[] = [];
+  const flushToolRun = (): void => {
+    if (toolRun.length === 0) return;
+    if (toolRun.length >= 2) {
+      entries.push({ node: toolRun[0], groupedTools: toolRun });
     } else {
-      entries.push({ node: run[0] });
+      entries.push({ node: toolRun[0] });
     }
-    run = [];
+    toolRun = [];
+  };
+  const flushReasoningRun = (): void => {
+    if (reasoningRun.length === 0) return;
+    entries.push({ node: mergeReasoningNodes(reasoningRun) });
+    reasoningRun = [];
   };
   for (const child of children) {
-    if (isHiddenTurnProcessTool(child, children) || isHiddenApprovalMarker(child)) continue;
-    if (isGroupableReadOnlyTool(child)) {
-      run.push(child);
+    if (
+      isHiddenTurnProcessTool(child, children)
+      || isHiddenApprovalMarker(child)
+      || isHiddenContextInjection(child)
+    ) {
+      continue;
+    }
+    if (child.kind === 'reasoning') {
+      flushToolRun();
+      reasoningRun.push(child);
+    } else if (isGroupableReadOnlyTool(child)) {
+      flushReasoningRun();
+      toolRun.push(child);
     } else {
-      flushRun();
+      flushReasoningRun();
+      flushToolRun();
       entries.push({ node: child });
     }
   }
-  flushRun();
+  flushReasoningRun();
+  flushToolRun();
   groupedChildrenCache.set(children, entries);
   return entries;
 }

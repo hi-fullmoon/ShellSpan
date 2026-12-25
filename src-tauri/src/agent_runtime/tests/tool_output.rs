@@ -516,7 +516,7 @@ fn stored_repository_output(
     sessions: &AgentSessionStore,
     artifacts: &AgentArtifactStore,
 ) -> (AgentArtifactMetadata, String) {
-    let original = json!({"source":include_str!("../../../../AGENTS.md")});
+    let original = json!({"source":include_str!("../../../../AGENTS.md").repeat(3)});
     let metadata = artifacts
         .store_json(
             "source",
@@ -533,13 +533,14 @@ fn stored_repository_output(
 fn tool_result_pages_default_and_cap_sizes_without_losing_bytes() {
     let (_root, sessions, artifacts) = stores();
     let (metadata, original) = stored_repository_output(&sessions, &artifacts);
-    assert!(original.len() > 2048);
+    assert!(original.len() > READ_TOOL_RESULT_PAGE_BYTES);
     for requested in [
         None,
         Some(17),
         Some(2048),
         Some(8192),
-        Some(8193),
+        Some(32768),
+        Some(32769),
         Some(usize::MAX),
     ] {
         let applied = requested

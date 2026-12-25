@@ -91,7 +91,7 @@ pub(crate) fn override_native_approval_ttl_for_test(
         previous,
     }
 }
-const MAX_INLINE_TOOL_DATA_BYTES: usize = 8 * 1024;
+const MAX_INLINE_TOOL_DATA_BYTES: usize = 32 * 1024;
 const DEFAULT_PARALLEL_TOOL_CALLS: usize = 4;
 const MAX_PARALLEL_TOOL_CALLS: usize = 16;
 const EPHEMERAL_INPUT_RECOVERY_REQUIRED: &str = "ephemeralInputRecoveryRequired: repeated historical input was rejected before execution. Automatic retries stopped; provide the intended command or clarify the task to continue.";
@@ -5158,7 +5158,7 @@ mod ephemeral_terminal_result_tests {
                 subagent: None,
             })
             .unwrap();
-        let large_text = "\"vimrc line\"\n".repeat(900);
+        let large_text = "\"vimrc line\"\n".repeat(3000);
         let stored = artifacts
             .store_json(
                 "result-read-inline",

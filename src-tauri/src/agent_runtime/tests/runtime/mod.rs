@@ -289,7 +289,7 @@ impl NativeToolRuntime for RecordingNativeRuntime {
             summary: format!("{native_name} completed"),
             data: Some(if call_id == "call-large" {
                 json!({
-                    "stdout": "x".repeat(12 * 1024),
+                    "stdout": "x".repeat(36 * 1024),
                     "authorization": "Bearer top-secret-native-value"
                 })
             } else {

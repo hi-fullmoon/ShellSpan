@@ -133,7 +133,7 @@ mod scheduler_tests {
                 },
                 summary: format!("completed {id}"),
                 data: Some(
-                    json!({"output": if id == "large" { "x".repeat(12000) } else { id.clone() },
+                    json!({"output": if id == "large" { "x".repeat(36 * 1024) } else { id.clone() },
                     "secret": "top-secret-native-value"}),
                 ),
                 duration_ms: None,

@@ -42,8 +42,32 @@ function toolNode(
   };
 }
 
+function reasoningNode(
+  id: string,
+  overrides: Partial<AiConversationNodeOf<'reasoning'>> = {},
+): AiConversationNodeOf<'reasoning'> {
+  return {
+    kind: 'reasoning',
+    key: `reasoning:turn-1:${id}`,
+    sourceKind: 'agent',
+    sessionId: 'sess-group',
+    turnId: 'turn-1',
+    stepId: id,
+    firstSeq: 1,
+    lastSeq: 2,
+    timestamp: '2026-11-22T12:00:00.000Z',
+    requestId: `req-${id}`,
+    summary: `Thought ${id}`,
+    content: `Thought ${id}`,
+    state: 'completed',
+    startedAtUnixMs: 1_700_000_000_000,
+    durationMs: 1000,
+    ...overrides,
+  };
+}
+
 function turnProcessNode(
-  children: readonly AiConversationNodeOf<'tool'>[],
+  children: readonly AiConversationNodeOf<'turnProcess'>['children'][number][],
   overrides: Partial<AiConversationNodeOf<'turnProcess'>> = {},
 ): AiConversationNodeOf<'turnProcess'> {
   return {
@@ -287,5 +311,135 @@ describe('consecutive read-only tool grouping', () => {
 
     const entries = groupTurnProcessChildren([skillTool, skillContext, failedSkillTool]);
     expect(entries.map((entry) => entry.node.key)).toEqual(['ctx:skill:1', 'tool:call-skill-2']);
+  });
+
+  it('merges adjacent reasoning rows separated only by hidden internal tools or runtime context', () => {
+    const readFile = toolNode('read-1', 'read_file', { firstSeq: 1, lastSeq: 2 });
+    const thought1 = reasoningNode('step-1', {
+      firstSeq: 3,
+      lastSeq: 4,
+      summary: 'Read artifact first.',
+      content: 'Read artifact first.\n',
+      durationMs: 1000,
+    });
+    const hiddenRead = toolNode('rtr-1', 'read_tool_result', {
+      firstSeq: 5,
+      lastSeq: 6,
+      input: { artifactId: `artifact-${'a'.repeat(32)}`, offset: 0 },
+      output: { artifactRef: `artifact-${'a'.repeat(32)}`, untrustedExcerpt: 'page 1' },
+    });
+    const hiddenRuntimeContext: AiConversationNodeOf<'contextInjection'> = {
+      kind: 'contextInjection',
+      key: 'ctx:runtime:1',
+      sourceKind: 'agent',
+      sessionId: 'sess-group',
+      turnId: 'turn-1',
+      stepId: 'step-2',
+      firstSeq: 7,
+      lastSeq: 7,
+      timestamp: '2026-11-22T12:00:02.000Z',
+      messageId: 'msg-runtime-1',
+      provenance: { kind: 'runtime', label: 'Runtime context', producerId: 'runtime', metadata: {} },
+      content: 'runtime snapshot',
+    };
+    const thought2 = reasoningNode('step-2', {
+      firstSeq: 8,
+      lastSeq: 9,
+      summary: 'Continue reading remaining artifact.',
+      content: 'Continue reading remaining artifact.',
+      durationMs: 900,
+    });
+    const failedRead = toolNode('rtr-fail', 'read_tool_result', {
+      firstSeq: 10,
+      lastSeq: 11,
+      state: 'failed',
+      summary: 'Artifact not found',
+      error: 'Artifact not found',
+      output: 'Artifact not found',
+    });
+    const thought3 = reasoningNode('step-3', {
+      firstSeq: 12,
+      lastSeq: 13,
+      summary: 'Handle missing artifact.',
+      content: 'Handle missing artifact.',
+      durationMs: 500,
+    });
+
+    const entries = groupTurnProcessChildren([
+      readFile,
+      thought1,
+      hiddenRead,
+      hiddenRuntimeContext,
+      thought2,
+      failedRead,
+      thought3,
+    ]);
+    expect(entries.map((entry) => entry.node.key)).toEqual([
+      'tool:read-1',
+      'reasoning:turn-1:step-1',
+      'tool:rtr-fail',
+      'reasoning:turn-1:step-3',
+    ]);
+
+    const merged = entries[1].node;
+    expect(merged.kind).toBe('reasoning');
+    if (merged.kind === 'reasoning') {
+      expect(merged.lastSeq).toBe(9);
+      expect(merged.durationMs).toBe(1900);
+      expect(merged.content).toBe('Read artifact first.\n\nContinue reading remaining artifact.');
+      expect(merged.state).toBe('completed');
+    }
+
+    const process = turnProcessNode([readFile, thought1, hiddenRead, thought2], {
+      sessionId: 'sess-group:merged-reasoning',
+      status: 'running',
+    });
+    const { container } = render(
+      <AiConversation nodes={[process]} status="running" throughSeq={10} />,
+    );
+    const reasoningRows = container.querySelectorAll('.ai-reasoning-row');
+    expect(reasoningRows).toHaveLength(1);
+    expect(reasoningRows[0].querySelector('[data-ai-reasoning-duration]')).toHaveTextContent('1.9s');
+
+    fireEvent.click(reasoningRows[0].querySelector('button')!);
+    expect(reasoningRows[0].textContent).toContain('Read artifact first.');
+    expect(reasoningRows[0].textContent).toContain('Continue reading remaining artifact.');
+  });
+
+  it('continues elapsed timer seamlessly when a streaming reasoning step follows a hidden internal tool', () => {
+    const completed = reasoningNode('step-1', {
+      firstSeq: 1,
+      lastSeq: 2,
+      content: 'First thought',
+      state: 'completed',
+      startedAtUnixMs: 10_000,
+      durationMs: 1000,
+    });
+    const hiddenRead = toolNode('rtr-1', 'read_tool_result', {
+      firstSeq: 3,
+      lastSeq: 4,
+      input: { artifactId: `artifact-${'b'.repeat(32)}`, offset: 0 },
+      output: { artifactRef: `artifact-${'b'.repeat(32)}`, untrustedExcerpt: 'page 1' },
+    });
+    const streaming = reasoningNode('step-2', {
+      firstSeq: 5,
+      lastSeq: 6,
+      content: 'Second thought streaming',
+      state: 'streaming',
+      startedAtUnixMs: 12_500,
+      durationMs: null,
+    });
+
+    const entries = groupTurnProcessChildren([completed, hiddenRead, streaming]);
+    expect(entries).toHaveLength(1);
+    const merged = entries[0].node;
+    expect(merged.kind).toBe('reasoning');
+    if (merged.kind === 'reasoning') {
+      expect(merged.key).toBe('reasoning:turn-1:step-1');
+      expect(merged.state).toBe('streaming');
+      expect(merged.durationMs).toBeNull();
+      expect(merged.startedAtUnixMs).toBe(11_500);
+      expect(merged.content).toBe('First thought\n\nSecond thought streaming');
+    }
   });
 });
