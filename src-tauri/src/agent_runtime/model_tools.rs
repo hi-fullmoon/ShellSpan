@@ -114,37 +114,37 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_NAVIGATE_TOOL.into(),
-            description: "Navigate ShellSpan UI: section(section), workbenchTab(workbenchTab: connections/portForwards/knownHosts/keychain/monitor/logs), settings(settingsSection?), terminal(terminalSessionId), sftpPath(profileId, path), hostTool(profileId, hostTool: overview/portForward/agentSecurity), or agentSession(agentSessionId). Root only; exits Agent Workspace when needed.".into(),
+            description: "Navigate ShellSpan UI: section(section), workbenchTab(workbenchTab), settings(settingsSection?), terminal(terminalSessionId), sftpPath(profileId, path), hostTool(profileId, hostTool), or agentSession(agentSessionId). Root only; exits Agent Workspace when needed.".into(),
             input_schema: super::app_actions::navigate_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_PROPOSE_ACTION_TOOL.into(),
-            description: "Open a secret-free draft/confirmation form for user review: connectionProfile (new unsaved SSH profile only; draft.host required), portForward (draft.profileId, name, kind, localPort, plus remotePort for local/remote), or aiProviderRoute (draft.preset to add a provider or draft.routeId to edit endpoints). Never edit existing SSH profiles, security/sandbox settings, or include secrets. Root only.".into(),
+            description: "Open a secret-free draft/confirmation form for user review: connectionProfile (new unsaved SSH profile only; draft.host), portForward (profileId, name, kind, localPort, +remotePort unless dynamic), or aiProviderRoute (preset or routeId). Never edit existing SSH profiles, security/sandbox settings, or include secrets. Root only.".into(),
             input_schema: super::app_actions::propose_action_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_CONFIGURE_AI_TOOL.into(),
-            description: "Directly update non-secret AI model configuration without a confirmation modal: updateCatalog(profile, defaultModel|models) / resetCatalog() (writes ~/.shellspan/models.json), updateRouteModel(routeId, modelId, +>=1 property), setDefaultModel(routeId, modelId, scope?, reasoningEffort? — both routeId and modelId are required even when scope='global'; use modelId, not defaultModel), or switchSessionModel(routeId, modelId, reasoningEffort?). Never accepts API keys or baseUrl. Root only; blocked in Plan mode.".into(),
+            description: "Directly update non-secret AI model configuration without a confirmation modal: updateCatalog(profile, defaultModel|models) / resetCatalog() (writes ~/.shellspan/models.json), updateRouteModel(routeId, modelId, +property), setDefaultModel(routeId, modelId, scope? — both required even for global; use modelId, not defaultModel), or switchSessionModel(routeId, modelId, reasoningEffort?). Never accepts API keys or baseUrl. Root only; blocked in Plan mode.".into(),
             input_schema: super::app_actions::configure_ai_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_TERMINAL_TOOL.into(),
-            description: "Open a saved SSH profile (openProfile: profileId, initialDirectory?; standard auth/host-key flow), open a local terminal (openLocal), or focus an existing terminal (focus: terminalSessionId). Root only.".into(),
+            description: "Open a saved SSH profile (openProfile: profileId; standard auth/host-key flow), open a local terminal (openLocal), or focus an existing terminal (focus: terminalSessionId). Root only.".into(),
             input_schema: super::app_actions::terminal_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_SESSION_TOOL.into(),
-            description: "Create/coordinate peer root AI sessions: create(title?, prompt?, profileId?, terminalSessionId?, autoStart?, focusNewSession?), open(targetSessionId), sendPrompt(targetSessionId, prompt), status(targetSessionId|targetSessionIds), wait(targetSessionId|targetSessionIds, waitMode?, timeoutMs?), readResult(targetSessionId, maxResultBytes?), stop(targetSessionId). Keeps current view unless focusNewSession=true. Root only; max 3/turn; no recursive orchestration.".into(),
+            description: "Create/coordinate peer root AI sessions: create(title?, prompt?, profileId?, terminalSessionId?), open/readResult/stop(targetSessionId), sendPrompt(targetSessionId, prompt), status/wait(targetSessionId|targetSessionIds). Keeps current view unless focusNewSession=true. Root only; max 3/turn; no recursive orchestration.".into(),
             input_schema: super::app_actions::session_schema(),
         },
         ModelToolDefinition {
             name: super::memory::RECORD_HOST_FACTS_TOOL.into(),
-            description: "Record/remove concise secret-free facts for this saved SSH host (action='upsert' requires value; action='remove' deletes auto-recorded facts); never overwrites user-pinned entries. Root only.".into(),
+            description: "Record/remove concise secret-free facts for this saved SSH host (upsert needs value; remove deletes auto fact); never overwrites user-pinned entries. Root only.".into(),
             input_schema: super::memory::record_host_facts_schema(),
         },
         ModelToolDefinition {
             name: super::memory::PROPOSE_MEMORY_TOOL.into(),
-            description: "Queue a non-blocking user/host memory proposal for confirmation without pausing: create(content), update(targetMemoryId, content), delete(targetMemoryId); never include secrets. Root only.".into(),
+            description: "Queue a non-blocking user/host memory proposal without pausing: create(content), update(targetMemoryId, content), delete(targetMemoryId); never include secrets. Root only.".into(),
             input_schema: super::memory::propose_memory_schema(),
         },
         ModelToolDefinition {

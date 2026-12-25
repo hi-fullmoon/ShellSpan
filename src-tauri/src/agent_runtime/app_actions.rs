@@ -117,45 +117,28 @@ pub(crate) fn navigate_schema() -> Value {
         "properties": {
             "target": {
                 "type": "string",
-                "enum": ["section", "workbenchTab", "settings", "terminal", "sftpPath", "hostTool", "agentSession"],
-                "description": "Navigation destination kind. Each target requires its corresponding target-specific field(s)."
+                "enum": ["section", "workbenchTab", "settings", "terminal", "sftpPath", "hostTool", "agentSession"]
             },
             "section": {
                 "type": "string",
-                "enum": ["workbench", "terminal", "sftp"],
-                "description": "Required when target='section'."
+                "enum": ["workbench", "terminal", "sftp"]
             },
             "workbenchTab": {
                 "type": "string",
-                "enum": ["connections", "portForwards", "knownHosts", "keychain", "monitor", "logs"],
-                "description": "Required when target='workbenchTab'; optional sub-tab when target='section' and section='workbench'."
+                "enum": ["connections", "portForwards", "knownHosts", "keychain", "monitor", "logs"]
             },
             "settingsSection": {
                 "type": "string",
-                "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "storage", "shortcuts", "experimental", "feedback"],
-                "description": "Optional when target='settings' (defaults to 'general')."
+                "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "storage", "shortcuts", "experimental", "feedback"]
             },
-            "terminalSessionId": {
-                "type": "string",
-                "description": "Required when target='terminal'."
-            },
-            "profileId": {
-                "type": "string",
-                "description": "Required when target='sftpPath' or target='hostTool'."
-            },
-            "path": {
-                "type": "string",
-                "description": "Required when target='sftpPath'."
-            },
+            "terminalSessionId": { "type": "string" },
+            "profileId": { "type": "string", "description": "For sftpPath/hostTool." },
+            "path": { "type": "string", "description": "For sftpPath." },
             "hostTool": {
                 "type": "string",
-                "enum": ["overview", "portForward", "agentSecurity"],
-                "description": "Required when target='hostTool'."
+                "enum": ["overview", "portForward", "agentSecurity"]
             },
-            "agentSessionId": {
-                "type": "string",
-                "description": "Required when target='agentSession'."
-            }
+            "agentSessionId": { "type": "string" }
         }
     })
 }
@@ -199,12 +182,12 @@ pub(crate) fn propose_action_schema() -> Value {
         "additionalProperties": false,
         "required": ["profileId", "name", "kind", "localPort"],
         "properties": {
-            "profileId": { "type": "string", "description": "Target saved SSH profile ID." },
-            "name": { "type": "string", "description": "Display name for the port forward rule." },
+            "profileId": { "type": "string" },
+            "name": { "type": "string" },
             "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
-            "localPort": { "type": "integer", "description": "Local bind port (1..=65535)." },
-            "remoteHost": { "type": "string", "description": "Optional when kind='local' or 'remote' (defaults to 127.0.0.1; must be loopback for 'remote'); omit for 'dynamic'." },
-            "remotePort": { "type": "integer", "description": "Required when kind='local' or 'remote' (1..=65535); omit when kind='dynamic'." },
+            "localPort": { "type": "integer" },
+            "remoteHost": { "type": "string" },
+            "remotePort": { "type": "integer", "description": "Required for local/remote; omit for dynamic." },
             "autoStart": { "type": "boolean" }
         }
     });
@@ -216,8 +199,8 @@ pub(crate) fn propose_action_schema() -> Value {
             { "required": ["routeId"] }
         ],
         "properties": {
-            "routeId": { "type": "string", "description": "Existing route ID to edit (provide routeId or preset)." },
-            "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS, "description": "Provider preset to add (provide preset or routeId)." },
+            "routeId": { "type": "string" },
+            "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
             "name": { "type": "string" },
             "baseUrl": { "type": "string" },
             "model": { "type": "string" },
@@ -228,20 +211,20 @@ pub(crate) fn propose_action_schema() -> Value {
     // per-kind field constraints and enums are enforced by the oneOf branches and runtime validator.
     let draft_properties = json!({
         "name": { "type": "string" },
-        "host": { "type": "string", "description": "Required for connectionProfile." },
+        "host": { "type": "string" },
         "port": { "type": "integer" },
         "username": { "type": "string" },
         "group": { "type": "string" },
         "tags": { "type": "array", "items": { "type": "string" } },
         "notes": { "type": "string" },
-        "profileId": { "type": "string", "description": "Required for portForward." },
-        "kind": { "type": "string", "description": "Required for portForward ('local' | 'remote' | 'dynamic')." },
-        "localPort": { "type": "integer", "description": "Required for portForward (1..=65535)." },
-        "remoteHost": { "type": "string", "description": "Optional for local/remote portForward (defaults to 127.0.0.1; loopback only for remote)." },
-        "remotePort": { "type": "integer", "description": "Required for portForward when kind='local' or 'remote'; omit for 'dynamic'." },
+        "profileId": { "type": "string" },
+        "kind": { "type": "string" },
+        "localPort": { "type": "integer" },
+        "remoteHost": { "type": "string" },
+        "remotePort": { "type": "integer" },
         "autoStart": { "type": "boolean" },
-        "routeId": { "type": "string", "description": "For aiProviderRoute: existing route ID to edit (provide routeId or preset)." },
-        "preset": { "type": "string", "description": "For aiProviderRoute: provider preset to add (provide preset or routeId)." },
+        "routeId": { "type": "string" },
+        "preset": { "type": "string" },
         "baseUrl": { "type": "string" },
         "model": { "type": "string" },
         "models": { "type": "array", "items": { "type": "object" } }
@@ -273,7 +256,6 @@ pub(crate) fn propose_action_schema() -> Value {
 pub(crate) fn configure_ai_schema() -> Value {
     let catalog_models_schema = json!({
         "type": "array",
-        "description": "Only for action='updateCatalog'. Model overrides to write into ~/.shellspan/models.json.",
         "items": {
             "type": "object",
             "additionalProperties": false,
@@ -302,62 +284,34 @@ pub(crate) fn configure_ai_schema() -> Value {
                     "updateRouteModel",
                     "setDefaultModel",
                     "switchSessionModel"
-                ],
-                "description": "Operation to perform: updateCatalog(profile, defaultModel|models), resetCatalog(), updateRouteModel(routeId, modelId, +>=1 property), setDefaultModel(routeId, modelId, scope?, reasoningEffort?), or switchSessionModel(routeId, modelId, reasoningEffort?)."
+                ]
             },
             "profile": {
                 "type": "string",
                 "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES,
-                "description": "Required when action='updateCatalog'."
+                "description": "For updateCatalog."
             },
             "defaultModel": {
                 "type": "string",
-                "description": "Only for action='updateCatalog' (sets catalog default model for profile). Never use for setDefaultModel; use 'modelId' instead."
+                "description": "updateCatalog only; use modelId for setDefaultModel."
             },
             "models": catalog_models_schema,
             "routeId": {
                 "type": "string",
-                "description": "Required for action='updateRouteModel', 'setDefaultModel' (including scope='global'), and 'switchSessionModel'."
+                "description": "Required for updateRouteModel/setDefaultModel(even global)/switchSessionModel."
             },
             "modelId": {
                 "type": "string",
-                "description": "Required for action='updateRouteModel', 'setDefaultModel', and 'switchSessionModel'."
+                "description": "Required for updateRouteModel/setDefaultModel/switchSessionModel."
             },
-            "reasoningEffort": {
-                "type": "string",
-                "description": "Optional for action='setDefaultModel' or 'switchSessionModel'."
-            },
-            "scope": {
-                "type": "string",
-                "enum": ["global", "route"],
-                "description": "Optional for action='setDefaultModel' (defaults to 'global'). Both 'global' and 'route' require 'routeId' and 'modelId'."
-            },
-            "displayName": {
-                "type": "string",
-                "description": "Optional model property for action='updateRouteModel'."
-            },
-            "contextWindow": {
-                "type": "integer",
-                "description": "Optional model property for action='updateRouteModel'."
-            },
-            "maxOutputTokens": {
-                "type": "integer",
-                "description": "Optional model property for action='updateRouteModel'."
-            },
-            "requestOutputTokens": {
-                "type": "integer",
-                "description": "Optional model property for action='updateRouteModel'."
-            },
-            "toolCalling": {
-                "type": "string",
-                "enum": ["supported", "unsupported", "unknown"],
-                "description": "Optional model property for action='updateRouteModel'."
-            },
-            "imageInput": {
-                "type": "string",
-                "enum": ["supported", "unsupported", "unknown"],
-                "description": "Optional model property for action='updateRouteModel'."
-            }
+            "reasoningEffort": { "type": "string" },
+            "scope": { "type": "string", "enum": ["global", "route"] },
+            "displayName": { "type": "string" },
+            "contextWindow": { "type": "integer" },
+            "maxOutputTokens": { "type": "integer" },
+            "requestOutputTokens": { "type": "integer" },
+            "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
+            "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
         }
     })
 }
@@ -370,25 +324,12 @@ pub(crate) fn terminal_schema() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["openProfile", "openLocal", "focus"],
-                "description": "Terminal action: openProfile(profileId, initialDirectory?), openLocal(), or focus(terminalSessionId)."
+                "enum": ["openProfile", "openLocal", "focus"]
             },
-            "profileId": {
-                "type": "string",
-                "description": "Required when action='openProfile'."
-            },
-            "terminalSessionId": {
-                "type": "string",
-                "description": "Required when action='focus'."
-            },
-            "initialDirectory": {
-                "type": "string",
-                "description": "Optional initial working directory when action='openProfile'."
-            },
-            "explanation": {
-                "type": "string",
-                "description": "Short human-readable explanation for this terminal action."
-            }
+            "profileId": { "type": "string", "description": "For openProfile." },
+            "terminalSessionId": { "type": "string", "description": "For focus." },
+            "initialDirectory": { "type": "string" },
+            "explanation": { "type": "string" }
         }
     })
 }
@@ -401,70 +342,39 @@ pub(crate) fn session_schema() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "open", "sendPrompt", "status", "wait", "readResult", "stop"],
-                "description": "Session action: create(title?, prompt?, profileId?, terminalSessionId?, autoStart?, focusNewSession?), open(targetSessionId), sendPrompt(targetSessionId, prompt), status(targetSessionId|targetSessionIds), wait(targetSessionId|targetSessionIds, waitMode?, timeoutMs?), readResult(targetSessionId, maxResultBytes?), or stop(targetSessionId)."
+                "enum": ["create", "open", "sendPrompt", "status", "wait", "readResult", "stop"]
             },
-            "title": {
-                "type": "string",
-                "description": "Optional session title when action='create'."
-            },
-            "prompt": {
-                "type": "string",
-                "description": "Required when action='sendPrompt'; optional initial prompt when action='create'."
-            },
-            "profileId": {
-                "type": "string",
-                "description": "Optional saved SSH profile ID to bind when action='create'."
-            },
-            "terminalSessionId": {
-                "type": "string",
-                "description": "Optional terminal session ID to bind when action='create'."
-            },
-            "targetSessionId": {
-                "type": "string",
-                "description": "Required for action='open', 'sendPrompt', 'readResult', and 'stop'; accepted for 'status' and 'wait' (alternative to targetSessionIds)."
-            },
+            "title": { "type": "string" },
+            "prompt": { "type": "string", "description": "Required for sendPrompt; optional for create." },
+            "profileId": { "type": "string" },
+            "terminalSessionId": { "type": "string" },
+            "targetSessionId": { "type": "string", "description": "For open/sendPrompt/readResult/stop/status/wait." },
             "targetSessionIds": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": MAX_WATCHED_SESSIONS,
-                "items": { "type": "string" },
-                "description": "For action='status' or 'wait': one or more session IDs (alternative to targetSessionId)."
+                "items": { "type": "string" }
             },
             "waitMode": {
                 "type": "string",
                 "enum": ["any", "all"],
-                "default": "any",
-                "description": "Optional when action='wait' (defaults to 'any')."
+                "default": "any"
             },
             "timeoutMs": {
                 "type": "integer",
                 "minimum": MIN_WAIT_TIMEOUT_MS,
                 "maximum": MAX_WAIT_TIMEOUT_MS,
-                "default": DEFAULT_WAIT_TIMEOUT_MS,
-                "description": "Optional timeout in milliseconds when action='wait'."
+                "default": DEFAULT_WAIT_TIMEOUT_MS
             },
             "maxResultBytes": {
                 "type": "integer",
                 "minimum": MIN_READ_RESULT_BYTES,
                 "maximum": MAX_READ_RESULT_BYTES,
-                "default": DEFAULT_READ_RESULT_BYTES,
-                "description": "Optional result byte cap when action='readResult'."
+                "default": DEFAULT_READ_RESULT_BYTES
             },
-            "autoStart": {
-                "type": "boolean",
-                "default": true,
-                "description": "Optional when action='create' (auto-runs initial prompt when permitted)."
-            },
-            "focusNewSession": {
-                "type": "boolean",
-                "default": false,
-                "description": "Optional when action='create' (true focuses the newly created session)."
-            },
-            "explanation": {
-                "type": "string",
-                "description": "Short human-readable explanation for this session action."
-            }
+            "autoStart": { "type": "boolean", "default": true },
+            "focusNewSession": { "type": "boolean", "default": false },
+            "explanation": { "type": "string" }
         }
     })
 }
@@ -2055,10 +1965,7 @@ fn require_configure_ai_route_and_model(
             hint,
         ));
     }
-    Ok((
-        route_id.unwrap().to_string(),
-        model_id.unwrap().to_string(),
-    ))
+    Ok((route_id.unwrap().to_string(), model_id.unwrap().to_string()))
 }
 
 fn execute_navigate(
@@ -5653,8 +5560,10 @@ mod tests {
         };
 
         let configure = find_tool(APP_CONFIGURE_AI_TOOL);
-        assert!(configure.description.contains("setDefaultModel(routeId, modelId"));
-        for field in ["action", "profile", "defaultModel", "routeId", "modelId", "scope"] {
+        assert!(configure
+            .description
+            .contains("setDefaultModel(routeId, modelId"));
+        for field in ["profile", "defaultModel", "routeId", "modelId"] {
             assert!(
                 configure.input_schema["properties"][field]["description"]
                     .as_str()
@@ -5662,10 +5571,12 @@ mod tests {
                 "app_configure_ai.{field} should have a description"
             );
         }
-        assert!(configure.input_schema["properties"]["defaultModel"]["description"]
-            .as_str()
-            .unwrap()
-            .contains("Never use for setDefaultModel"));
+        assert!(
+            configure.input_schema["properties"]["defaultModel"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("modelId")
+        );
         for keyword in ["anyOf", "oneOf", "allOf"] {
             assert!(
                 configure.input_schema.get(keyword).is_none(),
@@ -5674,17 +5585,8 @@ mod tests {
         }
 
         let navigate = find_tool(APP_NAVIGATE_TOOL);
-        for field in [
-            "target",
-            "section",
-            "workbenchTab",
-            "settingsSection",
-            "terminalSessionId",
-            "profileId",
-            "path",
-            "hostTool",
-            "agentSessionId",
-        ] {
+        assert!(navigate.description.contains("sftpPath(profileId, path)"));
+        for field in ["profileId", "path"] {
             assert!(
                 navigate.input_schema["properties"][field]["description"]
                     .as_str()
@@ -5694,7 +5596,7 @@ mod tests {
         }
 
         let terminal = find_tool(APP_TERMINAL_TOOL);
-        for field in ["action", "profileId", "terminalSessionId", "initialDirectory"] {
+        for field in ["profileId", "terminalSessionId"] {
             assert!(
                 terminal.input_schema["properties"][field]["description"]
                     .as_str()
@@ -5704,15 +5606,10 @@ mod tests {
         }
 
         let session = find_tool(APP_SESSION_TOOL);
-        for field in [
-            "action",
-            "prompt",
-            "targetSessionId",
-            "targetSessionIds",
-            "waitMode",
-            "timeoutMs",
-            "maxResultBytes",
-        ] {
+        assert!(session
+            .description
+            .contains("sendPrompt(targetSessionId, prompt)"));
+        for field in ["prompt", "targetSessionId"] {
             assert!(
                 session.input_schema["properties"][field]["description"]
                     .as_str()
@@ -5722,10 +5619,12 @@ mod tests {
         }
 
         let propose = find_tool(APP_PROPOSE_ACTION_TOOL);
-        assert!(propose.input_schema["properties"]["draft"]["properties"]["remotePort"]
-            ["description"]
-            .as_str()
-            .is_some_and(|d| d.contains("Required") && d.contains("dynamic")));
+        let port_forward_branch = &propose.input_schema["properties"]["draft"]["oneOf"][1];
+        assert!(
+            port_forward_branch["properties"]["remotePort"]["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("Required") && d.contains("dynamic"))
+        );
     }
 
     #[test]

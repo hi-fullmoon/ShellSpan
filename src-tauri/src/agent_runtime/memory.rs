@@ -103,24 +103,21 @@ pub(crate) fn record_host_facts_schema() -> Value {
                     "properties": {
                         "key": {
                             "type": "string",
-                            "enum": ALLOWED_FACT_KEYS,
-                            "description": "Fact category key."
+                            "enum": ALLOWED_FACT_KEYS
                         },
                         "qualifier": {
                             "type": "string",
-                            "maxLength": MAX_QUALIFIER_CHARS,
-                            "description": "Optional sub-key (e.g., service name or app identifier)."
+                            "maxLength": MAX_QUALIFIER_CHARS
                         },
                         "value": {
                             "type": "string",
                             "maxLength": MAX_FACT_VALUE_CHARS,
-                            "description": "Required when action='upsert'; omit when action='remove'."
+                            "description": "Required for upsert; omit for remove."
                         },
                         "action": {
                             "type": "string",
                             "enum": ["upsert", "remove"],
-                            "default": "upsert",
-                            "description": "Use 'upsert' (requires 'value') to record/update, or 'remove' to delete an auto-recorded fact."
+                            "default": "upsert"
                         }
                     }
                 }
@@ -137,13 +134,11 @@ pub(crate) fn propose_memory_schema() -> Value {
         "properties": {
             "mode": {
                 "type": "string",
-                "enum": ["create", "update", "delete"],
-                "description": "Operation: create(content), update(targetMemoryId, content), or delete(targetMemoryId)."
+                "enum": ["create", "update", "delete"]
             },
             "scope": {
                 "type": "string",
-                "enum": ["user", "profile"],
-                "description": "Target memory scope ('user' global or 'profile' current saved SSH host)."
+                "enum": ["user", "profile"]
             },
             "kind": {
                 "type": "string",
@@ -152,18 +147,17 @@ pub(crate) fn propose_memory_schema() -> Value {
             "targetMemoryId": {
                 "type": "string",
                 "maxLength": 64,
-                "description": "Required when mode='update' or mode='delete'; omit when mode='create'."
+                "description": "Required for update/delete."
             },
             "content": {
                 "type": "string",
                 "maxLength": MAX_MEMORY_CONTENT_CHARS,
-                "description": "Required when mode='create' or mode='update'; omit when mode='delete'."
+                "description": "Required for create/update."
             },
             "reason": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": MAX_REASON_CHARS,
-                "description": "Short reason why this memory change is helpful."
+                "maxLength": MAX_REASON_CHARS
             }
         }
     })
@@ -1564,17 +1558,12 @@ mod tests {
     fn memory_tool_schemas_document_conditional_fields_and_aggregate_update_errors() {
         let facts_schema = record_host_facts_schema();
         let fact_props = &facts_schema["properties"]["facts"]["items"]["properties"];
-        for field in ["key", "qualifier", "value", "action"] {
-            assert!(
-                fact_props[field]["description"]
-                    .as_str()
-                    .is_some_and(|d| !d.is_empty()),
-                "record_host_facts.{field} should have a description"
-            );
-        }
+        assert!(fact_props["value"]["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("upsert")));
 
         let propose_schema = propose_memory_schema();
-        for field in ["mode", "targetMemoryId", "content"] {
+        for field in ["targetMemoryId", "content"] {
             assert!(
                 propose_schema["properties"][field]["description"]
                     .as_str()
