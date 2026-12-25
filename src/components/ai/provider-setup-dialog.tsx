@@ -318,6 +318,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   const [providerModels, setProviderModels] = useState<ProviderModelDraft[]>([]);
   const [modelCatalogMode, setModelCatalogMode] = useState<ModelCatalogMode>('explicit');
   const [inheritedBaseline, setInheritedBaseline] = useState<Readonly<Record<string, ModelDefinition>>>({});
+  const [catalogDefinitions, setCatalogDefinitions] = useState<Readonly<Record<string, ModelDefinition | null>>>({});
   const [catalogEdited, setCatalogEdited] = useState(false);
   const [hasStoredApiKey, setHasStoredApiKey] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
@@ -336,8 +337,10 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   const routeModels = useLlmRoutesStore((state) => state.modelsByRoute);
   const nativeRouteMode = isTauriRuntime();
   const modelRequestGeneration = useRef(0);
-  const declarationRequestGeneration = useRef(0);
   const apiKeyRequestGeneration = useRef(0);
+  const catalogScopeRef = useRef('');
+  const catalogDefinitionsRef = useRef<Readonly<Record<string, ModelDefinition | null>>>({});
+  catalogDefinitionsRef.current = catalogDefinitions;
   const cancelConnectionTest = (): void => {
     connectionTest.current?.abort();
     connectionTest.current = undefined;
@@ -353,7 +356,6 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   const invalidateModelRequest = (): void => {
     cancelConnectionTest();
     modelRequestGeneration.current += 1;
-    declarationRequestGeneration.current += 1;
     setBusy(false);
     setModelBusy(false);
   };
@@ -492,6 +494,91 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     setHasStoredApiKey(routeSnapshot?.routes.some(route => route.id === provider.id && route.auth.kind === 'keychain') ?? false);
   }, [open, provider?.id, provider?.requiresApiKey, routeSnapshot]);
 
+  const draftProfile = draft ? resolveProviderProfile(draft) : undefined;
+  const draftKind = draft?.kind;
+  const draftBaseUrl = draft?.baseUrl;
+  const catalogScopeKey = open && draftProfile && draftKind ? `${draftProfile}:${draftKind}` : '';
+  const modelIdsKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const model of providerModels) {
+      const trimmed = model.id.trim();
+      if (trimmed) ids.add(trimmed);
+    }
+    return [...ids].sort().join('\u0000');
+  }, [providerModels]);
+
+  useEffect(() => {
+    if (!catalogScopeKey) {
+      catalogScopeRef.current = '';
+      setCatalogDefinitions({});
+      return;
+    }
+    const scopeChanged = catalogScopeRef.current !== catalogScopeKey;
+    if (scopeChanged) {
+      catalogScopeRef.current = catalogScopeKey;
+      catalogDefinitionsRef.current = {};
+      setCatalogDefinitions({});
+    }
+    if (!modelIdsKey || !draftProfile || !draftKind) return;
+    const known = scopeChanged ? {} : catalogDefinitionsRef.current;
+    const missingIds = modelIdsKey
+      .split('\u0000')
+      .filter((id) => id && !Object.prototype.hasOwnProperty.call(known, id));
+    if (missingIds.length === 0) return;
+
+    let cancelled = false;
+    const baseUrl = draftBaseUrl?.trim()
+      || (draftKind === 'ollama' ? 'http://127.0.0.1:11434' : 'https://placeholder.invalid');
+    const resolveMissing = (): void => {
+      void Promise.all(missingIds.map(async (modelId) => {
+        try {
+          const resolved = await invoke<ModelDefinition & { modelId: string }>('ai_resolve_model', {
+            provider: {
+              id: provider?.id ?? 'provider-setup-draft',
+              kind: draftKind,
+              profile: draftProfile,
+              baseUrl,
+              model: modelId,
+              requiresApiKey: false,
+            },
+          });
+          return [modelId, modelDefinitionOf(resolved)] as const;
+        } catch (reason) {
+          if (isUnknownModelFailure(reason)) return [modelId, null] as const;
+          return undefined;
+        }
+      })).then((entries) => {
+        if (cancelled || catalogScopeRef.current !== catalogScopeKey) return;
+        const resolved = entries.filter((entry): entry is readonly [string, ModelDefinition | null] => entry !== undefined);
+        if (resolved.length === 0) return;
+        setCatalogDefinitions((current) => {
+          const next = { ...current };
+          for (const [modelId, definition] of resolved) next[modelId] = definition;
+          return next;
+        });
+      });
+    };
+
+    const immediate = scopeChanged || missingIds.every((id) => isBundledCatalogModel(draftProfile, id));
+    if (immediate) {
+      resolveMissing();
+      return () => { cancelled = true; };
+    }
+    const timer = window.setTimeout(resolveMissing, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [catalogScopeKey, draftBaseUrl, draftKind, draftProfile, modelIdsKey, provider?.id]);
+
+  const effectiveBaseline = useMemo<Readonly<Record<string, ModelDefinition>>>(() => {
+    const merged: Record<string, ModelDefinition> = { ...inheritedBaseline };
+    for (const [modelId, definition] of Object.entries(catalogDefinitions)) {
+      if (definition && !merged[modelId]) merged[modelId] = definition;
+    }
+    return merged;
+  }, [inheritedBaseline, catalogDefinitions]);
+
   const selectedPreset = useMemo(
     () => PRESET_OPTIONS.find((preset) => preset.preset === draft?.preset) ?? null,
     [draft?.preset],
@@ -515,7 +602,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     && requestEndpoint
     && (!draft.requiresApiKey || draft.apiKey?.trim() || (provider && hasStoredApiKey)),
   );
-  const modelFailure = validateProviderModels(providerModels);
+  const modelFailure = validateProviderModels(providerModels, catalogDefinitions);
   const defaultModelExists = Boolean(
     draft?.model && providerModels.some((model) => model.id.trim() === draft.model),
   );
@@ -630,7 +717,6 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
 
   const handleModelsChange = (models: ProviderModelDraft[]): void => {
     cancelConnectionTest();
-    declarationRequestGeneration.current += 1;
     setCatalogEdited(true);
     const existingRoute = provider ? routeSnapshot?.routes.find((item) => item.id === provider.id) : undefined;
     const inheritedIds = existingRoute && !existingRoute.models
@@ -706,35 +792,6 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     setFeedback(undefined);
   };
 
-  const handleDeclareModel = async (index: number): Promise<void> => {
-    const model = providerModels[index];
-    if (!draft || !model?.id.trim()) return;
-    cancelConnectionTest();
-    const requestGeneration = declarationRequestGeneration.current + 1;
-    declarationRequestGeneration.current = requestGeneration;
-    const modelIdentity = model;
-    setModelBusy(true);
-    setFeedback(undefined);
-    try {
-      const config = draftConfig({ ...draft, model: model.id.trim(), modelDefinition: undefined }, provider?.id);
-      const { apiKey: _apiKey, ...providerConfig } = config;
-      const definition = await invoke<ModelDefinition>('ai_model_declaration_template', { provider: providerConfig });
-      if (declarationRequestGeneration.current !== requestGeneration) return;
-      setModelCatalogMode('explicit');
-      setProviderModels((current) => current.map((item) => (
-        item === modelIdentity ? { ...item, definition } : item
-      )));
-    } catch (reason) {
-      setFeedback({
-        kind: 'error',
-        labelKey: 'settings.ai.saveFailed',
-        message: reason instanceof Error ? reason.message : String(reason),
-      });
-    } finally {
-      if (declarationRequestGeneration.current === requestGeneration) setModelBusy(false);
-    }
-  };
-
   const handleResetModels = (): void => {
     if (!draft) return;
     cancelConnectionTest();
@@ -742,7 +799,6 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     const definition = PRESET_OPTIONS.find((item) => resolveProviderProfile(item) === profile);
     if (!definition) return;
     const defaultModel = effectiveDefaultModel(definition);
-    declarationRequestGeneration.current += 1;
     setCatalogResetVersion((version) => version + 1);
     setModelCatalogMode('inherited');
     setCatalogEdited(false);
@@ -827,7 +883,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
         if (modelCatalogMode === 'overrides' && catalogEdited) {
           const overrideEntries: [string, ModelDefinition][] = [];
           for (const [modelId, def] of resolvedEntries) {
-            const baseline = inheritedBaseline[modelId];
+            const baseline = effectiveBaseline[modelId];
             if (!baseline || JSON.stringify(def) !== JSON.stringify(baseline)) {
               overrideEntries.push([modelId, def]);
             }
@@ -1178,7 +1234,8 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                   ? resolution.model.imageInput
                   : undefined
               }
-              baselineDefinitions={inheritedBaseline}
+              catalogDefinitions={catalogDefinitions}
+              baselineDefinitions={effectiveBaseline}
               overriddenModelIds={
                 provider && routeSnapshot
                   ? new Set(Object.keys(routeSnapshot.routes.find((item) => item.id === provider.id)?.modelOverrides ?? {}))
@@ -1200,7 +1257,6 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
               onChange={handleModelsChange}
               onDefaultChange={(model) => updateDraft({ model, reasoningEffort: undefined })}
               onDiscover={handleLoadModels}
-              onDeclare={handleDeclareModel}
               onReset={handleResetModels}
             />
           </CompactDialogBody>

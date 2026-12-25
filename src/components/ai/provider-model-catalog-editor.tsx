@@ -55,6 +55,9 @@ import { requestOutputTokenBudget, type DiscoveredModel, type ModelDefinition, t
 
 const MAX_DISCOVERY_SELECTION = 50;
 
+export const DEFAULT_FALLBACK_CONTEXT_WINDOW = 262_144;
+export const DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS = 32_768;
+
 const CONTEXT_WINDOW_PRESETS = [
   { label: '128K', value: 131_072 },
   { label: '256K', value: 262_144 },
@@ -72,6 +75,14 @@ function formatCompactTokens(value: number): string {
   return `${scaled(value / 1_000_000)}M`;
 }
 
+function catalogDefinitionFor(
+  id: string,
+  catalogDefinitions?: Readonly<Record<string, ModelDefinition | null>>,
+): ModelDefinition | undefined {
+  const entry = catalogDefinitions?.[id];
+  return entry ?? undefined;
+}
+
 function isModelOverriddenFromBaseline(
   model: ProviderModelDraft,
   baseline: ModelDefinition | undefined,
@@ -82,7 +93,7 @@ function isModelOverriddenFromBaseline(
   const effectiveRequestOutput = model.requestOutputTokens ?? model.definition?.requestOutputTokens;
   const effectiveImageInput = model.imageInput ?? model.definition?.imageInput;
   const effectiveDisplayName = model.displayName === undefined
-    ? model.definition?.displayName
+    ? (model.definition?.displayName ?? baseline.displayName)
     : model.displayName.trim() || undefined;
   return (
     (effectiveContext !== undefined && effectiveContext !== baseline.contextWindow)
@@ -103,10 +114,17 @@ export interface ProviderModelDraft {
   definition?: ModelDefinition;
 }
 
-function draftRequestOutputBudget(model: ProviderModelDraft): number | undefined {
-  const contextWindow = model.contextWindow ?? model.definition?.contextWindow;
-  const maxOutputTokens = model.maxOutputTokens ?? model.definition?.maxOutputTokens;
-  const requestOutputTokens = model.requestOutputTokens ?? model.definition?.requestOutputTokens;
+function draftRequestOutputBudget(
+  model: ProviderModelDraft,
+  catalogDef?: ModelDefinition,
+  useFallbackDefaults = false,
+): number | undefined {
+  const resolved = model.definition ?? catalogDef;
+  const contextWindow = model.contextWindow ?? resolved?.contextWindow
+    ?? (useFallbackDefaults ? DEFAULT_FALLBACK_CONTEXT_WINDOW : undefined);
+  const maxOutputTokens = model.maxOutputTokens ?? resolved?.maxOutputTokens
+    ?? (useFallbackDefaults ? DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS : undefined);
+  const requestOutputTokens = model.requestOutputTokens ?? resolved?.requestOutputTokens;
   return requestOutputTokens ?? (contextWindow !== undefined && maxOutputTokens !== undefined
     ? requestOutputTokenBudget({ contextWindow, maxOutputTokens }) : undefined);
 }
@@ -118,7 +136,10 @@ export type ModelCatalogFailure =
   | { kind: 'invalidBudget'; index: number }
   | { kind: 'invalidDefinition'; index: number };
 
-export function validateProviderModels(models: readonly ProviderModelDraft[]): ModelCatalogFailure | undefined {
+export function validateProviderModels(
+  models: readonly ProviderModelDraft[],
+  catalogDefinitions?: Readonly<Record<string, ModelDefinition | null>>,
+): ModelCatalogFailure | undefined {
   if (models.length === 0) return { kind: 'empty' };
   const ids = new Set<string>();
   for (const [index, model] of models.entries()) {
@@ -127,11 +148,18 @@ export function validateProviderModels(models: readonly ProviderModelDraft[]): M
     if (ids.has(id)) return { kind: 'duplicateId', index };
     ids.add(id);
     const definition = model.definition;
-    const contextWindow = model.contextWindow ?? definition?.contextWindow;
-    const maxOutputTokens = model.maxOutputTokens ?? definition?.maxOutputTokens;
-    const requestOutputTokens = draftRequestOutputBudget(model);
+    const catalogDef = catalogDefinitionFor(id, catalogDefinitions);
+    const effectiveDef = definition ?? catalogDef;
+    const isConfirmedFallback = effectiveDef === undefined
+      && catalogDefinitions !== undefined
+      && catalogDefinitions[id] === null;
+    const contextWindow = model.contextWindow ?? effectiveDef?.contextWindow
+      ?? (isConfirmedFallback ? DEFAULT_FALLBACK_CONTEXT_WINDOW : undefined);
+    const maxOutputTokens = model.maxOutputTokens ?? effectiveDef?.maxOutputTokens
+      ?? (isConfirmedFallback ? DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS : undefined);
+    const requestOutputTokens = draftRequestOutputBudget(model, catalogDef, isConfirmedFallback);
     const hasExplicitImageOverride = model.imageInput !== undefined;
-    const effectiveImageInput = model.imageInput ?? definition?.imageInput;
+    const effectiveImageInput = model.imageInput ?? effectiveDef?.imageInput;
     const visionToValidate = hasExplicitImageOverride
       ? (effectiveImageInput === 'supported' ? definition?.vision : undefined)
       : definition?.vision;
@@ -165,10 +193,71 @@ export function validateProviderModels(models: readonly ProviderModelDraft[]): M
   return undefined;
 }
 
+interface NumericLimitInputProps {
+  id: string;
+  value: number | undefined;
+  fallbackValue?: number;
+  placeholder?: string;
+  min?: number;
+  max?: number;
+  disabled?: boolean;
+  invalid?: boolean;
+  onChange: (value: number | undefined) => void;
+}
+
+const NumericLimitInput: React.FC<NumericLimitInputProps> = ({
+  id,
+  value,
+  fallbackValue,
+  placeholder,
+  min = 1,
+  max,
+  disabled,
+  invalid,
+  onChange,
+}) => {
+  const [draftText, setDraftText] = useState<string | null>(null);
+  const committedValue = value ?? fallbackValue;
+  const externalText = committedValue !== undefined ? String(committedValue) : '';
+  const displayValue = draftText !== null ? draftText : externalText;
+  const prevValueRef = useRef(value);
+
+  useEffect(() => {
+    if (prevValueRef.current !== value) {
+      prevValueRef.current = value;
+      if (draftText !== null) {
+        const parsedDraft = draftText.trim() === '' ? undefined : Number(draftText);
+        if (parsedDraft !== value) setDraftText(null);
+      }
+    }
+  }, [value, draftText]);
+
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={min}
+      max={max}
+      step={1}
+      value={displayValue}
+      placeholder={placeholder}
+      aria-invalid={invalid || undefined}
+      disabled={disabled}
+      onChange={(event) => {
+        const raw = event.target.value;
+        setDraftText(raw);
+        onChange(raw.trim() === '' ? undefined : Number(raw));
+      }}
+      onBlur={() => setDraftText(null)}
+    />
+  );
+};
+
 interface ProviderModelCatalogEditorProps {
   models: readonly ProviderModelDraft[];
   defaultModelId: string;
   defaultModelImageInput?: Support;
+  catalogDefinitions?: Readonly<Record<string, ModelDefinition | null>>;
   baselineDefinitions?: Readonly<Record<string, ModelDefinition>>;
   overriddenModelIds?: ReadonlySet<string>;
   initialExpandedModelIds?: readonly string[];
@@ -181,7 +270,6 @@ interface ProviderModelCatalogEditorProps {
   onChange: (models: ProviderModelDraft[]) => void;
   onDefaultChange: (modelId: string) => void;
   onDiscover: () => Promise<DiscoveredModel[] | undefined>;
-  onDeclare: (index: number) => Promise<void>;
   onReset: () => void;
 }
 
@@ -202,6 +290,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
   models,
   defaultModelId,
   defaultModelImageInput,
+  catalogDefinitions,
   baselineDefinitions,
   overriddenModelIds,
   initialExpandedModelIds,
@@ -214,7 +303,6 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
   onChange,
   onDefaultChange,
   onDiscover,
-  onDeclare,
   onReset,
 }) => {
   const { t } = useI18n();
@@ -256,7 +344,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
     input.focus();
     input.scrollIntoView?.({ block: 'nearest' });
   }, [models.length]);
-  const failure = validateProviderModels(models);
+  const failure = validateProviderModels(models, catalogDefinitions);
   const visibleCandidates = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     if (!normalized) return candidates ?? [];
@@ -426,17 +514,40 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
             && (failure.kind === 'missingId' || failure.kind === 'duplicateId');
           const definitionInvalid = (failure?.kind === 'invalidDefinition' || failure?.kind === 'invalidBudget') && failure.index === index;
           const trimmedId = model.id.trim();
-          const baseline = trimmedId ? baselineDefinitions?.[trimmedId] : undefined;
-          const effectiveContext = model.contextWindow ?? model.definition?.contextWindow;
-          const effectiveMaxOutput = model.maxOutputTokens ?? model.definition?.maxOutputTokens;
-          const effectiveRequestOutput = draftRequestOutputBudget(model);
-          const effectiveImageInput = model.imageInput
-            ?? model.definition?.imageInput
-            ?? (trimmedId === defaultModelId ? defaultModelImageInput : undefined);
-          const isOverridden = Boolean(
-            (trimmedId && overriddenModelIds?.has(trimmedId))
-            || isModelOverriddenFromBaseline(model, baseline),
+          const hasCatalogEntry = Boolean(trimmedId && catalogDefinitions && Object.prototype.hasOwnProperty.call(catalogDefinitions, trimmedId));
+          const catalogMatch = hasCatalogEntry ? catalogDefinitions?.[trimmedId] : undefined;
+          const catalogDef = catalogMatch ?? undefined;
+          const resolvedDef = model.definition ?? catalogDef;
+          const baseline = (trimmedId ? baselineDefinitions?.[trimmedId] : undefined) ?? catalogDef;
+          const isUnknownModel = Boolean(
+            trimmedId
+            && !resolvedDef
+            && (catalogDefinitions === undefined || catalogMatch === null),
           );
+          const useFallbackDefaults = Boolean(trimmedId && !resolvedDef);
+          const effectiveContext = model.contextWindow
+            ?? resolvedDef?.contextWindow
+            ?? (useFallbackDefaults ? DEFAULT_FALLBACK_CONTEXT_WINDOW : undefined);
+          const effectiveMaxOutput = model.maxOutputTokens
+            ?? resolvedDef?.maxOutputTokens
+            ?? (useFallbackDefaults ? DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS : undefined);
+          const effectiveRequestOutput = draftRequestOutputBudget(model, catalogDef, useFallbackDefaults);
+          const effectiveImageInput = model.imageInput
+            ?? resolvedDef?.imageInput
+            ?? (trimmedId === defaultModelId ? defaultModelImageInput : undefined);
+          const hasCustomEdits = model.contextWindow !== undefined
+            || model.maxOutputTokens !== undefined
+            || model.requestOutputTokens !== undefined
+            || model.imageInput !== undefined;
+          const isOverridden = baseline
+            ? isModelOverriddenFromBaseline(model, baseline)
+            : resolvedDef
+              ? Boolean(trimmedId && overriddenModelIds?.has(trimmedId))
+              : hasCustomEdits;
+          const showDefaultBadge = isUnknownModel && !hasCustomEdits;
+          const showSpecSummary = effectiveContext !== undefined
+            && effectiveMaxOutput !== undefined
+            && (Boolean(resolvedDef) || isUnknownModel || hasCustomEdits);
           const safetyReserve = effectiveContext !== undefined
             ? Math.max(Math.floor(effectiveContext / 20), 1_024)
             : undefined;
@@ -475,7 +586,13 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                     className="h-8 bg-transparent"
                     autoCapitalize="none"
                     autoCorrect="off"
-                    onChange={(event) => patchModel(index, { id: event.target.value })}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      patchModel(index, {
+                        id: nextId,
+                        ...(nextId.trim() !== trimmedId && model.definition ? { definition: undefined } : {}),
+                      });
+                    }}
                   />
                 </Field>
                 <Field>
@@ -485,7 +602,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                   <Input
                     id={`ai-model-name-${index}`}
                     value={model.displayName ?? ''}
-                    placeholder={t('settings.ai.modelName')}
+                    placeholder={resolvedDef?.displayName ?? t('settings.ai.modelName')}
                     disabled={disabled}
                     className="h-8 bg-transparent"
                     onChange={(event) => patchModel(index, {
@@ -525,7 +642,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                 </Button>
                 </div>
               </FieldGroup>
-              {effectiveContext !== undefined && effectiveMaxOutput !== undefined && (
+              {showSpecSummary && (
                 <div
                   data-slot="model-spec-summary"
                   className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 text-[11px] text-muted-foreground"
@@ -544,23 +661,25 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       {t('settings.ai.modelSpecOverridden')}
                     </Badge>
                   )}
+                  {showDefaultBadge && (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      {t('settings.ai.modelSpecDefaults')}
+                    </Badge>
+                  )}
                 </div>
               )}
               <CollapsibleContent>
                 <FieldGroup className="gap-3 border-t-[0.5px] border-border/50 p-3 @min-[28rem]/model-row:grid @min-[28rem]/model-row:grid-cols-2">
                   <Field data-invalid={definitionInvalid || undefined}>
                     <FieldLabel htmlFor={`ai-model-context-${index}`}>{t('settings.ai.contextWindow')}</FieldLabel>
-                    <Input
+                    <NumericLimitInput
                       id={`ai-model-context-${index}`}
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={model.contextWindow ?? model.definition?.contextWindow ?? ''}
-                      aria-invalid={definitionInvalid || undefined}
+                      value={model.contextWindow}
+                      fallbackValue={resolvedDef?.contextWindow}
+                      placeholder={resolvedDef ? undefined : String(DEFAULT_FALLBACK_CONTEXT_WINDOW)}
+                      invalid={definitionInvalid}
                       disabled={disabled}
-                      onChange={(event) => patchModel(index, {
-                        contextWindow: event.target.value ? Number(event.target.value) : undefined,
-                      })}
+                      onChange={(next) => patchModel(index, { contextWindow: next })}
                     />
                     <div className="flex flex-wrap items-center gap-1 pt-1">
                       {CONTEXT_WINDOW_PRESETS.map((preset) => (
@@ -579,17 +698,14 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                   </Field>
                   <Field data-invalid={definitionInvalid || undefined}>
                     <FieldLabel htmlFor={`ai-model-output-${index}`}>{t('settings.ai.maxOutput')}</FieldLabel>
-                    <Input
+                    <NumericLimitInput
                       id={`ai-model-output-${index}`}
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={model.maxOutputTokens ?? model.definition?.maxOutputTokens ?? ''}
-                      aria-invalid={definitionInvalid || undefined}
+                      value={model.maxOutputTokens}
+                      fallbackValue={resolvedDef?.maxOutputTokens}
+                      placeholder={resolvedDef ? undefined : String(DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS)}
+                      invalid={definitionInvalid}
                       disabled={disabled}
-                      onChange={(event) => patchModel(index, {
-                        maxOutputTokens: event.target.value ? Number(event.target.value) : undefined,
-                      })}
+                      onChange={(next) => patchModel(index, { maxOutputTokens: next })}
                     />
                   </Field>
                   <Field
@@ -597,18 +713,15 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                     data-invalid={definitionInvalid || undefined}
                   >
                     <FieldLabel htmlFor={`ai-model-request-output-${index}`}>{t('settings.ai.requestOutput')}</FieldLabel>
-                    <Input
+                    <NumericLimitInput
                       id={`ai-model-request-output-${index}`}
-                      type="number"
-                      min={1}
-                      max={model.maxOutputTokens ?? model.definition?.maxOutputTokens}
-                      step={1}
-                      value={effectiveRequestOutput ?? ''}
-                      aria-invalid={definitionInvalid || undefined}
+                      max={effectiveMaxOutput}
+                      value={model.requestOutputTokens}
+                      fallbackValue={resolvedDef ? effectiveRequestOutput : undefined}
+                      placeholder={!resolvedDef && effectiveRequestOutput !== undefined ? String(effectiveRequestOutput) : undefined}
+                      invalid={definitionInvalid}
                       disabled={disabled}
-                      onChange={(event) => patchModel(index, {
-                        requestOutputTokens: event.target.value ? Number(event.target.value) : undefined,
-                      })}
+                      onChange={(next) => patchModel(index, { requestOutputTokens: next })}
                     />
                     <FieldDescription>{t('settings.ai.requestOutputDescription')}</FieldDescription>
                     {usableInput !== undefined && usableInput >= 2 && effectiveRequestOutput !== undefined && (
@@ -646,7 +759,30 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       />
                     </div>
                   </Field>
-                  {baseline && isOverridden && (
+                  {isUnknownModel ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 @min-[28rem]/model-row:col-span-2">
+                      <FieldDescription className="min-w-0 flex-1">
+                        {t('settings.ai.modelCustomFallbackHint')}
+                      </FieldDescription>
+                      {hasCustomEdits && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="xs"
+                          className="h-auto shrink-0 px-0 text-muted-foreground hover:text-foreground"
+                          disabled={disabled}
+                          onClick={() => patchModel(index, {
+                            contextWindow: undefined,
+                            maxOutputTokens: undefined,
+                            requestOutputTokens: undefined,
+                            imageInput: undefined,
+                          })}
+                        >
+                          {t('settings.ai.resetSingleModel')}
+                        </Button>
+                      )}
+                    </div>
+                  ) : baseline && isOverridden ? (
                     <div className="flex justify-end @min-[28rem]/model-row:col-span-2">
                       <Button
                         type="button"
@@ -660,27 +796,13 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                           maxOutputTokens: undefined,
                           requestOutputTokens: undefined,
                           imageInput: undefined,
-                          definition: baseline,
+                          ...(model.definition ? { definition: baseline } : {}),
                         })}
                       >
                         {t('settings.ai.resetSingleModel')}
                       </Button>
                     </div>
-                  )}
-                  {!model.definition && (
-                    <Field className="@min-[28rem]/model-row:col-span-2">
-                      <FieldDescription>{t('settings.ai.modelUsesCatalog')}</FieldDescription>
-                      <Button
-                        type="button"
-                        variant="soft"
-                        size="xs"
-                        disabled={disabled || !model.id.trim()}
-                        onClick={() => void onDeclare(index)}
-                      >
-                        {t('settings.ai.declareModel')}
-                      </Button>
-                    </Field>
-                  )}
+                  ) : null}
                 </FieldGroup>
               </CollapsibleContent>
             </Collapsible>

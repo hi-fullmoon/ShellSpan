@@ -684,8 +684,13 @@ describe('ProviderSetupDialog', () => {
 
     await user.type(screen.getByLabelText('settings.ai.modelNameNumber:1'), 'Local Qwen');
     await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
-    await user.type(screen.getByLabelText('settings.ai.contextWindow'), '64000');
-    await user.type(screen.getByLabelText('settings.ai.maxOutput'), '8000');
+    const contextInput = screen.getByLabelText('settings.ai.contextWindow');
+    const maxOutputInput = screen.getByLabelText('settings.ai.maxOutput');
+    await waitFor(() => expect(contextInput).toHaveValue(131_072));
+    await user.clear(contextInput);
+    await user.type(contextInput, '64000');
+    await user.clear(maxOutputInput);
+    await user.type(maxOutputInput, '8000');
     await user.click(screen.getByRole('button', { name: 'common.save' }));
 
     await waitFor(() => expect(useAiSettingsStore.getState().providers[0]?.modelDefinition)
@@ -985,13 +990,16 @@ describe('ProviderSetupDialog', () => {
     expect(saved.models[provider.model].compat.protocol).not.toBe(resolved.compat.protocol);
   });
 
-  it('ignores a declaration result after the edited provider changes', async () => {
-    const pendingDeclaration = deferred<import('@/lib/ai/provider-contract').ModelDefinition>();
+  it('ignores a stale catalog lookup result after the edited provider changes', async () => {
+    const pendingCatalogLookup = deferred<import('@/lib/ai/provider-contract').ResolvedModel>();
+    const [providerA, providerB] = useAiSettingsStore.getState().providers;
     mocks.resolveModel.mockImplementation(async (command, args) => {
-      if (command === 'ai_model_declaration_template') return pendingDeclaration.promise;
+      const target = (args as { provider?: { profile?: string } } | undefined)?.provider;
+      if (command === 'ai_resolve_model' && target?.profile === providerA.profile) {
+        return pendingCatalogLookup.promise;
+      }
       return (await import('@/tests/llm-resolver-fixture')).fixtureResolve(command, args);
     });
-    const [providerA, providerB] = useAiSettingsStore.getState().providers;
     const onOpenChange = vi.fn();
     const onSaved = vi.fn();
     const { rerender } = render(
@@ -1002,10 +1010,6 @@ describe('ProviderSetupDialog', () => {
         onSaved={onSaved}
       />,
     );
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
-    await user.click(screen.getByRole('button', { name: 'settings.ai.declareModel' }));
-    expect(screen.getByRole('button', { name: 'settings.ai.removeModelNumber:1' })).toBeDisabled();
 
     rerender(
       <ProviderSetupDialog
@@ -1015,26 +1019,91 @@ describe('ProviderSetupDialog', () => {
         onSaved={onSaved}
       />,
     );
-    const resolved = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
+    const resolvedA = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
       'ai_resolve_model',
       { provider: providerA },
     ) as import('@/lib/ai/provider-contract').ResolvedModel;
-    pendingDeclaration.resolve({
-      displayName: 'Stale declaration',
-      contextWindow: 1,
-      maxOutputTokens: 1,
+    await act(async () => {
+      pendingCatalogLookup.resolve({
+        ...resolvedA,
+        modelId: providerB.model,
+        displayName: 'Stale catalog lookup',
+        contextWindow: 12_345,
+        maxOutputTokens: 1_234,
+      });
+      await pendingCatalogLookup.promise;
+    });
+
+    const resolvedB = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
+      'ai_resolve_model',
+      { provider: providerB },
+    ) as import('@/lib/ai/provider-contract').ResolvedModel;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    await waitFor(() => expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(resolvedB.contextWindow));
+    expect(screen.getByLabelText('settings.ai.modelNameNumber:1')).toHaveValue('');
+  });
+
+  it('auto-resolves built-in model limits when adding a preset and allows resetting a saved override back to baseline', async () => {
+    mocks.native = true;
+    const provider = useAiSettingsStore.getState().providers[0];
+    const resolved = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
+      'ai_resolve_model',
+      { provider },
+    ) as import('@/lib/ai/provider-contract').ResolvedModel;
+    const override = {
+      contextWindow: 65_536,
+      maxOutputTokens: resolved.maxOutputTokens,
       toolCalling: resolved.toolCalling,
       textInput: resolved.textInput,
       imageInput: resolved.imageInput,
       reasoning: resolved.reasoning,
       compat: resolved.compat,
       vision: resolved.vision,
-    });
-    await pendingDeclaration.promise;
+    };
+    const routeSave = vi.fn().mockResolvedValue(undefined);
+    useLlmRoutesStore.setState({
+      ...initialRoutesState,
+      snapshot: {
+        schemaVersion: 1,
+        revision: 3,
+        defaultSelection: { routeId: provider.id, modelId: provider.model },
+        routes: [{
+          id: provider.id,
+          revision: 2,
+          displayName: provider.name,
+          adapterId: 'ollama',
+          baseUrl: provider.baseUrl,
+          auth: { kind: 'none' },
+          replayDomainId: 'domain',
+          presetId: provider.profile,
+          modelOverrides: { [provider.model]: override },
+          defaults: { routeId: provider.id, modelId: provider.model },
+          retryPolicy: { ...DEFAULT_RETRY_POLICY },
+          timeouts: { requestHeadersMs: 30_000, firstByteMs: 30_000, streamIdleMs: 300_000 },
+        }],
+      },
+      modelsByRoute: { [provider.id]: [{ ...resolved, ...override }] },
+      status: 'ready',
+      save: routeSave,
+    }, true);
 
+    const user = userEvent.setup();
+    render(<ProviderSetupDialog open provider={provider} onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(screen.getByText('settings.ai.modelSpecOverridden')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
-    expect(screen.getByLabelText('settings.ai.modelNameNumber:1')).toHaveValue('');
-    expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(null);
+    const resetButton = await screen.findByRole('button', { name: 'settings.ai.resetSingleModel' });
+    await user.click(resetButton);
+    expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(resolved.contextWindow);
+    expect(screen.queryByText('settings.ai.modelSpecOverridden')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => expect(routeSave).toHaveBeenCalledTimes(1));
+    expect(routeSave.mock.calls[0][0][0]).toEqual(expect.objectContaining({
+      models: undefined,
+      modelOverrides: undefined,
+    }));
   });
 
   it('keeps RouteStore as the sole persisted state when a native save fails', async () => {

@@ -58,7 +58,6 @@ function Editor({ discover = async () => [] }: { discover?: () => Promise<Discov
       }}
       onDefaultChange={setDefaultModel}
       onDiscover={discover}
-      onDeclare={async () => undefined}
       onReset={() => undefined}
     />
   );
@@ -140,7 +139,7 @@ describe('ProviderModelCatalogEditor', () => {
     await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:2' }));
     expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(64_000);
     expect(screen.getByLabelText('settings.ai.maxOutput')).toHaveValue(16_000);
-    expect(screen.queryByRole('button', { name: 'settings.ai.declareModel' })).not.toBeInTheDocument();
+    expect(screen.queryByText('settings.ai.modelCustomFallbackHint')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('settings.ai.modelIdNumber:3')).not.toBeInTheDocument();
   });
 
@@ -269,7 +268,6 @@ describe('ProviderModelCatalogEditor', () => {
           onChange={setModels}
           onDefaultChange={() => undefined}
           onDiscover={async () => []}
-          onDeclare={async () => undefined}
           onReset={() => undefined}
         />
       );
@@ -300,7 +298,6 @@ describe('ProviderModelCatalogEditor', () => {
           onChange={setModels}
           onDefaultChange={() => undefined}
           onDiscover={async () => []}
-          onDeclare={async () => undefined}
           onReset={() => undefined}
         />
       );
@@ -319,5 +316,72 @@ describe('ProviderModelCatalogEditor', () => {
     await user.click(screen.getByRole('button', { name: 'settings.ai.resetSingleModel' }));
     expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(32_000);
     expect(screen.queryByText('settings.ai.modelSpecOverridden')).not.toBeInTheDocument();
+  });
+
+  it('shows fallback defaults, live budget preview, and reset for unknown models without a declare button', async () => {
+    const user = userEvent.setup();
+    function UnknownModelEditor() {
+      const [models, setModels] = useState<ProviderModelDraft[]>([{ id: 'custom-vllm-70b' }]);
+      return (
+        <ProviderModelCatalogEditor
+          models={models}
+          defaultModelId="custom-vllm-70b"
+          catalogDefinitions={{ 'custom-vllm-70b': null }}
+          inherited={false}
+          canReset={false}
+          disabled={false}
+          discovering={false}
+          onChange={setModels}
+          onDefaultChange={() => undefined}
+          onDiscover={async () => []}
+          onReset={() => undefined}
+        />
+      );
+    }
+    render(<UnknownModelEditor />);
+
+    expect(screen.getByText('settings.ai.modelSpecSummary:262K:32.8K')).toBeVisible();
+    expect(screen.getByText('settings.ai.modelSpecDefaults')).toBeVisible();
+    expect(screen.queryByText('settings.ai.modelSpecOverridden')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    const contextInput = screen.getByLabelText('settings.ai.contextWindow');
+    const maxOutputInput = screen.getByLabelText('settings.ai.maxOutput');
+    const requestOutputInput = screen.getByLabelText('settings.ai.requestOutput');
+    expect(contextInput).toHaveValue(null);
+    expect(contextInput).toHaveAttribute('placeholder', '262144');
+    expect(maxOutputInput).toHaveValue(null);
+    expect(maxOutputInput).toHaveAttribute('placeholder', '32768');
+    expect(requestOutputInput).toHaveValue(null);
+    expect(requestOutputInput).toHaveAttribute('placeholder', '16384');
+    expect(document.querySelector('[data-slot="model-budget-preview"]')).toBeVisible();
+    expect(screen.getByText('settings.ai.modelCustomFallbackHint')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'settings.ai.resetSingleModel' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '128K' }));
+    expect(contextInput).toHaveValue(131_072);
+    expect(screen.getByText('settings.ai.modelSpecOverridden')).toBeVisible();
+    expect(screen.queryByText('settings.ai.modelSpecDefaults')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'settings.ai.resetSingleModel' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.resetSingleModel' }));
+    expect(contextInput).toHaveValue(null);
+    expect(screen.getByText('settings.ai.modelSpecDefaults')).toBeVisible();
+  });
+
+  it('clears a stale model definition when the model ID changes and validates fallback output limits', async () => {
+    const user = userEvent.setup();
+    render(<Editor />);
+
+    const idInput = screen.getByLabelText('settings.ai.modelIdNumber:1');
+    await user.clear(idInput);
+    await user.type(idInput, 'brand-new-model');
+    expect(screen.getByText('settings.ai.modelSpecSummary:262K:32.8K')).toBeVisible();
+    expect(screen.getByText('settings.ai.modelSpecDefaults')).toBeVisible();
+
+    expect(validateProviderModels(
+      [{ id: 'brand-new-model', requestOutputTokens: 40_000 }],
+      { 'brand-new-model': null },
+    )).toEqual({ kind: 'invalidDefinition', index: 0 });
   });
 });
