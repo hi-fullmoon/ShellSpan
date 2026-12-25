@@ -197,8 +197,8 @@ describe('ConnectionSudoPolicyDialog', () => {
     const rootNotice = await screen.findByTestId('connection-sudo-root-notice');
     expect(rootNotice).toHaveTextContent('connection.sudo.rootProfileUnsupported');
     expect(rootNotice).toHaveAttribute('data-size', 'sm');
-    expect(rootNotice).toHaveAttribute('data-surface', 'plain');
-    expect(rootNotice).toHaveClass('border-0', 'bg-transparent', 'px-0', 'py-0.5');
+    expect(rootNotice).toHaveAttribute('data-surface', 'soft');
+    expect(rootNotice).toHaveClass('rounded-lg', 'border-0', 'bg-muted/70', 'px-2.5', 'py-1.5');
     expect(rootNotice).not.toHaveClass('py-2.5');
     expect(screen.getByRole('switch', { name: 'connection.sudo.runnerEnabled' })).toHaveAttribute(
       'aria-disabled',
@@ -236,8 +236,7 @@ describe('ConnectionSudoPolicyDialog', () => {
     expect(clearAllButton).toHaveAttribute('data-variant', 'soft');
     expect(clearAllButton.className).toContain('h-6');
     expect(clearAllButton.className).toContain('gap-1');
-    expect(clearAllButton.className).toContain('bg-app-warning/15');
-    expect(clearAllButton.className).toContain('text-app-warning');
+    expect(clearAllButton.className).not.toContain('bg-app-warning/15');
 
     fireEvent.click(clearAllButton);
 
