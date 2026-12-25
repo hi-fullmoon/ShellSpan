@@ -93,7 +93,7 @@ export function AiSessionRewindDialog({
               )}
 
               {!loading && error && (
-                <Alert variant="destructiveSubtle" size="sm">
+                <Alert variant="destructiveSubtle" surface="plain" size="sm">
                   <CircleAlertIcon aria-hidden="true" />
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
@@ -175,7 +175,12 @@ export function AiSessionRewindDialog({
                   )}
 
                   {hasSideEffects && (
-                    <Alert variant="destructiveSubtle" data-testid="ai-rewind-side-effects-alert">
+                    <Alert
+                      variant="destructiveSubtle"
+                      surface="plain"
+                      className={hasFileChanges ? 'pt-1' : 'mt-1 border-t border-border/60 pt-3'}
+                      data-testid="ai-rewind-side-effects-alert"
+                    >
                       <TriangleAlertIcon aria-hidden="true" />
                       <AlertTitle>
                         {t('ai.workspace.rewind.sideEffectsTitle', { count: sideEffects.length })}

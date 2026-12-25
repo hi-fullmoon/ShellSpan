@@ -269,7 +269,8 @@ describe('AiSkillProposalSeat', () => {
     const dialogAlerts = dialog.querySelectorAll('[data-slot="alert"]');
     expect(dialogAlerts).toHaveLength(1);
     expect(dialogAlerts[0]).toHaveAttribute('data-variant', 'destructiveSubtle');
-    expect(dialogAlerts[0]).toHaveClass('border-border', 'bg-card');
+    expect(dialogAlerts[0]).toHaveAttribute('data-surface', 'plain');
+    expect(dialogAlerts[0]).toHaveClass('border-0', 'bg-transparent');
   });
 
   it('ignores backdrop clicks in the proposal edit dialog while allowing Escape to close', async () => {

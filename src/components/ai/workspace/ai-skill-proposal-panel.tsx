@@ -847,14 +847,14 @@ export function AiSkillProposalPanel({
                 </div>
 
                 {localErrors.includes('invalidName') && (
-                  <Alert variant="destructiveSubtle" size="sm">
+                  <Alert variant="destructiveSubtle" surface="plain" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{t('ai.workspace.skillProposal.error.invalidName')}</AlertDescription>
                   </Alert>
                 )}
 
                 {serverBlockingIssues.length > 0 && (
-                  <Alert variant="destructiveSubtle" size="sm">
+                  <Alert variant="destructiveSubtle" surface="plain" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>
                       {serverBlockingIssues.length === 1 ? (
@@ -871,7 +871,7 @@ export function AiSkillProposalPanel({
                 )}
 
                 {submitError && (
-                  <Alert variant="destructiveSubtle" size="sm" role="alert">
+                  <Alert variant="destructiveSubtle" surface="plain" size="sm" role="alert">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{submitError}</AlertDescription>
                   </Alert>

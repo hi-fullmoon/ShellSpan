@@ -24,8 +24,24 @@ describe('Alert compact typography', () => {
     );
     const alert = screen.getByRole('alert');
     expect(alert).toHaveAttribute('data-variant', variant);
+    expect(alert).toHaveAttribute('data-surface', 'card');
     expect(alert).toHaveClass('bg-card', 'border-border', 'text-foreground', iconClass);
     expect(alert).not.toHaveClass('bg-destructive/5', 'bg-app-warning/10', 'bg-primary/10');
+  });
+
+  it('supports a borderless plain surface for in-dialog notices', () => {
+    render(
+      <Alert variant="destructiveSubtle" surface="plain">
+        <InfoIcon aria-hidden="true" />
+        <AlertTitle>提示标题</AlertTitle>
+        <AlertDescription>提示正文</AlertDescription>
+      </Alert>,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('data-variant', 'destructiveSubtle');
+    expect(alert).toHaveAttribute('data-surface', 'plain');
+    expect(alert).toHaveClass('border-0', 'bg-transparent', 'px-0', '*:[svg]:text-destructive');
+    expect(alert).not.toHaveClass('bg-card', 'border-border');
   });
 
   it.each(['default', 'sm', 'xs'] as const)('uses a 4px icon gap at size %s', size => {

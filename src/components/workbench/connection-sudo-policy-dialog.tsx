@@ -469,7 +469,7 @@ export function ConnectionSudoPolicyDialog({
         />
         <CompactDialogBody className="flex-1">
           {loadingFailed ? (
-            <Alert variant="destructiveSubtle">
+            <Alert variant="destructiveSubtle" surface="plain">
               <CircleAlertIcon aria-hidden="true" />
               <AlertDescription className="flex flex-col gap-2">
                 {t('connection.sudo.loadFailed')}
@@ -486,7 +486,7 @@ export function ConnectionSudoPolicyDialog({
           ) : (
             <form id={id} noValidate className="@container/sudo-dialog flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
               {policy.managedByOtherProfile && !(runnerEnabled && draft.length > 0) && (
-                <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-other-profile-alert">
+                <Alert variant="warning" surface="plain" size="sm" role="alert" data-testid="connection-sudo-other-profile-alert">
                   <TriangleAlertIcon aria-hidden="true" />
                   <AlertDescription>
                     {t('connection.security.sudoOtherProfileHint', { profile: policy.managedByOtherProfile })}
@@ -497,10 +497,11 @@ export function ConnectionSudoPolicyDialog({
               {isRootProfile && draft.length > 0 ? (
                 <Alert
                   variant="warning"
+                  surface="plain"
                   size="sm"
                   role="alert"
                   data-testid="connection-sudo-root-operations-alert"
-                  className="flex flex-col gap-1.5 px-3 py-2.5 text-foreground"
+                  className="flex flex-col gap-1.5 text-foreground"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                     <div className="flex min-w-0 items-center gap-1">
@@ -530,6 +531,7 @@ export function ConnectionSudoPolicyDialog({
               ) : isRootProfile ? (
                 <Alert
                   variant="info"
+                  surface="plain"
                   size="sm"
                   role="note"
                   data-testid="connection-sudo-root-notice"
@@ -540,10 +542,11 @@ export function ConnectionSudoPolicyDialog({
               ) : !runnerEnabled && draft.length > 0 && (
                 <Alert
                   variant="warning"
+                  surface="plain"
                   size="sm"
                   role="alert"
                   data-testid="connection-sudo-runner-draft-notice"
-                  className="flex flex-col gap-1.5 px-3 py-2.5 text-foreground"
+                  className="flex flex-col gap-1.5 text-foreground"
                 >
                   <div className="flex min-w-0 items-center gap-1">
                     <TriangleAlertIcon
@@ -710,7 +713,7 @@ export function ConnectionSudoPolicyDialog({
 
                 <CardContent className="flex flex-col gap-2.5">
                   {runnerEnabled && draft.length === 0 && (
-                    <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-runner-empty-alert">
+                    <Alert variant="warning" surface="plain" size="sm" role="alert" data-testid="connection-sudo-runner-empty-alert">
                       <TriangleAlertIcon aria-hidden="true" />
                       <AlertDescription>{t('connection.sudo.runnerEmptyWarning')}</AlertDescription>
                     </Alert>

@@ -543,7 +543,7 @@ export function AiSkillsDialog({
 
                       {saveError && (
                         <div className="shrink-0 px-5 pt-3">
-                          <Alert variant="destructiveSubtle" size="sm" role="alert">
+                          <Alert variant="destructiveSubtle" surface="plain" size="sm" role="alert">
                             <TriangleAlertIcon aria-hidden="true" />
                             <AlertDescription>{saveError}</AlertDescription>
                           </Alert>
@@ -704,7 +704,7 @@ export function AiSkillsDialog({
 
               {loadError && (
                 <div className="shrink-0 px-5 pt-3">
-                  <Alert variant="destructiveSubtle" size="sm" role="alert">
+                  <Alert variant="destructiveSubtle" surface="plain" size="sm" role="alert">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{loadError}</AlertDescription>
                   </Alert>
@@ -713,7 +713,7 @@ export function AiSkillsDialog({
 
               {catalog && catalog.diagnostics.length > 0 && (
                 <div className="shrink-0 px-5 pt-3">
-                  <Alert variant="warning" size="sm">
+                  <Alert variant="warning" surface="plain" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>
                       {t('settings.ai.skills.diagnosticsNotice', { count: catalog.diagnostics.length })}

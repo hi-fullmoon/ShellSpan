@@ -751,7 +751,7 @@ export function ConnectionSandboxDialog({
           <CompactDialogBody className="flex-1" aria-busy={loading || runningAsyncOp || trusting}>
             {loading && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.loading')}</p>}
             {loadFailed && (
-              <Alert variant="destructiveSubtle" size="sm">
+              <Alert variant="destructiveSubtle" surface="plain" size="sm">
                 <CircleAlertIcon aria-hidden="true" />
                 <AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription>
               </Alert>
@@ -1138,7 +1138,7 @@ export function ConnectionSandboxDialog({
                       </p>
                     )}
                     {l3BlockedByRoot && (
-                      <Alert variant="warning" size="sm" role="alert" data-testid="connection-sandbox-l3-root-warning">
+                      <Alert variant="warning" surface="plain" size="sm" role="alert" data-testid="connection-sandbox-l3-root-warning">
                         <AlertTriangleIcon aria-hidden="true" />
                         <AlertDescription className="flex flex-col gap-2">
                           <span>{t('connection.sandbox.strictL3RootBlockedHint')}</span>
@@ -1224,7 +1224,7 @@ export function ConnectionSandboxDialog({
                 </div>
               )}
               {testError && (
-                <Alert variant="destructiveSubtle" size="sm">
+                <Alert variant="destructiveSubtle" surface="plain" size="sm">
                   <CircleAlertIcon aria-hidden="true" />
                   <AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription>
                 </Alert>

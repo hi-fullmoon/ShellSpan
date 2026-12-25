@@ -72,7 +72,7 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
                 )}
 
                 {warnings.length > 0 && (
-                  <Alert variant="destructiveSubtle" data-testid="update-restart-impact-alert">
+                  <Alert variant="destructiveSubtle" surface="plain" data-testid="update-restart-impact-alert">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertTitle>{t('update.restartDialog.impactTitle')}</AlertTitle>
                     <AlertDescription>

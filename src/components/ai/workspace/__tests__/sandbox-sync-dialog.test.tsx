@@ -113,7 +113,8 @@ describe('SandboxSyncDialog', () => {
     expect(alerts).toHaveLength(2);
     alerts.forEach((alert) => {
       expect(alert).toHaveAttribute('data-variant', 'destructiveSubtle');
-      expect(alert).toHaveClass('border-border', 'bg-card');
+      expect(alert).toHaveAttribute('data-surface', 'plain');
+      expect(alert).toHaveClass('border-0', 'bg-transparent');
     });
   });
 

@@ -9,21 +9,25 @@ const UNTITLED_DESCRIPTION_FOREGROUND =
 // Align to the first text line. Notices with padded text can add the same inset
 // without replacing the line-height calculation (including when text wraps).
 const alertVariants = cva(
-  "group/alert relative grid w-full rounded-lg border text-left [--alert-icon-inset:0px] has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] *:[svg]:self-start *:[svg]:translate-y-[calc((1lh-100%)/2+var(--alert-icon-inset))] *:[svg]:text-current",
+  "group/alert relative grid w-full text-left [--alert-icon-inset:0px] has-data-[slot=alert-action]:relative has-data-[slot=alert-action]:pr-18 has-[>svg]:grid-cols-[auto_1fr] *:[svg]:self-start *:[svg]:translate-y-[calc((1lh-100%)/2+var(--alert-icon-inset))] *:[svg]:text-current",
   {
     variants: {
       variant: {
-        default: "border-border bg-card text-card-foreground",
+        default: "text-card-foreground",
         info:
-          `border-border bg-card text-foreground *:[svg]:text-primary ${UNTITLED_DESCRIPTION_FOREGROUND}`,
+          `text-foreground *:[svg]:text-primary ${UNTITLED_DESCRIPTION_FOREGROUND}`,
         subtle:
-          "border-transparent bg-transparent text-[color:var(--app-primary)] *:data-[slot=alert-description]:text-current",
+          "text-[color:var(--app-primary)] *:data-[slot=alert-description]:text-current",
         warning:
-          `border-border bg-card text-foreground *:[svg]:text-app-warning ${UNTITLED_DESCRIPTION_FOREGROUND}`,
+          `text-foreground *:[svg]:text-app-warning ${UNTITLED_DESCRIPTION_FOREGROUND}`,
         destructive:
-          "border-border bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-destructive",
+          "text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-destructive",
         destructiveSubtle:
-          `border-border bg-card text-foreground *:[svg]:text-destructive ${UNTITLED_DESCRIPTION_FOREGROUND}`,
+          `text-foreground *:[svg]:text-destructive ${UNTITLED_DESCRIPTION_FOREGROUND}`,
+      },
+      surface: {
+        card: "rounded-lg border border-border bg-card",
+        plain: "rounded-none border-0 bg-transparent",
       },
       size: {
         default: "gap-1 px-3 py-2.5 text-sm has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-4",
@@ -31,8 +35,19 @@ const alertVariants = cva(
         xs: "gap-0 px-1.5 py-1 text-xs has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-3.5",
       },
     },
+    compoundVariants: [
+      {
+        surface: "plain",
+        className: "px-0 py-0.5",
+      },
+      {
+        variant: "subtle",
+        className: "border-transparent bg-transparent",
+      },
+    ],
     defaultVariants: {
       variant: "default",
+      surface: "card",
       size: "default",
     },
   }
@@ -41,6 +56,7 @@ const alertVariants = cva(
 function Alert({
   className,
   variant = "default",
+  surface = "card",
   size = "default",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
@@ -48,9 +64,10 @@ function Alert({
     <div
       data-slot="alert"
       data-variant={variant}
+      data-surface={surface}
       data-size={size}
       role="alert"
-      className={cn(alertVariants({ variant, size }), className)}
+      className={cn(alertVariants({ variant, surface, size }), className)}
       {...props}
     />
   )

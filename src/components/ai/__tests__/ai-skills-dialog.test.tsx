@@ -168,7 +168,8 @@ describe('AiSkillsDialog', () => {
     expect(saveErrorText).toBeVisible();
     const saveErrorAlert = saveErrorText.closest('[data-slot="alert"]');
     expect(saveErrorAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
-    expect(saveErrorAlert).toHaveClass('border-border', 'bg-card');
+    expect(saveErrorAlert).toHaveAttribute('data-surface', 'plain');
+    expect(saveErrorAlert).toHaveClass('border-0', 'bg-transparent');
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
