@@ -83,7 +83,11 @@ fn scratch_remote_account_roots_execute_and_collect_without_project_writes() {
         )
         .unwrap();
     assert_ne!(parent.root, child.root);
-    assert!(parent.root.contains("/.shellspan-server/scratch/"));
+    let expected_scratch = format!(
+        "/{}/scratch/",
+        crate::path_utils::remote_server_directory_name()
+    );
+    assert!(parent.root.contains(&expected_scratch));
     assert!(!Path::new(&parent.root).starts_with(project));
     for root in [&parent.root, &child.root] {
         assert_eq!(
@@ -191,18 +195,16 @@ fn scratch_remote_account_roots_execute_and_collect_without_project_writes() {
         .unwrap();
     assert_missing(&connected.sftp, &parent_root);
     assert_missing(&connected.sftp, &child_root);
-    let base = Path::new(&parent_root).parent().unwrap().parent().unwrap();
-    assert_missing(&connected.sftp, base.to_str().unwrap());
+    let scratch_root = Path::new(&parent_root).parent().unwrap();
+    assert!(connected.sftp.lstat(scratch_root).is_ok());
     drop(second_lease);
     second_store
         .cleanup_at(now() + FAILURE_TTL_MS * 2, &services)
         .unwrap();
     assert_missing(&connected.sftp, &second_files);
-    let second_instance = Path::new(&second_files).parent().unwrap().parent().unwrap();
-    let scratch_root = second_instance.parent().unwrap();
-    let server_root = scratch_root.parent().unwrap();
-    assert_missing(&connected.sftp, second_instance.to_str().unwrap());
-    assert_missing(&connected.sftp, scratch_root.to_str().unwrap());
+    let second_scratch_root = Path::new(&second_files).parent().unwrap();
+    let server_root = second_scratch_root.parent().unwrap();
+    assert_missing(&connected.sftp, second_scratch_root.to_str().unwrap());
     assert_missing(&connected.sftp, server_root.to_str().unwrap());
     let project_after = connected
         .sftp

@@ -314,7 +314,8 @@ describe('ShortcutHintOverlay', () => {
     });
     expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
 
-    // Disabling shortcutHoldHints suppresses the leader HUD while leaving leader shortcuts functional.
+    // Disabling shortcutHoldHints suppresses the leader HUD while leaving leader shortcuts
+    // and Escape/pointer/blur cancellation functional.
     act(() => {
       useAppStore.getState().setShortcutHoldHints(false);
     });
@@ -325,6 +326,44 @@ describe('ShortcutHintOverlay', () => {
       vi.advanceTimersByTime(TERMINAL_LEADER_HINT_DELAY_MS);
     });
     expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+    });
+    expect(split).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+    });
+    expect(split).toHaveBeenCalledTimes(2);
+
+    // Pausing timeout by hovering HUD then hiding HUD via setting must resume timeout instead of wedging armed state.
+    act(() => {
+      useAppStore.getState().setShortcutHoldHints(true);
+    });
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_HINT_DELAY_MS);
+    });
+    const hoveredHud = document.querySelector('[data-slot="terminal-leader-hud"]');
+    expect(hoveredHud).not.toBeNull();
+    act(() => {
+      hoveredHud?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      hoveredHud?.dispatchEvent(new Event('pointerenter', { bubbles: false }));
+    });
+    act(() => {
+      useAppStore.getState().setShortcutHoldHints(false);
+    });
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_TIMEOUT_MS);
+    });
     act(() => {
       handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
     });

@@ -373,6 +373,21 @@ const Terminal: React.FC = () => {
     const pruned = pruneEmptyTerminalGroups(nextLayout);
     if (!pruned || pruned.kind === 'group') {
       setSplit(null);
+      if (pruned?.kind === 'group' && pruned.sessionIds.length > 0) {
+        const orderedIds = pruned.sessionIds;
+        useTerminalStore.setState((state) => {
+          const orderedSet = new Set(orderedIds);
+          const reordered = [
+            ...orderedIds
+              .map((id) => state.sessions.find((session) => session.sessionId === id))
+              .filter((session): session is TerminalSession => Boolean(session)),
+            ...state.sessions.filter((session) => !orderedSet.has(session.sessionId)),
+          ];
+          const unchanged = reordered.length === state.sessions.length
+            && reordered.every((session, index) => session === state.sessions[index]);
+          return unchanged ? state : { sessions: reordered };
+        });
+      }
       const nextActiveId = pruned?.activeSessionId || currentSessions[0]?.sessionId;
       if (nextActiveId) setActiveSession(nextActiveId);
       return;
@@ -892,21 +907,22 @@ const Terminal: React.FC = () => {
   }, [canCreateSplitAt, getCrossGroupInsertIndex, getGroupRegionAtPoint, sessions, split]);
 
   const handleTabDragEnd = useCallback((sessionId: string, source: TerminalGroupSlot | null, x: number, y: number): boolean => {
+    const resolvedSessionId = resolveCurrentSessionId(useTerminalStore.getState().sessions, sessionId) ?? sessionId;
     if (split && source) {
       const target = getGroupRegionAtPoint(x, y);
       setDropPreview(null);
       if (!target) return false;
       if (target.region === 'tab-bar') {
         return target.slot !== source
-          ? moveTabToGroup(sessionId, source, target.slot, getCrossGroupInsertIndex(sessionId, target.slot, target.element, x))
+          ? moveTabToGroup(resolvedSessionId, source, target.slot, getCrossGroupInsertIndex(resolvedSessionId, target.slot, target.element, x))
           : false;
       }
       const direction = getTerminalSplitDirection(target.element.getBoundingClientRect(), x, y);
-      if (direction) return createOrArrangeSplit(sessionId, direction, target.slot);
+      if (direction) return createOrArrangeSplit(resolvedSessionId, direction, target.slot);
       if (target.slot === source) return true;
       const targetGroup = findTerminalGroup(split, target.slot);
       return targetGroup
-        ? moveTabToGroup(sessionId, source, target.slot, targetGroup.sessionIds.length)
+        ? moveTabToGroup(resolvedSessionId, source, target.slot, targetGroup.sessionIds.length)
         : false;
     }
     const content = terminalAreaRef.current?.querySelector<HTMLElement>('[data-terminal-content]');
@@ -914,7 +930,7 @@ const Terminal: React.FC = () => {
       ? getTerminalSplitDirection(content.getBoundingClientRect(), x, y)
       : null;
     setDropPreview(null);
-    return direction ? createOrArrangeSplit(sessionId, direction) : false;
+    return direction ? createOrArrangeSplit(resolvedSessionId, direction) : false;
   }, [createOrArrangeSplit, getCrossGroupInsertIndex, getGroupRegionAtPoint, moveTabToGroup, split]);
 
   // Leader-key split commands (v/s): split the focused group's active tab.

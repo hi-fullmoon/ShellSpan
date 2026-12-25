@@ -1111,4 +1111,67 @@ describe('TerminalContextMenu', () => {
 
     expect(useTerminalStore.getState().sessions.map((s) => s.sessionId)).toEqual(['r1', 'sb1']);
   });
+
+  it('resolves a reconnected session id so close-others excludes itself and rename updates the live session', async () => {
+    addSession('s1', 'Primary');
+    addSession('s2', 'Peer');
+    const staleSnapshot = useTerminalStore.getState().sessions.find((s) => s.sessionId === 's1')!;
+
+    const { rerender } = render(
+      <TerminalContextMenu
+        open
+        x={10}
+        y={10}
+        session={staleSnapshot}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Session s1 automatically reconnects to s1-new while the menu is open with the old snapshot.
+    act(() => {
+      useTerminalStore.getState().reconnectSession('s1', {
+        sessionId: 's1-new',
+        title: 'Primary',
+        host: 'host',
+        port: 22,
+        username: 'username',
+      });
+    });
+
+    fireEvent.click(screen.getByText('terminal.tab.closeOthers'));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Peer')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Primary')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByText('common.close'));
+    });
+    expect(useTerminalStore.getState().sessions.map((s) => s.sessionId)).toEqual(['s1-new']);
+
+    // Reopen menu with the same stale snapshot, start rename, reconnect again, and confirm rename.
+    rerender(
+      <TerminalContextMenu
+        open
+        x={10}
+        y={10}
+        session={staleSnapshot}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText('common.rename'));
+    act(() => {
+      useTerminalStore.getState().reconnectSession('s1-new', {
+        sessionId: 's1-newest',
+        title: 'Primary',
+        host: 'host',
+        port: 22,
+        username: 'username',
+      });
+    });
+    const input = screen.getByLabelText('common.name');
+    fireEvent.change(input, { target: { value: 'Renamed Primary' } });
+    fireEvent.click(screen.getByText('common.save'));
+
+    expect(useTerminalStore.getState().sessions.find((s) => s.sessionId === 's1-newest')?.title).toBe('Renamed Primary');
+  });
 });

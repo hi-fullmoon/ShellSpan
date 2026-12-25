@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 // Keep Unix domain socket paths comfortably under Linux's 108-byte `sun_path` limit:
 // - fallback (`$XDG_RUNTIME_DIR` / `/tmp`): `{parent}/.ss-nip-<32>/control.control` (+57 bytes)
-// - managed (`~/.shellspan-server/run/nip`): `{parent}/<32>/control.control` (+49 bytes)
+// - managed (`~/.shellspan[-dev]-server/run/nip`): `{parent}/<32>/control.control` (+49 bytes)
 pub(crate) const MAX_EXEC_FALLBACK_PARENT_BYTES: usize = 48;
 pub(crate) const MAX_EXEC_MANAGED_PARENT_BYTES: usize = 52;
 pub(crate) const MAX_MANAGED_RUNTIME_PARENT_BYTES: usize = 180;
@@ -44,7 +44,7 @@ pub(crate) struct ResolvedRuntimeDir {
 }
 
 impl ResolvedRuntimeDir {
-    /// Under a managed `~/.shellspan-server/run/<subdir>` directory the parent
+    /// Under a managed `~/.shellspan[-dev]-server/run/<subdir>` directory the parent
     /// path already namespaces the entry, so use the compact 32-hex ID directly.
     /// Only when falling back to shared `/tmp` or `$XDG_RUNTIME_DIR` do we
     /// prepend `fallback_prefix`.
@@ -112,7 +112,7 @@ pub(crate) fn is_managed_runtime_dir_path(path: &str) -> bool {
             .and_then(|parent| parent.parent())
             .and_then(|grandparent| grandparent.file_name())
             .and_then(|name| name.to_str())
-            == Some(".shellspan-server")
+            == Some(crate::path_utils::remote_server_directory_name())
 }
 
 pub(crate) fn parse_runtime_dir_output(
@@ -171,9 +171,10 @@ fn build_probe_script(
     };
 
     let managed_block = if is_valid_subdir_name(subdir) {
+        let server_dir = crate::path_utils::remote_server_directory_name();
         format!(
             r#"if [ -n "${{HOME:-}}" ] && [ "${{HOME}}" != "/" ]; then
-  ss_try_managed "${{HOME%/}}/.shellspan-server" "${{HOME%/}}/.shellspan-server/run" "${{HOME%/}}/.shellspan-server/run/{subdir}" && exit 0
+  ss_try_managed "${{HOME%/}}/{server_dir}" "${{HOME%/}}/{server_dir}/run" "${{HOME%/}}/{server_dir}/run/{subdir}" && exit 0
 fi"#
         )
     } else {
@@ -290,7 +291,9 @@ pub(crate) fn managed_runtime_ancestors(entry_path: &Path) -> Vec<&Path> {
     let Some(server_dir) = run_dir.parent() else {
         return Vec::new();
     };
-    if server_dir.file_name().and_then(|name| name.to_str()) != Some(".shellspan-server") {
+    if server_dir.file_name().and_then(|name| name.to_str())
+        != Some(crate::path_utils::remote_server_directory_name())
+    {
         return Vec::new();
     }
     vec![subdir_dir, run_dir, server_dir]
@@ -487,28 +490,23 @@ mod tests {
 
     #[test]
     fn parse_runtime_dir_output_enforces_bounds_and_safety() {
+        let server_dir = crate::path_utils::remote_server_directory_name();
+        let integration_dir = format!("/home/alice/{server_dir}/run/integration");
+        let integration_output = format!("banner\ntag\t{integration_dir}/\t1700000000\n");
         assert_eq!(
             parse_runtime_dir_output(
                 "tag",
-                b"banner\ntag\t/home/alice/.shellspan-server/run/integration/\t1700000000\n",
-                RuntimeDirCapability::Fifo,
+                integration_output.as_bytes(),
+                RuntimeDirCapability::Fifo
             ),
-            Some((
-                "/home/alice/.shellspan-server/run/integration".into(),
-                Some(1_700_000_000)
-            ))
+            Some((integration_dir, Some(1_700_000_000)))
         );
         // Managed nip directory permits up to 52 bytes (`.../run/nip/<32>/control.control` <= 101).
+        let nip_dir = format!("/home/administrator/{server_dir}/run/nip");
+        let nip_output = format!("tag\t{nip_dir}\t1700000000\n");
         assert_eq!(
-            parse_runtime_dir_output(
-                "tag",
-                b"tag\t/home/administrator/.shellspan-server/run/nip\t1700000000\n",
-                RuntimeDirCapability::Exec,
-            ),
-            Some((
-                "/home/administrator/.shellspan-server/run/nip".into(),
-                Some(1_700_000_000)
-            ))
+            parse_runtime_dir_output("tag", nip_output.as_bytes(), RuntimeDirCapability::Exec),
+            Some((nip_dir, Some(1_700_000_000)))
         );
         assert_eq!(
             parse_runtime_dir_output("tag", b"tag\t/\t1700000000\n", RuntimeDirCapability::Fifo),
@@ -522,10 +520,11 @@ mod tests {
             ),
             None
         );
+        let duplicate_output = format!("tag\t/tmp\ntag\t/home/u/{server_dir}/run/nip\n");
         assert_eq!(
             parse_runtime_dir_output(
                 "tag",
-                b"tag\t/tmp\ntag\t/home/u/.shellspan-server/run/nip\n",
+                duplicate_output.as_bytes(),
                 RuntimeDirCapability::Exec
             ),
             None
@@ -534,71 +533,87 @@ mod tests {
 
     #[test]
     fn managed_runtime_ancestors_matches_only_run_subdir_layout() {
+        let server_dir = crate::path_utils::remote_server_directory_name();
+        let other_server_dir = if cfg!(debug_assertions) {
+            crate::path_utils::SHELLSPAN_REMOTE_SERVER_DIRECTORY
+        } else {
+            crate::path_utils::SHELLSPAN_DEV_REMOTE_SERVER_DIRECTORY
+        };
+        let root_server = format!("/root/{server_dir}");
+        let root_run = format!("{root_server}/run");
+        let root_nip = format!("{root_run}/nip");
+        let root_nip_entry = format!("{root_nip}/0123456789abcdef0123456789abcdef");
         assert_eq!(
-            managed_runtime_ancestors(Path::new(
-                "/root/.shellspan-server/run/nip/0123456789abcdef0123456789abcdef"
-            )),
+            managed_runtime_ancestors(Path::new(&root_nip_entry)),
             vec![
-                Path::new("/root/.shellspan-server/run/nip"),
-                Path::new("/root/.shellspan-server/run"),
-                Path::new("/root/.shellspan-server"),
+                Path::new(&root_nip),
+                Path::new(&root_run),
+                Path::new(&root_server),
             ]
         );
+        let alice_server = format!("/home/alice/{server_dir}");
+        let alice_run = format!("{alice_server}/run");
+        let alice_integration = format!("{alice_run}/integration");
+        let alice_integration_entry =
+            format!("{alice_integration}/0123456789abcdef0123456789abcdef");
         assert_eq!(
-            managed_runtime_ancestors(Path::new(
-                "/home/alice/.shellspan-server/run/integration/0123456789abcdef0123456789abcdef"
-            )),
+            managed_runtime_ancestors(Path::new(&alice_integration_entry)),
             vec![
-                Path::new("/home/alice/.shellspan-server/run/integration"),
-                Path::new("/home/alice/.shellspan-server/run"),
-                Path::new("/home/alice/.shellspan-server"),
+                Path::new(&alice_integration),
+                Path::new(&alice_run),
+                Path::new(&alice_server),
             ]
         );
+        let alice_vim = format!("{alice_run}/vim");
+        let alice_vim_entry = format!("{alice_vim}/0123456789abcdef0123456789abcdef");
         assert_eq!(
-            managed_runtime_ancestors(Path::new(
-                "/home/alice/.shellspan-server/run/vim/0123456789abcdef0123456789abcdef"
-            )),
+            managed_runtime_ancestors(Path::new(&alice_vim_entry)),
             vec![
-                Path::new("/home/alice/.shellspan-server/run/vim"),
-                Path::new("/home/alice/.shellspan-server/run"),
-                Path::new("/home/alice/.shellspan-server"),
+                Path::new(&alice_vim),
+                Path::new(&alice_run),
+                Path::new(&alice_server),
             ]
         );
+        let other_entry =
+            format!("/root/{other_server_dir}/run/nip/0123456789abcdef0123456789abcdef");
+        assert!(managed_runtime_ancestors(Path::new(&other_entry)).is_empty());
         assert!(managed_runtime_ancestors(Path::new("/tmp/.shellspan-vim-abc")).is_empty());
         assert!(managed_runtime_ancestors(Path::new("/run/user/1000/.ss-nip-0123")).is_empty());
     }
 
     #[test]
     fn probe_script_matches_capability_and_subdir() {
+        let server_dir = crate::path_utils::remote_server_directory_name();
         let fifo = build_probe_script("t1", "p1", "vim", RuntimeDirCapability::Fifo);
         assert!(fifo.contains("mkfifo -m 600"));
-        assert!(fifo.contains(".shellspan-server/run/vim"));
+        assert!(fifo.contains(&format!("{server_dir}/run/vim")));
         assert!(!fifo.contains("XDG_RUNTIME_DIR"));
 
         let exec = build_probe_script("t2", "p2", "nip", RuntimeDirCapability::Exec);
         assert!(exec.contains("XDG_RUNTIME_DIR"));
-        assert!(exec.contains(".shellspan-server/run/nip"));
+        assert!(exec.contains(&format!("{server_dir}/run/nip")));
         assert!(exec.contains("#!/bin/sh"));
 
         let file = build_probe_script("t3", "p3", "proc", RuntimeDirCapability::File);
         assert!(file.contains("set -C"));
-        assert!(file.contains(".shellspan-server/run/proc"));
+        assert!(file.contains(&format!("{server_dir}/run/proc")));
         assert!(!file.contains("mkfifo"));
     }
 
     #[test]
     fn hex_prefixed_and_proc_receipt_name_matchers_are_strict() {
+        let server_dir = crate::path_utils::remote_server_directory_name();
         let hex32 = "0123456789abcdef0123456789abcdef";
 
         // Managed directories use compact 32-hex IDs without redundant prefixes.
         let managed_nip = ResolvedRuntimeDir {
-            path: "/home/alice/.shellspan-server/run/nip".into(),
+            path: format!("/home/alice/{server_dir}/run/nip"),
             remote_now_secs: None,
             is_managed: true,
         };
         assert_eq!(
             managed_nip.entry_path(".ss-nip-", hex32, ""),
-            format!("/home/alice/.shellspan-server/run/nip/{hex32}")
+            format!("/home/alice/{server_dir}/run/nip/{hex32}")
         );
         assert!(managed_nip.matches_stale_entry_name(hex32, ".ss-nip-", ""));
         assert!(!managed_nip.matches_stale_entry_name(&format!(".ss-nip-{hex32}"), ".ss-nip-", ""));
@@ -618,12 +633,12 @@ mod tests {
         assert!(fallback_nip.matches_stale_entry_name(&format!(".ss-nip-{hex32}"), ".ss-nip-", ""));
 
         let managed_proc = ProcRuntimeDir {
-            path: "/home/alice/.shellspan-server/run/proc".into(),
+            path: format!("/home/alice/{server_dir}/run/proc"),
             is_managed: true,
         };
         assert_eq!(
             managed_proc.pid_file_path(hex32),
-            format!("/home/alice/.shellspan-server/run/proc/{hex32}.pid")
+            format!("/home/alice/{server_dir}/run/proc/{hex32}.pid")
         );
         assert!(is_proc_receipt_file_name(&format!("{hex32}.pid"), true));
         assert!(is_proc_receipt_file_name(&format!("{hex32}.exit"), true));

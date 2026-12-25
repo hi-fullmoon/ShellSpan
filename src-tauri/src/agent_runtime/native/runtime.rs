@@ -1575,7 +1575,7 @@ impl NativeToolEngine {
             }
             if scope.paths.iter().any(|path| {
                 path.split(['/', '\\'])
-                    .any(|p| p == ".shellspan-server" || p.starts_with(".shellspan-agent-scratch-"))
+                    .any(crate::path_utils::is_remote_server_directory_name)
             }) {
                 return Err(
                     "AGENT_SCRATCH_SCOPE_DENIED: use this session's fileScope=scratch target"
@@ -2879,9 +2879,10 @@ mod tests {
             step_id: "step".into(),
         };
         for path in [
-            "/root/.shellspan-server/scratch/inst/key/files/probe.sh",
-            ".shellspan-server/scratch/inst/key/files/probe.sh",
-            "/root/.shellspan-agent-scratch-legacy/key/files/probe.sh",
+            "/root/.shellspan-server/scratch/2722cb831d52-3d8ba9d8b26b75e7/probe.sh",
+            ".shellspan-server/scratch/2722cb831d52-3d8ba9d8b26b75e7/probe.sh",
+            "/root/.shellspan-dev-server/scratch/2722cb831d52-3d8ba9d8b26b75e7/probe.sh",
+            ".shellspan-dev-server/scratch/2722cb831d52-3d8ba9d8b26b75e7/probe.sh",
         ] {
             let call = AgentToolCallNative {
                 request_id: "request".into(),

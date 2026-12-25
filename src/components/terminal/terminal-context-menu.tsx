@@ -21,6 +21,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/useToast';
 import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import { getTerminalMenuDirectory, openTerminalSftpPath, revealTerminalCurrentDirectory } from '@/lib/terminal/terminal-current-directory';
+import { resolveTabSessionById } from './tab-bar-shared';
 
 const TAB_COLORS = [
   '#ef4444',
@@ -125,16 +126,20 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
 
   useEffect(() => {
     if (!reconnectConfirmTarget) return;
-    if (!sessions.some((s) => s.sessionId === reconnectConfirmTarget.sessionId)) {
+    if (!resolveTabSessionById(sessions, reconnectConfirmTarget.sessionId)) {
       setReconnectConfirmTarget(null);
     }
   }, [reconnectConfirmTarget, sessions]);
 
-  const target = session ?? renameTarget ?? confirmationTarget ?? reconnectConfirmTarget;
-  const orderedIds = confirmationOrder ?? orderedSessionIds ?? sessions.map((s) => s.sessionId);
+  const rawTarget = session ?? renameTarget ?? confirmationTarget ?? reconnectConfirmTarget;
+  const target = rawTarget ? (resolveTabSessionById(sessions, rawTarget.sessionId) ?? rawTarget) : null;
+  const rawOrderedIds = confirmationOrder ?? orderedSessionIds ?? sessions.map((s) => s.sessionId);
+  const orderedIds = Array.from(new Set(
+    rawOrderedIds.map((id) => resolveTabSessionById(sessions, id)?.sessionId ?? id),
+  ));
   const targetIsSandbox = isManagedSandboxSession(target);
   const isClosablePeer = (sessionId: string): boolean => {
-    const found = sessions.find((s) => s.sessionId === sessionId);
+    const found = resolveTabSessionById(sessions, sessionId);
     return Boolean(found && !found.pinned && isManagedSandboxSession(found) === targetIsSandbox);
   };
 
@@ -167,7 +172,7 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
 
   if (!target) return null;
 
-  const liveSession = sessions.find((s) => s.sessionId === target.sessionId) ?? target;
+  const liveSession = target;
   const canReconnect = !liveSession.reconnecting
     && !liveSession.pendingConnection
     && liveSession.status !== 'connecting'
@@ -212,16 +217,16 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
     const openDefault = (profileId: string) => document.dispatchEvent(new CustomEvent('shellspan:connect-profile', {
       detail: { profileId, target: 'sftp' },
     }));
-    const current = useTerminalStore.getState().sessions.find((session) => session.sessionId === target.sessionId);
+    const current = resolveTabSessionById(useTerminalStore.getState().sessions, target.sessionId);
     if (current?.status !== 'connected') {
       openDefault(target.profileId);
       return;
     }
-    void getTerminalMenuDirectory(target.sessionId).then((directory) => {
-      const current = useTerminalStore.getState().sessions.find((session) => session.sessionId === target.sessionId);
-      if (!current?.profileId) return;
-      if (directory && openTerminalSftpPath(current, directory)) return;
-      openDefault(current.profileId);
+    void getTerminalMenuDirectory(current.sessionId).then((directory) => {
+      const latest = resolveTabSessionById(useTerminalStore.getState().sessions, current.sessionId);
+      if (!latest?.profileId) return;
+      if (directory && openTerminalSftpPath(latest, directory)) return;
+      openDefault(latest.profileId);
     });
   };
 
@@ -270,7 +275,9 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
 
   const handleRenameConfirm = (value: string): void => {
     if (!renameTarget) return;
-    updateTitle(renameTarget.sessionId, value);
+    const currentTarget = resolveTabSessionById(useTerminalStore.getState().sessions, renameTarget.sessionId)
+      ?? renameTarget;
+    updateTitle(currentTarget.sessionId, value);
     setRenameTarget(null);
   };
 
@@ -367,7 +374,7 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
           useTerminalStore.getState().toggleReadOnly(target.sessionId);
           onClose();
         }}>
-          {t(sessions.find((session) => session.sessionId === target.sessionId)?.readOnly
+          {t(target.readOnly
             ? 'terminal.inputLock.unlock' : 'terminal.inputLock.lock')}
         </MenuItem>
         <Separator className="my-0.5" />
@@ -452,7 +459,11 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
         onConfirm={() => {
           const confirmed = reconnectConfirmTarget;
           setReconnectConfirmTarget(null);
-          if (confirmed) void reconnect(confirmed.sessionId, false, { resetBuffer: true });
+          if (confirmed) {
+            const currentTarget = resolveTabSessionById(useTerminalStore.getState().sessions, confirmed.sessionId)
+              ?? confirmed;
+            void reconnect(currentTarget.sessionId, false, { resetBuffer: true });
+          }
         }}
       />
       <ConfirmationDialog

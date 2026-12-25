@@ -8,6 +8,7 @@ import { useActiveController } from '@/components/terminal/hooks/use-active-cont
 import {
   resolveTerminalTheme,
   terminalRegistry,
+  type TerminalController,
 } from '@/components/terminal/registry/terminal-registry';
 import { handleTerminalLeaderKeydown } from '@/components/terminal/terminal-leader';
 import { installTerminalSelectionGuard } from '@/components/terminal/terminal-selection-guard';
@@ -727,7 +728,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     backgroundColor: terminalTheme?.background ?? 'var(--app-surface)',
     color: terminalTheme?.foreground ?? 'var(--app-text)',
   };
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchState, setSearchState] = useState<{ open: boolean; controller: TerminalController | undefined }>({
+    open: false,
+    controller: undefined,
+  });
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
   const floatingLeaseBarOffsetRef = useRef<FloatingBarOffset>(ZERO_FLOATING_BAR_OFFSET);
   const [pendingPaste, setPendingPaste] = useState<{
@@ -745,11 +749,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const controller = useSyncExternalStore(terminalRegistry.subscribe, () =>
     activeSessionId === null ? undefined : terminalRegistry.get(activeSessionId),
   );
+  const searchOpen = searchState.open && searchState.controller === controller;
   const previousControllerRef = useRef(controller);
   useEffect(() => {
     if (previousControllerRef.current === controller) return;
     previousControllerRef.current = controller;
-    setSearchOpen(false);
+    setSearchState({ open: false, controller: undefined });
     setSearchInitialQuery('');
     floatingLeaseBarOffsetRef.current = ZERO_FLOATING_BAR_OFFSET;
   }, [controller]);
@@ -867,12 +872,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     if (searchOpen) return;
     const selection = terminal?.getSelection() ?? '';
     setSearchInitialQuery(selection.trim() && !/[\r\n]/.test(selection) ? selection : '');
-    setSearchOpen(true);
-  }, [searchOpen, terminal]);
+    setSearchState({ open: true, controller });
+  }, [controller, searchOpen, terminal]);
 
   const handleCloseSearch = useCallback((): void => {
     clearSearch();
-    setSearchOpen(false);
+    setSearchState({ open: false, controller: undefined });
     focus();
   }, [clearSearch, focus]);
 
@@ -891,8 +896,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     }
     const targets = getTerminalBroadcastTargets(activeSessionId);
     const multiline = /[\r\n]/.test(text);
+    const hasControlChars = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(text);
     const large = new Blob([text]).size > 5 * 1024;
     if (((multiLinePasteWarning || targets.length > 0) && multiline)
+      || hasControlChars
       || ((largePasteWarning || targets.length > 0) && large)) {
       const sessionsById = new Map(
         useTerminalStore.getState().sessions.map((item) => [item.sessionId, item]),

@@ -3,13 +3,16 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useI18n } from '@/hooks/useI18n';
 
+const PREVIEW_HIDDEN_CHAR_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
 export function formatPastePreviewText(text: string): string {
-  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, (char) => {
+  return text.replace(PREVIEW_HIDDEN_CHAR_PATTERN, (char) => {
     const code = char.charCodeAt(0);
     if (code === 0x1b) return '␛';
     if (code === 0x7f) return '␡';
     if (code < 0x20) return `^${String.fromCharCode(code + 64)}`;
-    return `\\x${code.toString(16).toUpperCase().padStart(2, '0')}`;
+    if (code <= 0x9f) return `\\x${code.toString(16).toUpperCase().padStart(2, '0')}`;
+    return `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`;
   });
 }
 

@@ -422,4 +422,76 @@ describe('terminal workspace serialization', () => {
     }
     expect(parseTerminalWorkspace(JSON.stringify({ version: 1, sessions: [], layout })).layout).toBeNull();
   });
+
+  it('prunes groups that become empty after stripping excluded sessions', () => {
+    const sessions: TerminalSession[] = [
+      {
+        sessionId: 'remote-1',
+        title: 'Remote',
+        host: 'prod.example.com',
+        port: 22,
+        username: 'alice',
+        status: 'connected',
+        profileId: 'profile-1',
+      },
+      {
+        sessionId: 'sandbox-only',
+        title: 'Sandbox',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+        status: 'connected',
+        ptyInfo: {
+          transportKind: 'localPty',
+          sandboxBinding: {
+            agentSessionId: 'agent-1',
+            kind: 'macNono',
+            workspaceRoot: '/sandbox/work',
+            policyDigest: 'digest',
+            networkMode: 'blocked',
+          },
+        },
+      },
+    ];
+    const layout: TerminalSplitState = {
+      kind: 'split',
+      orientation: 'vertical',
+      first: { kind: 'group', id: 'first', sessionIds: ['remote-1'], activeSessionId: 'remote-1' },
+      second: { kind: 'group', id: 'second', sessionIds: ['sandbox-only'], activeSessionId: 'sandbox-only' },
+    };
+
+    const parsed = JSON.parse(serializeTerminalWorkspace(sessions, layout));
+    expect(parsed.layout).toEqual({
+      kind: 'group',
+      id: 'first',
+      sessionIds: ['remote-1'],
+      activeSessionId: 'remote-1',
+    });
+  });
+
+  it('deduplicates session ids across sessions and layout groups when parsing corrupted snapshots', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      sessions: [
+        { sessionId: 's1', title: 'First', host: 'h', port: 22, username: 'u', profileId: 'p1' },
+        { sessionId: 's1', title: 'Duplicate', host: 'h', port: 22, username: 'u', profileId: 'p1' },
+        { sessionId: 's2', title: 'Second', host: 'h', port: 22, username: 'u', profileId: 'p2' },
+      ],
+      layout: {
+        kind: 'split',
+        orientation: 'vertical',
+        first: { kind: 'group', id: 'first', sessionIds: ['s1', 's1'], activeSessionId: 's1' },
+        second: { kind: 'group', id: 'second', sessionIds: ['s1', 's2'], activeSessionId: 's1' },
+      },
+    });
+
+    const parsed = parseTerminalWorkspace(raw);
+    expect(parsed.sessions.map((s) => `${s.sessionId}:${s.title}`)).toEqual(['s1:First', 's2:Second']);
+    expect(parsed.layout).toEqual({
+      kind: 'split',
+      orientation: 'vertical',
+      first: { kind: 'group', id: 'first', sessionIds: ['s1'], activeSessionId: 's1' },
+      second: { kind: 'group', id: 'second', sessionIds: ['s2'], activeSessionId: 's2' },
+    });
+  });
 });

@@ -178,6 +178,59 @@ describe('terminal capabilities', () => {
     expect(useTerminalBroadcastStore.getState().sessionIds).toEqual(new Set([first, third]));
   });
 
+  it('locks splitGroup targets on enable instead of silently enrolling switched, newly opened, or newly split tabs', () => {
+    const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const [first, second, bystander, openedLater] = ids;
+    const store = useTerminalStore.getState();
+    for (const sessionId of [first, second, bystander]) {
+      store.addSession({ sessionId, title: hostname(), host: hostname(), port: 22, username: userInfo().username });
+      store.setStatus(sessionId, { sessionId, status: 'connected' });
+    }
+    useAppStore.getState().setActiveSection('terminal');
+
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      first: { kind: 'group', id: 'first', sessionIds: [first], activeSessionId: first },
+      second: { kind: 'group', id: 'second', sessionIds: [second, bystander], activeSessionId: second },
+    });
+    useTerminalBroadcastStore.getState().configure('splitGroup');
+    expect(useTerminalBroadcastStore.getState().mode).toBe('splitGroup');
+    expect(useTerminalBroadcastStore.getState().sessionIds).toEqual(new Set([first, second]));
+
+    // Switching the second pane's active tab to bystander must not silently enroll bystander.
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      first: { kind: 'group', id: 'first', sessionIds: [first], activeSessionId: first },
+      second: { kind: 'group', id: 'second', sessionIds: [second, bystander], activeSessionId: bystander },
+    });
+    expect(useTerminalBroadcastStore.getState().sessionIds).toEqual(new Set([first, second]));
+    expect(getTerminalBroadcastTargets(first)).toEqual([second]);
+    expect(getTerminalBroadcastTargets(bystander)).toEqual([]);
+
+    // Opening a brand-new connected session and splitting a new pane for it must not enroll it either.
+    store.addSession({ sessionId: openedLater, title: hostname(), host: hostname(), port: 22, username: userInfo().username });
+    store.setStatus(openedLater, { sessionId: openedLater, status: 'connected' });
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      first: { kind: 'group', id: 'first', sessionIds: [first], activeSessionId: first },
+      second: {
+        kind: 'split',
+        orientation: 'horizontal',
+        first: { kind: 'group', id: 'second', sessionIds: [second, bystander], activeSessionId: bystander },
+        second: { kind: 'group', id: 'third', sessionIds: [openedLater], activeSessionId: openedLater },
+      },
+    });
+    expect(useTerminalBroadcastStore.getState().sessionIds).toEqual(new Set([first, second]));
+
+    // Closing one of the two locked targets turns broadcast off instead of pulling in bystander/openedLater.
+    store.removeSession(second);
+    expect(useTerminalBroadcastStore.getState().mode).toBe('off');
+    expect(useTerminalBroadcastStore.getState().sessionIds.size).toBe(0);
+  });
+
   it('evicts sessions when an Agent lease or foreground handoff ends and blocks hidden Focus mode', () => {
     const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     const store = useTerminalStore.getState();

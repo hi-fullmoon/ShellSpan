@@ -26,7 +26,7 @@ const LOCAL_BYTES: u64 = 512 * 1024 * 1024;
 const REMOTE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 const MAX_TREE_ENTRIES: usize = 8192;
-const LOCAL_DIRECTORY_KEY_LEN: usize = 16;
+pub(super) const WORKSPACE_KEY_LEN: usize = 16;
 
 pub(super) fn is_file_tool(name: &str) -> bool {
     matches!(
@@ -74,7 +74,7 @@ pub(super) fn validate_transport_target(
 
 fn local_workspace_path(temporary_root: &Path, key: &str) -> PathBuf {
     // Keys are validated SHA-256 hex digests. Ownership keeps the full digest.
-    temporary_root.join(&key[..LOCAL_DIRECTORY_KEY_LEN])
+    temporary_root.join(&key[..WORKSPACE_KEY_LEN])
 }
 
 /// A narrow storage-policy exception for a runtime-owned root, never the data
@@ -255,6 +255,7 @@ impl ScratchStore {
         }
         let mut records = BTreeMap::new();
         let mut local_directories = BTreeSet::new();
+        let mut remote_directories = BTreeSet::new();
         for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             if matches!(
@@ -274,6 +275,16 @@ impl ScratchStore {
             }
             if record.target.kind == "local"
                 && !local_directories.insert(local_workspace_path(&temporary_root, &record.key))
+            {
+                return Err("scratch directory ownership collision".into());
+            }
+            if record.target.kind == "remote"
+                && !remote_directories.insert((
+                    record.target.host.clone(),
+                    record.target.port,
+                    record.target.username.clone(),
+                    record.key[..WORKSPACE_KEY_LEN].to_string(),
+                ))
             {
                 return Err("scratch directory ownership collision".into());
             }
@@ -347,6 +358,18 @@ impl ScratchStore {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error.to_string()),
                 }
+            }
+            if target.kind == "remote"
+                && state.records.values().any(|record| {
+                    record.target.kind == "remote"
+                        && same_storage_group(target, &record.target)
+                        && record.key.get(..WORKSPACE_KEY_LEN) == key.get(..WORKSPACE_KEY_LEN)
+                })
+            {
+                return Err(
+                    "AGENT_SCRATCH_DIRECTORY_OCCUPIED: temporary directory is already reserved"
+                        .into(),
+                );
             }
             let record = Record {
                 version: 1,
@@ -592,7 +615,7 @@ impl ScratchStore {
             if record.target.kind != "local" {
                 continue;
             }
-            let dir_name = &key[..LOCAL_DIRECTORY_KEY_LEN];
+            let dir_name = &key[..WORKSPACE_KEY_LEN];
             known_dirs.insert(dir_name.to_string());
             let path = local_workspace_path(&state.temporary_root, key);
             let record_path = state.root.join(format!("{key}.json"));
@@ -677,7 +700,7 @@ impl ScratchStore {
                 if record.target.kind != "local" {
                     continue;
                 }
-                known.insert(key[..LOCAL_DIRECTORY_KEY_LEN].to_string());
+                known.insert(key[..WORKSPACE_KEY_LEN].to_string());
                 if state.live.get(&key).copied().unwrap_or(0) > 0 || state.cleaning.contains(&key) {
                     continue;
                 }

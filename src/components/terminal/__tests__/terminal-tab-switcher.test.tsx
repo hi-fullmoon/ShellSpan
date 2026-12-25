@@ -243,4 +243,55 @@ describe('TerminalTabSwitcher', () => {
       useAiSettingsStore.setState(previousAiSettings, true);
     }
   });
+
+  it('clears the previous search query when reopened after selecting a tab', () => {
+    const onOpenChange = vi.fn();
+    const onSelect = vi.fn();
+    const { rerender } = render(
+      <TerminalTabSwitcher
+        sessions={sessions}
+        activeSessionId="s1"
+        open
+        onOpenChange={onOpenChange}
+        onSelect={onSelect}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', {
+      name: 'terminal.tabSwitcher.searchPlaceholder',
+    });
+    fireEvent.change(search, { target: { value: 'worker' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onSelect).toHaveBeenCalledWith('s2');
+
+    // Parent closes dialog via controlled open prop (bypassing Dialog.onOpenChange), then reopens it.
+    rerender(
+      <TerminalTabSwitcher
+        sessions={sessions}
+        activeSessionId="s2"
+        open={false}
+        onOpenChange={onOpenChange}
+        onSelect={onSelect}
+      />,
+    );
+    rerender(
+      <TerminalTabSwitcher
+        sessions={sessions}
+        activeSessionId="s2"
+        open
+        onOpenChange={onOpenChange}
+        onSelect={onSelect}
+      />,
+    );
+
+    const reopenedSearch = screen.getByRole('searchbox', {
+      name: 'terminal.tabSwitcher.searchPlaceholder',
+    });
+    expect(reopenedSearch).toHaveValue('');
+    const listbox = screen.getByRole('listbox');
+    expect(within(listbox).getByText('API server')).toBeInTheDocument();
+    expect(within(listbox).getByText('Worker logs')).toBeInTheDocument();
+  });
 });

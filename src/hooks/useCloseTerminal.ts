@@ -16,12 +16,15 @@ export function useCloseTerminal(): (sessionId: string) => Promise<void> {
   const { t } = useI18n();
   const { error } = useToast();
   return useCallback((sessionId: string): Promise<void> => {
-    const pending = pendingCloses.get(sessionId);
-    if (pending) return pending;
     const sessions = useTerminalStore.getState().sessions;
     const session = sessions.find(item => item.sessionId === sessionId)
-      ?? sessions.find(item => item.replacesSessionId === sessionId);
+      ?? sessions.find(item =>
+        item.replacesSessionId === sessionId
+        || item.replacedSessionIds?.includes(sessionId),
+      );
     const targetId = session?.sessionId ?? sessionId;
+    const pending = pendingCloses.get(sessionId) ?? pendingCloses.get(targetId);
+    if (pending) return pending;
     cancelSshConnection(sessionId);
     if (targetId !== sessionId) {
       cancelSshConnection(targetId);
@@ -42,10 +45,12 @@ export function useCloseTerminal(): (sessionId: string) => Promise<void> {
     };
     const close = run().finally(() => {
       pendingCloses.delete(sessionId);
+      pendingCloses.delete(targetId);
       closingSessionIds.delete(sessionId);
       closingSessionIds.delete(targetId);
     });
     pendingCloses.set(sessionId, close);
+    pendingCloses.set(targetId, close);
     return close;
   }, [error, t]);
 }

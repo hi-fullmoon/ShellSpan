@@ -899,13 +899,16 @@ mod staging_tests {
 
     #[test]
     fn parse_staging_parent_validates_bounds_and_safety() {
+        let server_dir = crate::path_utils::remote_server_directory_name();
+        let managed_nip = format!("/home/u/{server_dir}/run/nip");
+        let managed_line = format!("tag\t{managed_nip}\t\n");
         assert_eq!(
             parse_staging_parent("tag", b"banner\ntag\t/run/user/1000/\t1700000000\n"),
             Some(("/run/user/1000".into(), Some(1_700_000_000)))
         );
         assert_eq!(
-            parse_staging_parent("tag", b"tag\t/home/u/.shellspan-server/run/nip\t\n"),
-            Some(("/home/u/.shellspan-server/run/nip".into(), None))
+            parse_staging_parent("tag", managed_line.as_bytes()),
+            Some((managed_nip, None))
         );
         assert_eq!(parse_staging_parent("tag", b"tag\t/\t1700000000\n"), None);
         assert_eq!(
@@ -951,12 +954,17 @@ mod staging_tests {
 
     #[test]
     fn managed_run_ancestors_only_matches_shellspan_server_run() {
+        let server_dir = crate::path_utils::remote_server_directory_name();
+        let server_root = format!("/root/{server_dir}");
+        let run_root = format!("{server_root}/run");
+        let nip_root = format!("{run_root}/nip");
+        let entry = format!("{nip_root}/0123");
         assert_eq!(
-            managed_run_ancestors("/root/.shellspan-server/run/nip/0123"),
+            managed_run_ancestors(&entry),
             Some((
-                Path::new("/root/.shellspan-server/run/nip"),
-                Path::new("/root/.shellspan-server/run"),
-                Path::new("/root/.shellspan-server"),
+                Path::new(&nip_root),
+                Path::new(&run_root),
+                Path::new(&server_root),
             ))
         );
         assert_eq!(managed_run_ancestors("/tmp/.ss-nip-0123"), None);

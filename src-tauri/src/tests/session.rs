@@ -2768,8 +2768,12 @@
         let integration = RemoteSshShellIntegration::prepare(&session, &connection.username)
             .expect("prepare scoped remote integration resources");
         let remote_root = integration.remote_root.clone();
+        let expected_managed = format!(
+            "/{}/run/integration/",
+            crate::path_utils::remote_server_directory_name()
+        );
         assert!(
-            remote_root.contains("/.shellspan-server/run/integration/")
+            remote_root.contains(&expected_managed)
                 || remote_root.contains("/.shellspan-terminal-integration-")
         );
         assert!(!remote_root.contains("agent-terminal"));

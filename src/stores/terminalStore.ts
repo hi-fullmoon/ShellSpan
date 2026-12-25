@@ -255,6 +255,41 @@ interface TerminalState {
   setTabColor: (sessionId: string, color?: string) => void;
 }
 
+function pickNextActiveSessionId(
+  state: Pick<TerminalState, 'activeSessionId' | 'workspaceSplit'>,
+  removedSessionId: string,
+  remainingSessions: readonly TerminalSession[],
+): string | null {
+  if (state.activeSessionId !== removedSessionId) {
+    return state.activeSessionId;
+  }
+  if (state.workspaceSplit) {
+    const groups = getTerminalGroups(state.workspaceSplit);
+    const group = groups.find((candidate) => candidate.sessionIds.includes(removedSessionId));
+    if (group) {
+      const remainingIds = new Set(remainingSessions.map((session) => session.sessionId));
+      const removedIndex = group.sessionIds.indexOf(removedSessionId);
+      const groupRemaining = group.sessionIds.filter(
+        (id) => id !== removedSessionId && remainingIds.has(id),
+      );
+      if (groupRemaining.length > 0) {
+        return groupRemaining[Math.min(removedIndex, groupRemaining.length - 1)];
+      }
+      const fallbackGroup = groups.find(
+        (candidate) => candidate.id !== group.id && candidate.sessionIds.some((id) => remainingIds.has(id)),
+      );
+      if (fallbackGroup) {
+        if (remainingIds.has(fallbackGroup.activeSessionId)) {
+          return fallbackGroup.activeSessionId;
+        }
+        const firstRemaining = fallbackGroup.sessionIds.find((id) => remainingIds.has(id));
+        if (firstRemaining) return firstRemaining;
+      }
+    }
+  }
+  return remainingSessions[remainingSessions.length - 1]?.sessionId ?? null;
+}
+
 export const useTerminalStore = create<TerminalState>()((set) => ({
   sessions: [],
   activeSessionId: null,
@@ -391,9 +426,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       const sessions = state.sessions.filter((session) => session.sessionId !== attemptId);
       return {
         sessions,
-        activeSessionId: state.activeSessionId === attemptId
-          ? sessions[sessions.length - 1]?.sessionId ?? null
-          : state.activeSessionId,
+        activeSessionId: pickNextActiveSessionId(state, attemptId, sessions),
       };
     }),
   addSession: (summary, profileId, options) =>
@@ -486,10 +519,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       const sessions = state.sessions.filter(
         (session) => session.sessionId !== sessionId,
       );
-      const activeSessionId =
-        state.activeSessionId === sessionId
-          ? sessions[sessions.length - 1]?.sessionId ?? null
-          : state.activeSessionId;
+      const activeSessionId = pickNextActiveSessionId(state, sessionId, sessions);
       return { sessions, activeSessionId };
     }),
   reconnectSession: (oldSessionId, summary, profileId) =>
@@ -683,12 +713,14 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
     }),
   updateTitle: (sessionId, title) =>
     set((state) => {
+      const normalized = cleanTerminalTitle(title);
+      if (!normalized) return state;
       let changed = false;
       const sessions = state.sessions.map((session) => {
         if (session.sessionId !== sessionId) return session;
-        if (session.title === title && session.manualTitle === title) return session;
+        if (session.title === normalized && session.manualTitle === normalized) return session;
         changed = true;
-        return { ...session, title, manualTitle: title };
+        return { ...session, title: normalized, manualTitle: normalized };
       });
       return changed ? { sessions } : state;
     }),

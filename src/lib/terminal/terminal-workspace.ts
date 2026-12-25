@@ -40,6 +40,7 @@ function stripExcludedLayoutSessions(
   if (!node || excludedIds.size === 0) return node;
   if (node.kind === 'group') {
     const filteredIds = node.sessionIds.filter((id) => !excludedIds.has(id));
+    if (filteredIds.length === 0) return null;
     const activeSessionId = excludedIds.has(node.activeSessionId)
       ? (filteredIds[0] ?? '')
       : node.activeSessionId;
@@ -123,6 +124,40 @@ export function serializeTerminalWorkspace(
   });
 }
 
+function deduplicateLayoutSessions(
+  node: TerminalLayoutNode,
+  seen: Set<string>,
+): TerminalLayoutNode | null {
+  if (node.kind === 'group') {
+    const uniqueIds: string[] = [];
+    for (const id of node.sessionIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+    if (uniqueIds.length === 0 && node.sessionIds.length > 0) return null;
+    const activeSessionId = uniqueIds.includes(node.activeSessionId)
+      ? node.activeSessionId
+      : (uniqueIds[0] ?? '');
+    if (
+      uniqueIds.length === node.sessionIds.length
+      && activeSessionId === node.activeSessionId
+    ) {
+      return node;
+    }
+    return {
+      ...node,
+      sessionIds: uniqueIds,
+      activeSessionId,
+    };
+  }
+  const first = deduplicateLayoutSessions(node.first, seen);
+  const second = deduplicateLayoutSessions(node.second, seen);
+  if (!first || !second) return first ?? second;
+  if (first === node.first && second === node.second) return node;
+  return { ...node, first, second };
+}
+
 export function parseTerminalWorkspace(raw: string | null): TerminalWorkspaceSnapshot {
   if (!raw) return { sessions: [], layout: null };
   if (new TextEncoder().encode(raw).byteLength > MAX_WORKSPACE_BYTES) {
@@ -135,10 +170,19 @@ export function parseTerminalWorkspace(raw: string | null): TerminalWorkspaceSna
     if (workspace.version !== TERMINAL_WORKSPACE_VERSION) {
       return { sessions: [], layout: null };
     }
+    const seenSessionIds = new Set<string>();
     const sessions = Array.isArray(workspace.sessions)
-      ? workspace.sessions.slice(0, MAX_SESSIONS).filter(isTerminalWorkspaceSession)
+      ? workspace.sessions
+          .slice(0, MAX_SESSIONS)
+          .filter(isTerminalWorkspaceSession)
+          .filter((session) => {
+            if (seenSessionIds.has(session.sessionId)) return false;
+            seenSessionIds.add(session.sessionId);
+            return true;
+          })
       : [];
-    const layout = isTerminalLayoutNode(workspace.layout, 0) ? workspace.layout : null;
+    const rawLayout = isTerminalLayoutNode(workspace.layout, 0) ? workspace.layout : null;
+    const layout = rawLayout ? deduplicateLayoutSessions(rawLayout, new Set()) : null;
     return { sessions, layout };
   } catch {
     return { sessions: [], layout: null };

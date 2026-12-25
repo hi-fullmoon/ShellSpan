@@ -84,4 +84,36 @@ describe('terminal workspace persistence', () => {
     expect(invokeSaveTerminalWorkspace).toHaveBeenCalledTimes(2);
     expect(invokeSaveTerminalWorkspace).toHaveBeenLastCalledWith('retry-me');
   });
+
+  it('does not poison lastSavedSnapshot when clear races with an in-flight save', async () => {
+    let resolveSave!: () => void;
+    vi.mocked(invokeSaveTerminalWorkspace)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }))
+      .mockResolvedValue(undefined);
+
+    stageTerminalWorkspace('snap-1');
+    const firstFlush = flushTerminalWorkspace();
+    await vi.waitFor(() => expect(invokeSaveTerminalWorkspace).toHaveBeenCalledTimes(1));
+
+    const clearPromise = clearTerminalWorkspace();
+    resolveSave();
+    await Promise.all([firstFlush, clearPromise]);
+
+    // Re-staging the identical snapshot after clear must still persist it.
+    stageTerminalWorkspace('snap-1');
+    await flushTerminalWorkspace();
+    expect(invokeSaveTerminalWorkspace).toHaveBeenCalledTimes(2);
+    expect(invokeSaveTerminalWorkspace).toHaveBeenLastCalledWith('snap-1');
+  });
+
+  it('does not re-reject a no-op flush after an earlier save failure when cleared', async () => {
+    vi.mocked(invokeSaveTerminalWorkspace).mockRejectedValueOnce(new Error('disk full'));
+    stageTerminalWorkspace('failing');
+    await expect(flushTerminalWorkspace()).rejects.toThrow('disk full');
+
+    await clearTerminalWorkspace();
+    await expect(flushTerminalWorkspace()).resolves.toBeUndefined();
+  });
 });

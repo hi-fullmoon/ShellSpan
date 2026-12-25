@@ -329,7 +329,7 @@ impl NativeToolEngine {
 
 fn is_internal_shellspan_runtime_path(path: &str) -> bool {
     path.split('/').any(|part| {
-        part == ".shellspan-server"
+        crate::path_utils::is_remote_server_directory_name(part)
             || [
                 ".shellspan-vim-",
                 ".ss-nip-",
@@ -351,7 +351,13 @@ mod tests {
             "/home/alice/.shellspan-server/run/vim/0123456789abcdef0123456789abcdef/bridge.vim"
         ));
         assert!(is_internal_shellspan_runtime_path(
+            "/home/alice/.shellspan-dev-server/run/vim/0123456789abcdef0123456789abcdef/bridge.vim"
+        ));
+        assert!(is_internal_shellspan_runtime_path(
             "/home/alice/.shellspan-server/run/proc/0123456789abcdef0123456789abcdef.pid"
+        ));
+        assert!(is_internal_shellspan_runtime_path(
+            "/home/alice/.shellspan-dev-server/run/proc/0123456789abcdef0123456789abcdef.pid"
         ));
         assert!(is_internal_shellspan_runtime_path(
             "/tmp/.shellspan-terminal-integration-abc/.zshrc"

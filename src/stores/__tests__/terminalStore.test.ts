@@ -973,4 +973,62 @@ describe('terminalStore', () => {
     store.setActiveSession('s1');
     expect(useTerminalStore.getState()).toBe(afterConnected);
   });
+
+  it('keeps active selection inside the same split group when removing an active session or pending attempt', () => {
+    const store = useTerminalStore.getState();
+    for (const sessionId of ['a1', 'a2', 'b1', 'b2']) {
+      store.addSession({ sessionId, title: sessionId, host: 'localhost', username: 'user', port: 22 });
+    }
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      split: 0.5,
+      first: { kind: 'group', id: 'first', sessionIds: ['a1', 'a2'], activeSessionId: 'a2' },
+      second: { kind: 'group', id: 'second', sessionIds: ['b1', 'b2'], activeSessionId: 'b1' },
+    });
+    store.setWorkspaceFocusedSlot('first');
+    store.setActiveSession('a2');
+
+    store.removeSession('a2');
+    expect(useTerminalStore.getState().activeSessionId).toBe('a1');
+
+    // Closing the last tab in the first group should fall back to the other group's active tab (b1), not global tail (b2).
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      split: 0.5,
+      first: { kind: 'group', id: 'first', sessionIds: ['a1'], activeSessionId: 'a1' },
+      second: { kind: 'group', id: 'second', sessionIds: ['b1', 'b2'], activeSessionId: 'b1' },
+    });
+    store.removeSession('a1');
+    expect(useTerminalStore.getState().activeSessionId).toBe('b1');
+
+    // Cancelling a pending attempt inside a split group should also stay in that group.
+    const pendingId = store.beginConnectionAttempt(
+      { title: 'Pending', host: 'localhost', username: 'user', port: 22 },
+      'pending-a',
+    );
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      split: 0.5,
+      first: { kind: 'group', id: 'first', sessionIds: ['b1', pendingId], activeSessionId: pendingId },
+      second: { kind: 'group', id: 'second', sessionIds: ['b2'], activeSessionId: 'b2' },
+    });
+    store.setActiveSession(pendingId);
+    store.endConnectionAttempt(pendingId);
+    expect(useTerminalStore.getState().activeSessionId).toBe('b1');
+  });
+
+  it('normalizes manual titles with cleanTerminalTitle and ignores control-only renames', () => {
+    const store = useTerminalStore.getState();
+    store.addSession({ sessionId: 's1', title: 'Initial', host: 'localhost', username: 'user', port: 22 });
+
+    store.updateTitle('s1', '  Prod\n\u001b[31m\u202eServer  ');
+    expect(useTerminalStore.getState().sessions[0]?.title).toBe('Prod[31mServer');
+    expect(useTerminalStore.getState().sessions[0]?.manualTitle).toBe('Prod[31mServer');
+
+    store.updateTitle('s1', ' \n\u001b\u202e ');
+    expect(useTerminalStore.getState().sessions[0]?.title).toBe('Prod[31mServer');
+  });
 });

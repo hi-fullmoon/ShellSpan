@@ -3,7 +3,7 @@ use std::path::Path;
 
 use ssh2::{FileStat, Sftp};
 
-use super::{Record, ScratchServices, MAX_TREE_ENTRIES};
+use super::{Record, ScratchServices, MAX_TREE_ENTRIES, WORKSPACE_KEY_LEN};
 
 fn with_sftp<T>(
     record: &Record,
@@ -38,39 +38,70 @@ fn with_sftp<T>(
     operation(&connected.sftp, home)
 }
 
+const REMOTE_INSTANCE_KEY_LEN: usize = 12;
+
 struct RemoteScratchPaths {
     server_root: String,
     scratch_root: String,
-    instance_root: String,
     workspace: String,
 }
 
-struct ValidatedWorkspace {
-    workspace: String,
-    empty_ancestors: Vec<String>,
+fn short_prefix(value: &str, max_len: usize) -> &str {
+    value.get(..max_len).unwrap_or(value)
 }
 
 fn paths(home: &str, instance: &str, key: &str) -> RemoteScratchPaths {
+    paths_for_server_dir(
+        home,
+        crate::path_utils::remote_server_directory_name(),
+        instance,
+        key,
+    )
+}
+
+fn paths_for_server_dir(
+    home: &str,
+    server_dir: &str,
+    instance: &str,
+    key: &str,
+) -> RemoteScratchPaths {
     let home = home.trim_end_matches('/');
-    let server_root = format!("{home}/.shellspan-server");
+    let server_root = format!("{home}/{server_dir}");
     let scratch_root = format!("{server_root}/scratch");
-    let instance_root = format!("{scratch_root}/{instance}");
-    let workspace = format!("{instance_root}/{key}");
+    let workspace = format!(
+        "{scratch_root}/{}-{}",
+        short_prefix(instance, REMOTE_INSTANCE_KEY_LEN),
+        short_prefix(key, WORKSPACE_KEY_LEN),
+    );
     RemoteScratchPaths {
         server_root,
         scratch_root,
-        instance_root,
         workspace,
     }
 }
 
-fn legacy_paths(home: &str, instance: &str, key: &str) -> (String, String) {
-    let base = format!(
-        "{}/.shellspan-agent-scratch-{instance}",
-        home.trim_end_matches('/')
-    );
-    let workspace = format!("{base}/{key}");
-    (base, workspace)
+fn ensure_private_dir(
+    sftp: &Sftp,
+    path: &str,
+    uid: u32,
+    must_not_exist: bool,
+) -> Result<(), String> {
+    match sftp.lstat(Path::new(path)) {
+        Ok(_) if must_not_exist => Err(
+            "AGENT_SCRATCH_DIRECTORY_OCCUPIED: temporary directory has no matching ownership record"
+                .into(),
+        ),
+        Ok(stat) => private_directory(&stat, uid),
+        Err(e) if missing(&e) => {
+            sftp.mkdir(Path::new(path), 0o700)
+                .map_err(|e| e.to_string())?;
+            private_directory(
+                &sftp.lstat(Path::new(path)).map_err(|e| e.to_string())?,
+                uid,
+            )
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub(super) fn provision(
@@ -81,36 +112,22 @@ pub(super) fn provision(
 ) -> Result<String, String> {
     with_sftp(record, services, |sftp, home| {
         let layout = paths(home, instance, key);
+        if record
+            .remote_root
+            .as_ref()
+            .is_some_and(|old| old != &layout.workspace)
+        {
+            return Err("remote scratch home changed; existing files were retained".into());
+        }
         let uid = sftp
             .stat(Path::new(home))
             .map_err(|e| e.to_string())?
             .uid
             .ok_or("missing remote owner")?;
-        let files = format!("{}/files", layout.workspace);
-        for path in [
-            &layout.server_root,
-            &layout.scratch_root,
-            &layout.instance_root,
-            &layout.workspace,
-            &files,
-        ] {
-            match sftp.lstat(Path::new(path)) {
-                Ok(stat) => private_directory(&stat, uid)?,
-                Err(e) if missing(&e) => {
-                    sftp.mkdir(Path::new(path), 0o700)
-                        .map_err(|e| e.to_string())?;
-                    private_directory(
-                        &sftp.lstat(Path::new(path)).map_err(|e| e.to_string())?,
-                        uid,
-                    )?;
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        if record.remote_root.as_ref().is_some_and(|old| old != &files) {
-            return Err("remote scratch home changed; existing files were retained".into());
-        }
-        Ok(files)
+        ensure_private_dir(sftp, &layout.server_root, uid, false)?;
+        ensure_private_dir(sftp, &layout.scratch_root, uid, false)?;
+        ensure_private_dir(sftp, &layout.workspace, uid, record.remote_root.is_none())?;
+        Ok(layout.workspace)
     })
 }
 
@@ -161,11 +178,11 @@ pub(super) fn cleanup(
             .map_err(|e| format!("remote scratch cleanup deferred: {e}"))?;
         }
         // Best-effort prune empty managed ancestors so no empty shell directories remain.
-        for ancestor in validated.empty_ancestors {
+        for ancestor in [&validated.scratch_root, &validated.server_root] {
             if std::time::Instant::now() >= deadline {
                 break;
             }
-            if sftp.rmdir(Path::new(&ancestor)).is_err() {
+            if sftp.rmdir(Path::new(ancestor)).is_err() {
                 break;
             }
         }
@@ -178,48 +195,24 @@ fn validate(
     home: &str,
     instance: &str,
     record: &Record,
-) -> Result<Option<ValidatedWorkspace>, String> {
+) -> Result<Option<RemoteScratchPaths>, String> {
     let layout = paths(home, instance, &record.key);
-    let (legacy_base, legacy_workspace) = legacy_paths(home, instance, &record.key);
-    let (required_dirs, validated) = match record.remote_root.as_deref() {
-        Some(root) if root == format!("{}/files", layout.workspace) => (
-            vec![
-                layout.server_root.clone(),
-                layout.scratch_root.clone(),
-                layout.instance_root.clone(),
-                layout.workspace.clone(),
-            ],
-            ValidatedWorkspace {
-                workspace: layout.workspace,
-                empty_ancestors: vec![
-                    layout.instance_root,
-                    layout.scratch_root,
-                    layout.server_root,
-                ],
-            },
-        ),
-        Some(root) if root == format!("{legacy_workspace}/files") => (
-            vec![legacy_base.clone(), legacy_workspace.clone()],
-            ValidatedWorkspace {
-                workspace: legacy_workspace,
-                empty_ancestors: vec![legacy_base],
-            },
-        ),
-        _ => return Err("remote scratch ownership mismatch".into()),
-    };
+    if record.remote_root.as_deref() != Some(layout.workspace.as_str()) {
+        return Err("remote scratch ownership mismatch".into());
+    }
     let uid = sftp
         .stat(Path::new(home))
         .map_err(|e| e.to_string())?
         .uid
         .ok_or("missing remote owner")?;
-    for path in &required_dirs {
+    for path in [&layout.server_root, &layout.scratch_root, &layout.workspace] {
         match sftp.lstat(Path::new(path)) {
             Ok(stat) => private_directory(&stat, uid)?,
             Err(e) if missing(&e) => return Ok(None),
             Err(e) => return Err(e.to_string()),
         }
     }
-    Ok(Some(validated))
+    Ok(Some(layout))
 }
 
 fn private_directory(stat: &FileStat, uid: u32) -> Result<(), String> {
@@ -275,24 +268,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_scratch_paths_converge_under_shellspan_server() {
-        let layout = paths("/root/", "inst123", "key456");
-        assert_eq!(layout.server_root, "/root/.shellspan-server");
-        assert_eq!(layout.scratch_root, "/root/.shellspan-server/scratch");
-        assert_eq!(
-            layout.instance_root,
-            "/root/.shellspan-server/scratch/inst123"
-        );
+    fn remote_scratch_paths_use_compact_layout_and_mode_root() {
+        let instance = "2722cb831d52428cadd6507529e3cc82";
+        let key = "3d8ba9d8b26b75e76e0ee4b0b57d253737207bb68b0f647d2cc899542cfca416";
+        let server_dir = crate::path_utils::remote_server_directory_name();
+
+        let layout = paths("/root/", instance, key);
+        assert_eq!(layout.server_root, format!("/root/{server_dir}"));
+        assert_eq!(layout.scratch_root, format!("/root/{server_dir}/scratch"));
         assert_eq!(
             layout.workspace,
-            "/root/.shellspan-server/scratch/inst123/key456"
+            format!("/root/{server_dir}/scratch/2722cb831d52-3d8ba9d8b26b75e7")
         );
 
-        let (legacy_base, legacy_workspace) = legacy_paths("/root/", "inst123", "key456");
-        assert_eq!(legacy_base, "/root/.shellspan-agent-scratch-inst123");
+        let prod = paths_for_server_dir(
+            "/root/",
+            crate::path_utils::SHELLSPAN_REMOTE_SERVER_DIRECTORY,
+            instance,
+            key,
+        );
         assert_eq!(
-            legacy_workspace,
-            "/root/.shellspan-agent-scratch-inst123/key456"
+            prod.workspace,
+            "/root/.shellspan-server/scratch/2722cb831d52-3d8ba9d8b26b75e7"
+        );
+        let dev = paths_for_server_dir(
+            "/root/",
+            crate::path_utils::SHELLSPAN_DEV_REMOTE_SERVER_DIRECTORY,
+            instance,
+            key,
+        );
+        assert_eq!(
+            dev.workspace,
+            "/root/.shellspan-dev-server/scratch/2722cb831d52-3d8ba9d8b26b75e7"
         );
     }
 }

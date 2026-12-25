@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 
 const SHELLSPAN_DATA_DIRECTORY: &str = ".shellspan";
 const SHELLSPAN_DEV_DATA_DIRECTORY: &str = ".shellspan-dev";
+pub(crate) const SHELLSPAN_REMOTE_SERVER_DIRECTORY: &str = ".shellspan-server";
+pub(crate) const SHELLSPAN_DEV_REMOTE_SERVER_DIRECTORY: &str = ".shellspan-dev-server";
 static DATA_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
 pub(crate) fn configure_data_directory(path: Option<PathBuf>) -> std::io::Result<()> {
@@ -51,6 +53,25 @@ fn shellspan_data_dir_for_mode(home_dir: &Path, development: bool) -> PathBuf {
     } else {
         SHELLSPAN_DATA_DIRECTORY
     })
+}
+
+pub(crate) fn remote_server_directory_name() -> &'static str {
+    remote_server_directory_name_for_mode(cfg!(debug_assertions))
+}
+
+fn remote_server_directory_name_for_mode(development: bool) -> &'static str {
+    if development {
+        SHELLSPAN_DEV_REMOTE_SERVER_DIRECTORY
+    } else {
+        SHELLSPAN_REMOTE_SERVER_DIRECTORY
+    }
+}
+
+pub(crate) fn is_remote_server_directory_name(name: &str) -> bool {
+    matches!(
+        name,
+        SHELLSPAN_REMOTE_SERVER_DIRECTORY | SHELLSPAN_DEV_REMOTE_SERVER_DIRECTORY
+    )
 }
 
 pub(crate) fn portable_local_path(path: &Path) -> String {
@@ -193,6 +214,33 @@ mod tests {
             shellspan_data_dir(Path::new("test-home")),
             Path::new("test-home").join(".shellspan")
         );
+    }
+
+    #[test]
+    fn uses_separate_remote_server_directories_for_development_and_production() {
+        assert_eq!(
+            remote_server_directory_name_for_mode(true),
+            ".shellspan-dev-server"
+        );
+        assert_eq!(
+            remote_server_directory_name_for_mode(false),
+            ".shellspan-server"
+        );
+        assert!(is_remote_server_directory_name(".shellspan-server"));
+        assert!(is_remote_server_directory_name(".shellspan-dev-server"));
+        assert!(!is_remote_server_directory_name(".shellspan"));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_build_uses_the_development_remote_server_directory() {
+        assert_eq!(remote_server_directory_name(), ".shellspan-dev-server");
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_build_uses_the_production_remote_server_directory() {
+        assert_eq!(remote_server_directory_name(), ".shellspan-server");
     }
 
     #[test]

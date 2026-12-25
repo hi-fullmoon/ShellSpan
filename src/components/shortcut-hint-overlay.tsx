@@ -343,14 +343,7 @@ export const ShortcutHintOverlay: React.FC = () => {
   }, [activeSection, agentWorkspaceEnabled, agentWorkspaceTerminalVisible, leaderArmed]);
 
   useEffect(() => {
-    if (!leaderArmed || !shortcutHoldHints) {
-      setLeaderHudVisible(false);
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setLeaderHudVisible(true);
-    }, TERMINAL_LEADER_HINT_DELAY_MS);
+    if (!leaderArmed) return;
 
     const handlePointerDown = (event: PointerEvent): void => {
       const target = event.target instanceof Element ? event.target : null;
@@ -374,10 +367,24 @@ export const ShortcutHintOverlay: React.FC = () => {
     window.addEventListener('blur', handleBlur);
 
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('blur', handleBlur);
+    };
+  }, [leaderArmed]);
+
+  useEffect(() => {
+    if (!leaderArmed || !shortcutHoldHints) {
+      setLeaderHudVisible(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setLeaderHudVisible(true);
+    }, TERMINAL_LEADER_HINT_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timer);
     };
   }, [leaderArmed, shortcutHoldHints]);
 
@@ -390,6 +397,16 @@ export const ShortcutHintOverlay: React.FC = () => {
     && leaderArmed
     && leaderHudVisible
     && (agentWorkspaceEnabled ? agentWorkspaceTerminalVisible : activeSection === 'terminal');
+
+  useEffect(() => {
+    if (!shouldShowLeaderHud) {
+      resumeTerminalLeaderTimeout();
+      return;
+    }
+    return () => {
+      resumeTerminalLeaderTimeout();
+    };
+  }, [shouldShowLeaderHud]);
   const shouldShowHoldHints = shortcutHoldHints && holdState.visible && !leaderArmed;
   const dialogBlocked = (shouldShowHoldHints || shouldShowLeaderHud) && hasOpenModalDialog();
 

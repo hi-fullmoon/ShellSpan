@@ -5,6 +5,7 @@ import {
 
 let pendingSnapshot: string | null = null;
 let lastSavedSnapshot: string | null = null;
+let clearGeneration = 0;
 let operationQueue: Promise<void> = Promise.resolve();
 
 function enqueue(operation: () => Promise<void>): Promise<void> {
@@ -22,16 +23,20 @@ export function stageTerminalWorkspace(snapshot: string): void {
 }
 
 export function flushTerminalWorkspace(): Promise<void> {
-  if (pendingSnapshot === null) return operationQueue;
+  if (pendingSnapshot === null) return operationQueue.catch(() => {});
   const snapshot = pendingSnapshot;
   pendingSnapshot = null;
-  if (snapshot === lastSavedSnapshot) return operationQueue;
+  if (snapshot === lastSavedSnapshot) return operationQueue.catch(() => {});
+  const generation = clearGeneration;
   return enqueue(async () => {
+    if (generation !== clearGeneration) return;
     try {
       await invokeSaveTerminalWorkspace(snapshot);
-      lastSavedSnapshot = snapshot;
+      if (generation === clearGeneration) {
+        lastSavedSnapshot = snapshot;
+      }
     } catch (error) {
-      if (pendingSnapshot === null) {
+      if (generation === clearGeneration && pendingSnapshot === null) {
         pendingSnapshot = snapshot;
       }
       throw error;
@@ -40,6 +45,7 @@ export function flushTerminalWorkspace(): Promise<void> {
 }
 
 export function clearTerminalWorkspace(): Promise<void> {
+  clearGeneration += 1;
   pendingSnapshot = null;
   lastSavedSnapshot = null;
   return enqueue(invokeClearTerminalWorkspace);

@@ -174,6 +174,11 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    setQuery('');
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     shouldScrollActiveRef.current = false;
     const currentIndex = filteredSessionsRef.current.findIndex(
       (session) => session.sessionId === activeSessionIdRef.current,

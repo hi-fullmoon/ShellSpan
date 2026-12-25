@@ -1914,6 +1914,18 @@ describe('terminalRegistry', () => {
       await act(async () => { await Promise.resolve(); });
       expect(invokeWriteSession).toHaveBeenCalledWith('s1', 'safeeviltail');
       expect(invokeWriteSession).toHaveBeenCalledWith('s2', '\u001b[200~safeeviltail\u001b[201~');
+
+      vi.mocked(invokeWriteSession).mockClear();
+      c1.pasteUserText('\u001b[20\u001b[201~1~; rm -rf x\n', true);
+      await act(async () => { await Promise.resolve(); });
+      expect(invokeWriteSession).toHaveBeenCalledWith('s1', '; rm -rf x\r');
+      expect(invokeWriteSession).toHaveBeenCalledWith('s2', '\u001b[200~; rm -rf x\r\u001b[201~');
+
+      vi.mocked(invokeWriteSession).mockClear();
+      c1.pasteUserText('a\u001b[\u009b200~20\u001b[201~1~b', true);
+      await act(async () => { await Promise.resolve(); });
+      expect(invokeWriteSession).toHaveBeenCalledWith('s1', 'ab');
+      expect(invokeWriteSession).toHaveBeenCalledWith('s2', '\u001b[200~ab\u001b[201~');
     } finally {
       useTerminalBroadcastStore.getState().configure('off');
       host.remove();
@@ -2214,5 +2226,59 @@ describe('findHttpLinksInLine', () => {
     statusCallback?.({ payload: { sessionId: 'restore-fail-1', status: 'connected' } });
     expect(statuses[statuses.length - 1]).toBe('connected');
     await expect(controller.writeUserInput('ls\r')).resolves.toBe(true);
+  });
+
+  it('resets restoringDisplay and clears partial listeners if listener setup rejects during restoreDisplay', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    const statuses: string[] = [];
+    const controller = terminalRegistry.create(
+      'restore-listen-fail-1',
+      (_id, event) => statuses.push(event.status),
+      vi.fn(),
+      () => 'connected',
+      vi.fn(),
+    );
+    await controller.whenOutputReady();
+
+    const dataUnlisten = vi.fn();
+    vi.mocked(ipc.listenToTerminalDisplay).mockResolvedValueOnce(dataUnlisten);
+    vi.mocked(ipc.listenToSshStatus).mockRejectedValueOnce(new Error('status listen failed'));
+
+    controller.restoreDisplay({
+      terminalSessionId: 'term-restore-listen-fail',
+      terminalGeneration: 1,
+    });
+    await vi.waitFor(() => expect(statuses).toContain('disconnected'));
+
+    expect(dataUnlisten).toHaveBeenCalledTimes(1);
+    await expect(controller.writeUserInput('ls\r')).resolves.toBe(true);
+  });
+
+  it('reconciles missed disconnect status after rebind even when store status is already connected', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    const statuses: Array<{ sessionId: string; status: string }> = [];
+    let currentStatus: 'connecting' | 'connected' | 'disconnected' | 'error' = 'connected';
+    const controller = terminalRegistry.create(
+      'rebind-gap-1',
+      (id, event) => {
+        statuses.push({ sessionId: id, status: event.status });
+        currentStatus = event.status;
+      },
+      vi.fn(),
+      () => currentStatus,
+      vi.fn(),
+    );
+    await controller.whenOutputReady();
+
+    vi.mocked(ipc.invokeGetSessionStatus).mockResolvedValueOnce({
+      sessionId: 'rebind-gap-2',
+      status: 'disconnected',
+      message: 'remote closed early',
+    });
+    currentStatus = 'connected';
+    terminalRegistry.rebindSession('rebind-gap-1', 'rebind-gap-2');
+    await controller.whenOutputReady();
+
+    expect(statuses).toContainEqual({ sessionId: 'rebind-gap-2', status: 'disconnected' });
   });
 });

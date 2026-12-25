@@ -1140,4 +1140,31 @@ describe('Terminal', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('preserves remaining group tab order when closing the last tab of a split group collapses the split', () => {
+    useAppStore.getState().setActiveSection('terminal');
+    const store = useTerminalStore.getState();
+    for (const id of ['s1', 's2', 's3']) {
+      store.addSession({ sessionId: id, title: id, host: 'host', port: 22, username: 'user' });
+    }
+    store.setWorkspaceSplit({
+      kind: 'split',
+      orientation: 'vertical',
+      split: 0.5,
+      first: { kind: 'group', id: 'first', sessionIds: ['s2', 's1'], activeSessionId: 's2' },
+      second: { kind: 'group', id: 'second', sessionIds: ['s3'], activeSessionId: 's3' },
+    });
+    store.setWorkspaceFocusedSlot('second');
+    store.setActiveSession('s3');
+
+    render(<Terminal />);
+
+    act(() => {
+      useTerminalStore.getState().removeSession('s3');
+    });
+
+    expect(useTerminalStore.getState().workspaceSplit).toBeNull();
+    expect(useTerminalStore.getState().sessions.map((session) => session.sessionId)).toEqual(['s2', 's1']);
+    expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+  });
 });

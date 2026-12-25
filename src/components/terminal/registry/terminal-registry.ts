@@ -83,12 +83,32 @@ function resolveWindowsPty(ptyInfo?: SessionPtyInfo): { backend: 'conpty'; build
     : { backend: 'conpty' };
 }
 
-const BRACKETED_PASTE_CONTROL_PATTERN = /(?:\u001b\[|\u009b)20[01]~/g;
+const BRACKETED_PASTE_CONTROL_PATTERN = /(?:\u001b\[|\u009b)20[01]~/;
 const OSC52_RATE_WINDOW_MS = 2000;
 const OSC52_MAX_WRITES_PER_WINDOW = 4;
 
 export function sanitizeBracketedPasteText(text: string): string {
-  return text.replace(BRACKETED_PASTE_CONTROL_PATTERN, '');
+  if (!BRACKETED_PASTE_CONTROL_PATTERN.test(text)) return text;
+  const output: string[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+    output.push(ch);
+    if (ch !== '~') continue;
+    const len = output.length;
+    if (
+      len >= 5
+      && output[len - 4] === '2'
+      && output[len - 3] === '0'
+      && (output[len - 2] === '0' || output[len - 2] === '1')
+    ) {
+      if (output[len - 5] === '\u009b') {
+        output.length = len - 5;
+      } else if (len >= 6 && output[len - 6] === '\u001b' && output[len - 5] === '[') {
+        output.length = len - 6;
+      }
+    }
+  }
+  return output.join('');
 }
 
 function formatTerminalPasteData(terminal: Terminal, text: string): string {
@@ -844,113 +864,132 @@ class TerminalControllerImpl implements TerminalController {
       });
       return recovery;
     };
-    const dataUnlisten = await (replay
-      ? listenToTerminalDisplay(sessionId, ({ payload }) => { if (isCurrent()) replay.receive(payload); })
-      : listenToSshData(sessionId, ({ payload }) => writeOutput(payload)));
-    if (this.disposed || generation !== this.listenerGeneration) {
-      dataUnlisten();
-      return;
-    }
-    this.unlisten.data = dataUnlisten;
-
-    const statusUnlisten = await listenToSshStatus(sessionId, (event) => {
-      if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) return;
-      logger.info(`Session ${sessionId} status: ${event.payload.status}`);
-      this.emitLifecycle({ type: 'status', sessionId, payload: event.payload });
-      if (this.restoringDisplay && event.payload.status === 'connected') return;
-      this.applySessionStatus(sessionId, event.payload);
-    });
-    if (this.disposed || generation !== this.listenerGeneration) {
-      statusUnlisten();
-      return;
-    }
-    this.unlisten.status = statusUnlisten;
-
-    const closedUnlisten = await listenToSshClosed(sessionId, (event) => {
-      if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) return;
-      logger.info(`Session ${sessionId} closed${event.payload.reason ? `: ${event.payload.reason}` : ''}`);
-      this.emitLifecycle({ type: 'closed', sessionId, payload: event.payload });
-      this.setClosed(sessionId, event.payload);
-      const alreadyReportedFailure = Boolean(event.payload.reason && this.failureMessage === event.payload.reason);
-      const willAutoReconnect = Boolean(
-        event.payload.retryable
-        && this.preferences.autoReconnect
-        && !this.reconnectRequestedRef
-        && !this.isReadOnly()
-        && !this.isRecoveryRequired(),
-      );
-      const showClosed = () => {
-        if (this.disposed || sessionId !== this.sessionId || alreadyReportedFailure) return;
-        const normalizedReason = event.payload.reason
-          ? normalizeTerminalStatusMessage(event.payload.reason)
-          : undefined;
-        this.writeSystemLine(
-          formatTerminalNoticeLine(
-            t('terminal.notice.closedLabel'),
-            normalizedReason ? `: ${normalizedReason}` : undefined,
-            '31',
-          ),
-        );
-        if (!this.isReadOnly() && !willAutoReconnect) {
-          this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.hintLabel'), t('terminal.notice.pressEnterReconnect')));
-        }
-      };
-      {
-        this.clearListeners();
-        void this.closeInputRendering().then(() => {
-          if (this.disposed || sessionId !== this.sessionId) return;
-          // A standard ST closes only the old stream's partial escape.
-          this.emitDisplayOutput('\u001b\\', 'local');
-          this.terminalWriter.write('\u001b\\', this.displayOutputParsedCallback('\u001b\\', 'local'));
-          showClosed();
-        });
+    try {
+      const dataUnlisten = await (replay
+        ? listenToTerminalDisplay(sessionId, ({ payload }) => { if (isCurrent()) replay.receive(payload); })
+        : listenToSshData(sessionId, ({ payload }) => writeOutput(payload)));
+      if (this.disposed || generation !== this.listenerGeneration) {
+        dataUnlisten();
+        return;
       }
-      this.inputBlockedNoticeRef = true;
-      if (willAutoReconnect) {
-        this.reconnectRequestedRef = true;
-        const reconnectSessionId = this.sessionId;
-        useTerminalStore.getState().setReconnecting(reconnectSessionId, true);
-        this.autoReconnectTimer = window.setTimeout(() => {
-          this.autoReconnectTimer = undefined;
-          if (this.disposed || this.sessionId !== reconnectSessionId) return;
-          if (!this.preferences.autoReconnect || this.isReadOnly() || this.isRecoveryRequired()) {
-            this.reconnectRequestedRef = false;
-            useTerminalStore.getState().setReconnecting(reconnectSessionId, false);
-            this.writeDisconnectedHint();
-            return;
-          }
-          if (!alreadyReportedFailure) {
-            this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.reconnectingLabel'), t('terminal.notice.reconnectingMessage'), '36'));
-          }
-          Promise.resolve(this.requestReconnect(reconnectSessionId, true)).finally(() => {
-            if (this.disposed || this.sessionId !== reconnectSessionId) return;
-            this.reconnectRequestedRef = false;
-            useTerminalStore.getState().setReconnecting(reconnectSessionId, false);
-          });
-        }, 1500);
-      }
-    });
-    if (this.disposed || generation !== this.listenerGeneration) {
-      closedUnlisten();
-      return;
-    }
-    this.unlisten.closed = closedUnlisten;
+      this.unlisten.data = dataUnlisten;
 
-    if (this.originEligible) {
-      const originUnlisten = await listenToTerminalPromptOrigin(event => {
-        void this.answerPromptOrigin(event.payload, sessionId, generation);
+      const statusUnlisten = await listenToSshStatus(sessionId, (event) => {
+        if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) return;
+        logger.info(`Session ${sessionId} status: ${event.payload.status}`);
+        this.emitLifecycle({ type: 'status', sessionId, payload: event.payload });
+        if (this.restoringDisplay && event.payload.status === 'connected') return;
+        this.applySessionStatus(sessionId, event.payload);
       });
-      if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) originUnlisten();
-      else this.originUnlisten = originUnlisten;
+      if (this.disposed || generation !== this.listenerGeneration) {
+        statusUnlisten();
+        return;
+      }
+      this.unlisten.status = statusUnlisten;
+
+      const closedUnlisten = await listenToSshClosed(sessionId, (event) => {
+        if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) return;
+        logger.info(`Session ${sessionId} closed${event.payload.reason ? `: ${event.payload.reason}` : ''}`);
+        this.emitLifecycle({ type: 'closed', sessionId, payload: event.payload });
+        this.setClosed(sessionId, event.payload);
+        const alreadyReportedFailure = Boolean(event.payload.reason && this.failureMessage === event.payload.reason);
+        const willAutoReconnect = Boolean(
+          event.payload.retryable
+          && this.preferences.autoReconnect
+          && !this.reconnectRequestedRef
+          && !this.isReadOnly()
+          && !this.isRecoveryRequired(),
+        );
+        const showClosed = () => {
+          if (this.disposed || sessionId !== this.sessionId || alreadyReportedFailure) return;
+          const normalizedReason = event.payload.reason
+            ? normalizeTerminalStatusMessage(event.payload.reason)
+            : undefined;
+          this.writeSystemLine(
+            formatTerminalNoticeLine(
+              t('terminal.notice.closedLabel'),
+              normalizedReason ? `: ${normalizedReason}` : undefined,
+              '31',
+            ),
+          );
+          if (!this.isReadOnly() && !willAutoReconnect) {
+            this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.hintLabel'), t('terminal.notice.pressEnterReconnect')));
+          }
+        };
+        {
+          this.clearListeners();
+          void this.closeInputRendering().then(() => {
+            if (this.disposed || sessionId !== this.sessionId) return;
+            // A standard ST closes only the old stream's partial escape.
+            this.emitDisplayOutput('\u001b\\', 'local');
+            this.terminalWriter.write('\u001b\\', this.displayOutputParsedCallback('\u001b\\', 'local'));
+            showClosed();
+          });
+        }
+        this.inputBlockedNoticeRef = true;
+        if (willAutoReconnect) {
+          this.reconnectRequestedRef = true;
+          const reconnectSessionId = this.sessionId;
+          useTerminalStore.getState().setReconnecting(reconnectSessionId, true);
+          this.autoReconnectTimer = window.setTimeout(() => {
+            this.autoReconnectTimer = undefined;
+            if (this.disposed || this.sessionId !== reconnectSessionId) return;
+            if (!this.preferences.autoReconnect || this.isReadOnly() || this.isRecoveryRequired()) {
+              this.reconnectRequestedRef = false;
+              useTerminalStore.getState().setReconnecting(reconnectSessionId, false);
+              this.writeDisconnectedHint();
+              return;
+            }
+            if (!alreadyReportedFailure) {
+              this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.reconnectingLabel'), t('terminal.notice.reconnectingMessage'), '36'));
+            }
+            Promise.resolve(this.requestReconnect(reconnectSessionId, true)).finally(() => {
+              if (this.disposed || this.sessionId !== reconnectSessionId) return;
+              this.reconnectRequestedRef = false;
+              useTerminalStore.getState().setReconnecting(reconnectSessionId, false);
+            });
+          }, 1500);
+        }
+      });
+      if (this.disposed || generation !== this.listenerGeneration) {
+        closedUnlisten();
+        return;
+      }
+      this.unlisten.closed = closedUnlisten;
+
+      if (this.originEligible) {
+        const originUnlisten = await listenToTerminalPromptOrigin(event => {
+          void this.answerPromptOrigin(event.payload, sessionId, generation);
+        });
+        if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) originUnlisten();
+        else this.originUnlisten = originUnlisten;
+      }
+    } catch (error) {
+      if (restore) {
+        markRestoreFailure(error);
+      }
+      if (isCurrent()) {
+        this.clearListeners();
+      }
+      throw error;
     }
 
     try {
       if (restore) await recoverDisplay();
       const snapshot = await invokeGetSessionStatus(sessionId);
-      if (!this.disposed && generation === this.listenerGeneration && this.getStatus(sessionId) === 'connecting') {
-        logger.info(`Session ${sessionId} reconciled status: ${snapshot.status}`);
-        this.emitLifecycle({ type: 'status', sessionId, payload: snapshot });
-        this.applySessionStatus(sessionId, snapshot);
+      if (!this.disposed && generation === this.listenerGeneration) {
+        const currentStatus = this.getStatus(sessionId);
+        if (snapshot.status === 'connected') {
+          this.hasConnected = true;
+        }
+        const missedTerminalFailure =
+          currentStatus === 'connected'
+          && (snapshot.status === 'disconnected' || snapshot.status === 'error');
+        if (currentStatus === 'connecting' || missedTerminalFailure) {
+          logger.info(`Session ${sessionId} reconciled status: ${snapshot.status}`);
+          this.emitLifecycle({ type: 'status', sessionId, payload: snapshot });
+          this.applySessionStatus(sessionId, snapshot);
+        }
       }
     } catch (error) {
       if (restore) {
