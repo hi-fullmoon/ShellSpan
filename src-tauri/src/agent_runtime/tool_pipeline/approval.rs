@@ -141,6 +141,32 @@ impl AgentToolPipeline {
                 self.allow_rule_for_session(&pending.request.session_id, rule);
             }
         }
+        if let Some(database) = self.memory_database() {
+            if let Some(host_rule) =
+                derive_persistent_host_allow_rule(&database, &pending.request, &pending.preparation)
+            {
+                let promote = input.allow_for_host == Some(true);
+                let rule_id = format!("apr_{}", &Uuid::new_v4().simple().to_string()[..10]);
+                let _ = database.record_profile_manual_approval(
+                    &rule_id,
+                    &host_rule.profile_id,
+                    host_rule.rule_kind,
+                    &host_rule.rule_key,
+                    host_rule.executable.as_deref(),
+                    host_rule.subcommand.as_deref(),
+                    host_rule.tool_name.as_deref(),
+                    promote,
+                    crate::db::current_timestamp_ms(),
+                );
+                if promote {
+                    if let Some(session_rule) =
+                        derive_session_allow_rule(&pending.request, &pending.preparation)
+                    {
+                        self.allow_rule_for_session(&pending.request.session_id, session_rule);
+                    }
+                }
+            }
+        }
 
         let dispatched = entry.with_input_admission(|| {
             self.sessions.append(

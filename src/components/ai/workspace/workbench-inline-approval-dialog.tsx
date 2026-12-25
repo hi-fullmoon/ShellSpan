@@ -33,7 +33,7 @@ export interface WorkbenchInlineApprovalDialogProps {
   readonly loadPendingApproval?: (sessionId: string) => Promise<AiPendingApproval | null>;
   readonly approveTool?: (
     approval: AiPendingApproval,
-    options?: { readonly allowForSession?: boolean },
+    options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean },
   ) => Promise<void>;
   readonly rejectTool?: (approval: AiPendingApproval, reason?: string) => Promise<void>;
 }
@@ -113,7 +113,7 @@ export function WorkbenchInlineApprovalDialog({
     };
   }, [loadPendingApproval, open, sessionId, t]);
 
-  const handleApprove = useCallback((options?: { readonly allowForSession?: boolean }) => {
+  const handleApprove = useCallback((options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => {
     if (!approval || decision !== null) return;
     const epoch = requestEpochRef.current;
     setDecision('approve');
@@ -128,6 +128,7 @@ export function WorkbenchInlineApprovalDialog({
           callId: approval.callId,
           approvalId: approval.approvalId,
           allowForSession: options?.allowForSession,
+          allowForHost: options?.allowForHost,
         }).then(() => undefined);
     void run.then(
       () => {

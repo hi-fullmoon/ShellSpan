@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/ipc/tauri', () => ({
   isTauriRuntime: () => true,
   invokeLocalSandboxStatus: vi.fn().mockResolvedValue({ supported: false }),
+  invokeGetAgentMemorySettings: vi.fn().mockResolvedValue({ autoHostFacts: true, proposalsEnabled: true }),
+  invokeSetAgentMemorySettings: vi.fn().mockImplementation(async (input) => input),
   invokeListAgentRuntimeSessions: vi.fn().mockResolvedValue({ sessions: [] }),
   invokeCancelAgentRuntime: vi.fn(),
   invokeArchiveAgentRuntimeSession: vi.fn(),

@@ -138,6 +138,21 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             input_schema: super::app_actions::session_schema(),
         },
         ModelToolDefinition {
+            name: super::memory::RECORD_HOST_FACTS_TOOL.into(),
+            description: "Record/remove concise secret-free facts for this saved SSH host; never overwrites user-pinned entries. Root only.".into(),
+            input_schema: super::memory::record_host_facts_schema(),
+        },
+        ModelToolDefinition {
+            name: super::memory::PROPOSE_MEMORY_TOOL.into(),
+            description: "Queue a non-blocking user/host memory proposal for confirmation without pausing; never include secrets. Root only.".into(),
+            input_schema: super::memory::propose_memory_schema(),
+        },
+        ModelToolDefinition {
+            name: super::memory::RECALL_HOST_HISTORY_TOOL.into(),
+            description: "Search redacted past session/incident digests for this host or all sessions. Read-only, root only.".into(),
+            input_schema: super::memory::recall_host_history_schema(),
+        },
+        ModelToolDefinition {
             name: super::user_questions::TOOL_NAME.into(),
             description: format!("{} Ask 1-3 concise questions (optional 2-7 options; put recommended first with (Recommended); free text always available). Live root only.", super::user_questions::TOOL_INSTRUCTIONS),
             input_schema: super::user_questions::schema(),

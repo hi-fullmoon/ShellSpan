@@ -24,6 +24,8 @@ vi.mock('@/lib/ipc/tauri', async (importOriginal) => ({
   invokeCleanupSandboxWorkspaces: mocks.cleanupSandbox,
   invokeListAgentRuntimeSessions: mocks.list,
   invokeLocalSandboxStatus: mocks.localSandboxStatus,
+  invokeGetAgentMemorySettings: vi.fn().mockResolvedValue({ autoHostFacts: true, proposalsEnabled: true }),
+  invokeSetAgentMemorySettings: vi.fn().mockImplementation(async (input) => input),
   invokeSandboxStorageStats: mocks.sandboxStorageStats,
   isTauriRuntime: () => true,
 }));

@@ -1004,6 +1004,7 @@ export function createAgentSessionAdapter(
     approvalId: input.approvalId,
     ...(input.rejectionReason?.trim() ? { reason: input.rejectionReason.trim() } : {}),
     ...(input.allowForSession ? { allowForSession: true } : {}),
+    ...(input.allowForHost ? { allowForHost: true } : {}),
   });
 
   const createSession = async (

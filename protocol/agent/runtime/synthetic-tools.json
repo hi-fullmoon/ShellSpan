@@ -168,6 +168,27 @@
       "interceptedBy": "sessionRuntime",
       "neverDispatchedToNative": true,
       "description": "Creates or coordinates independent top-level root AI sessions (create, open, sendPrompt, status, wait, readResult, stop) optionally bound to a profile or terminal. Root session only; single-level orchestration without recursion."
+    },
+    {
+      "name": "record_host_facts",
+      "category": "memory",
+      "interceptedBy": "sessionRuntime",
+      "neverDispatchedToNative": true,
+      "description": "Records concise, non-secret, objective environment facts for a saved remote SSH profile (OS, runtime stack, service/config/log/deploy paths). Never overwrites user-pinned facts. Root session only."
+    },
+    {
+      "name": "propose_memory",
+      "category": "memory",
+      "interceptedBy": "sessionRuntime",
+      "neverDispatchedToNative": true,
+      "description": "Queues a non-blocking durable memory proposal (global user preference or per-host operational rule) for explicit human confirmation without pausing the turn. Root session only."
+    },
+    {
+      "name": "recall_host_history",
+      "category": "memory",
+      "interceptedBy": "sessionRuntime",
+      "neverDispatchedToNative": true,
+      "description": "Searches redacted past troubleshooting and session digests (FTS5 + substring matching) scoped to the current saved SSH profile by default, returning links to original sessions. Read-only, root session only."
     }
   ],
   "modelFacades": [

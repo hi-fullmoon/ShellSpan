@@ -82,7 +82,7 @@ export interface WorkbenchOrchestratedSessionsBarProps {
   readonly loadPendingApproval?: (sessionId: string) => Promise<AiPendingApproval | null>;
   readonly approveTool?: (
     approval: AiPendingApproval,
-    options?: { readonly allowForSession?: boolean },
+    options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean },
   ) => Promise<void>;
   readonly rejectTool?: (approval: AiPendingApproval, reason?: string) => Promise<void>;
 }

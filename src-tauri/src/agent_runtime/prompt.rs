@@ -160,6 +160,7 @@ fn is_workbench_target(header: &AgentSessionHeader) -> bool {
 fn is_workbench_ask_allowed_tool(name: &str) -> bool {
     super::user_questions::is_question_tool(name)
         || super::app_actions::is_app_control_tool(name)
+        || super::memory::is_memory_tool(name)
         || matches!(name, super::tool_output::READ_TOOL_RESULT | "update_plan")
 }
 
@@ -329,6 +330,24 @@ fn base_system_prompt(
             "App control and capability overview",
             app_control_capability_overview(wb_mode, tools),
         ));
+    }
+    if tools
+        .iter()
+        .any(|tool| super::memory::is_memory_tool(&tool.name))
+    {
+        let mut memory_notes = Vec::new();
+        if has_tool(super::memory::RECORD_HOST_FACTS_TOOL) {
+            memory_notes.push("Use record_host_facts sparingly for stable, secret-free remote host facts (OS, stack, paths) and update/remove stale ones.");
+        }
+        if has_tool(super::memory::PROPOSE_MEMORY_TOOL) {
+            memory_notes.push("Use propose_memory only for standing preferences, recurring corrections, or reusable guardrails from approval rejections (never secrets or one-off params); it is non-blocking, so continue right away.");
+        }
+        if has_tool(super::memory::RECALL_HOST_HISTORY_TOOL) {
+            memory_notes.push("Use recall_host_history for recurring errors or past fixes; verify live host state before changing anything.");
+        }
+        if !memory_notes.is_empty() {
+            sections.push(("Memory and learning", memory_notes.join(" ")));
+        }
     }
     // A restricted runner or profileless remote Direct target cannot run free-form commands.
     if accepts_shell_command(header, tools) {
@@ -813,8 +832,16 @@ fn tool_available_on_target(name: &str, header: &AgentSessionHeader) -> bool {
         | super::app_actions::APP_PROPOSE_ACTION_TOOL
         | super::app_actions::APP_CONFIGURE_AI_TOOL
         | super::app_actions::APP_TERMINAL_TOOL
-        | super::app_actions::APP_SESSION_TOOL => {
+        | super::app_actions::APP_SESSION_TOOL
+        | super::memory::PROPOSE_MEMORY_TOOL
+        | super::memory::RECALL_HOST_HISTORY_TOOL => {
             header.parent_session_id.is_none() && header.subagent.is_none()
+        }
+        super::memory::RECORD_HOST_FACTS_TOOL => {
+            header.parent_session_id.is_none()
+                && header.subagent.is_none()
+                && target
+                    .is_some_and(|target| target.kind == "remote" && target.profile_id.is_some())
         }
         "run_terminal_command" => {
             target.is_some_and(|target| matches!(target.kind.as_str(), "local" | "remote"))
@@ -1326,6 +1353,7 @@ pub(crate) fn is_plan_mode_allowed_tool(name: &str) -> bool {
             | "read_tool_result"
             | "app_inspect"
             | "app_navigate"
+            | "recall_host_history"
     ) || name == super::skills::SKILL_TOOL
         || name == super::user_questions::TOOL_NAME
 }
@@ -1342,6 +1370,9 @@ pub(crate) fn is_pure_session_tool(name: &str) -> bool {
             | "app_configure_ai"
             | "app_terminal"
             | "app_session"
+            | "record_host_facts"
+            | "propose_memory"
+            | "recall_host_history"
     ) || name == super::skills::SKILL_TOOL
         || name == super::user_questions::TOOL_NAME
 }

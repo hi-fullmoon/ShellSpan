@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDownIcon, ShieldAlertIcon } from 'lucide-react';
+import { ChevronDownIcon, InfoIcon, ShieldAlertIcon } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
@@ -26,6 +26,9 @@ import {
   approvalToolShortLabel,
   isMachineApprovalPrompt,
 } from '@/lib/ai/approval-presentation';
+import { invokeProfileApprovalRuleCount, isTauriRuntime } from '@/lib/ipc/tauri';
+import { notifyAgentApprovalRulesUpdated } from '@/components/workbench/connection-approval-rules-dialog';
+import type { ProfileApprovalRuleKind } from '@/types/agent-memory';
 import type { AiToolNode } from '@/lib/ai/conversation-node';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import { cn } from '@/lib/utils';
@@ -47,14 +50,14 @@ export interface AiApprovalPanelProps {
   readonly error: string | null;
   readonly argumentsLoading?: boolean;
   readonly argumentsError?: string | null;
-  readonly onApprove: (options?: { readonly allowForSession?: boolean }) => void;
+  readonly onApprove: (options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => void;
   readonly onReject: (reason?: string) => void;
 }
 
 export function AiApprovalSeat({ approval, decision, error, argumentsLoading, argumentsError,
   onApprove, onReject }: Omit<AiApprovalPanelProps, 'approval' | 'onApprove' | 'onReject'> & {
   readonly approval?: AiPendingApproval | null;
-  readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
+  readonly onApprove?: (options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
 }): React.ReactNode {
   const [feedback, setFeedback] = useState<(Pick<AiApprovalPanelProps, 'approval' | 'argumentsLoading' | 'argumentsError'> & {
@@ -192,15 +195,19 @@ function approvalDescriptionKey(approval: AiPendingApproval, command: string | n
     : 'ai.workspace.approval.commandDescription.local';
 }
 
-function ApprovalCommandPreview({ text, label, copyLabel }: {
+function ApprovalCommandPreview({ text, label, copyLabel, trailingMeta }: {
   readonly text: string;
   readonly label: string;
   readonly copyLabel: string;
+  readonly trailingMeta?: React.ReactNode;
 }) {
   const viewportRef = useRef<HTMLPreElement>(null);
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <p className="text-xs font-medium text-muted-foreground" data-slot="ai-approval-command-label">{label}</p>
+      <div className="flex min-w-0 items-baseline justify-between gap-2">
+        <p className="shrink-0 text-xs font-medium text-muted-foreground" data-slot="ai-approval-command-label">{label}</p>
+        {trailingMeta}
+      </div>
       <div className="ai-approval-command ai-approval-command-card ai-tool-content-region relative min-w-0 overflow-hidden" data-ai-copy-region>
         <pre ref={viewportRef} className={cn(AI_CONTENT_CODE_CLASS, 'max-h-65 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]')} tabIndex={0} aria-label={label}><code>{text}</code></pre>
         <AiToolCopyButton text={text} label={copyLabel} />
@@ -238,6 +245,43 @@ const ALLOWLISTABLE_NON_COMMAND_TOOLS = new Set([
   'inspect_host', 'inspect_service', 'query_logs', 'diagnose_endpoint', 'probe_http',
   'write_file', 'edit_file', 'apply_patch',
 ]);
+
+const PERSISTENT_HOST_READONLY_TOOLS = new Set([
+  'read_file', 'list_directory', 'search_text',
+  'inspect_host', 'inspect_service', 'query_logs', 'diagnose_endpoint', 'probe_http',
+]);
+
+const CONVERGENCE_NUDGE_THRESHOLD = 3;
+
+interface PersistentHostAllowCandidate {
+  readonly profileId: string;
+  readonly ruleKind: ProfileApprovalRuleKind;
+  readonly ruleKey: string;
+}
+
+function derivePersistentHostAllowCandidate(
+  approval: AiPendingApproval,
+  argumentRecord: Record<string, unknown> | null,
+  command: string | null,
+  sessionAllowLabel: string | null,
+): PersistentHostAllowCandidate | null {
+  if (!sessionAllowLabel) return null;
+  const target = approval.target;
+  const profileId = target?.profileId?.trim();
+  if (target?.kind !== 'remote' || !profileId) return null;
+  const toolName = approval.toolName;
+  if (toolName === 'exec_command' || toolName === 'terminal_execute' || toolName === 'run_terminal_command') {
+    if (!command || argumentRecord?.elevated === true || argumentRecord?.background === true
+      || argumentRecord?.sudoOperationId !== undefined) {
+      return null;
+    }
+    return { profileId, ruleKind: 'commandPrefix', ruleKey: sessionAllowLabel };
+  }
+  if (PERSISTENT_HOST_READONLY_TOOLS.has(toolName)) {
+    return { profileId, ruleKind: 'tool', ruleKey: toolName };
+  }
+  return null;
+}
 
 function deriveSessionAllowLabel(
   approval: AiPendingApproval,
@@ -383,6 +427,24 @@ export function AiApprovalPanel({
   const sessionAllowDisplayLabel = sessionAllowLabel
     ? (approvalToolShortLabel(sessionAllowLabel, t) ?? sessionAllowLabel)
     : null;
+  const persistentHostCandidate = useMemo(
+    () => derivePersistentHostAllowCandidate(approval, argumentRecord, command, sessionAllowLabel),
+    [approval, argumentRecord, command, sessionAllowLabel],
+  );
+  const [priorManualApprovals, setPriorManualApprovals] = useState(0);
+  useEffect(() => {
+    setPriorManualApprovals(0);
+    if (!persistentHostCandidate || !isTauriRuntime()) return;
+    let cancelled = false;
+    void invokeProfileApprovalRuleCount(persistentHostCandidate)
+      .then((count) => {
+        if (!cancelled) setPriorManualApprovals(count);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [persistentHostCandidate]);
   const diffPreview = useMemo(() => {
     if (volatileArgumentsMissing) return null;
     const variant = classifyAiTool(approval.toolName);
@@ -527,12 +589,15 @@ export function AiApprovalPanel({
             )}
 
             {exactValue && (command ? (
-              <div className="flex min-w-0 flex-col gap-1.5">
-                {workingDirectory && (
+              <ApprovalCommandPreview
+                text={exactValue}
+                label={t(exactValueLabel)}
+                copyLabel={t('ai.workspace.tool.copyCommand')}
+                trailingMeta={workingDirectory ? (
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <p className="truncate font-mono text-[11px] text-muted-foreground" data-slot="ai-approval-cwd">
+                        <p className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" data-slot="ai-approval-cwd">
                           {workingDirectory}
                         </p>
                       }
@@ -541,9 +606,8 @@ export function AiApprovalPanel({
                       {workingDirectory}
                     </TooltipContent>
                   </Tooltip>
-                )}
-                <ApprovalCommandPreview text={exactValue} label={t(exactValueLabel)} copyLabel={t('ai.workspace.tool.copyCommand')} />
-              </div>
+                ) : undefined}
+              />
             ) : (
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-xs font-medium text-muted-foreground">{t(exactValueLabel)}</p>
@@ -584,7 +648,7 @@ export function AiApprovalPanel({
             )}
 
             {intent && (
-              <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2">
+              <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-xs font-medium text-muted-foreground">{t('ai.workspace.approval.intent')}</p>
                 <p className="break-words text-sm">{intent}</p>
               </div>
@@ -631,6 +695,17 @@ export function AiApprovalPanel({
               <AiErrorNotice title={t('ai.workspace.recovery.title')}>
                 {aiErrorMessage(error, t)}
               </AiErrorNotice>
+            )}
+            {persistentHostCandidate && priorManualApprovals >= CONVERGENCE_NUDGE_THRESHOLD && !volatileArgumentsMissing && (
+              <Alert variant="info" size="sm" data-testid="ai-approval-convergence-hint">
+                <InfoIcon aria-hidden="true" />
+                <AlertDescription>
+                  {t('ai.workspace.approval.convergenceHint', {
+                    count: priorManualApprovals,
+                    rule: sessionAllowDisplayLabel ?? persistentHostCandidate.ruleKey,
+                  })}
+                </AlertDescription>
+              </Alert>
             )}
           </CardContent>
         </ScrollAreaContent>
@@ -748,6 +823,29 @@ export function AiApprovalPanel({
                   />
                   <TooltipContent className="max-w-72">
                     {t('ai.workspace.approval.allowForSessionTooltip', { rule: sessionAllowDisplayLabel ?? sessionAllowLabel })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              {persistentHostCandidate && !volatileArgumentsMissing && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={pending || argumentsLoading}
+                        onClick={() => {
+                          notifyAgentApprovalRulesUpdated();
+                          onApprove({ allowForHost: true });
+                        }}
+                        aria-label={t('ai.workspace.approval.allowForHost')}
+                      >
+                        {t('ai.workspace.approval.allowForHost')}
+                      </Button>
+                    )}
+                  />
+                  <TooltipContent className="max-w-72">
+                    {t('ai.workspace.approval.allowForHostTooltip', { rule: sessionAllowDisplayLabel ?? persistentHostCandidate.ruleKey })}
                   </TooltipContent>
                 </Tooltip>
               )}

@@ -139,4 +139,67 @@ describe('approval identity across repeated tool calls', () => {
     await user.keyboard('{Escape}');
     expect(onReject).toHaveBeenCalledTimes(1);
   });
+
+  it('offers allow-for-host only for safe non-mutating rules on saved remote profiles', async () => {
+    const user = userEvent.setup();
+    const base = waitingView();
+    const remoteTarget = {
+      ...(base.pendingApproval!.target ?? { targetId: 'remote-1', sessionId: 'term-1' }),
+      kind: 'remote' as const,
+      profileId: 'prof-prod',
+      host: 'prod.example.com',
+      port: 22,
+      username: 'ops',
+    };
+    const onApprove = vi.fn();
+
+    const safeRemote = render(<AiWorkspaceRoot
+      view={{
+        ...base,
+        pendingApproval: {
+          ...base.pendingApproval!,
+          approvalId: 'approval-host-1',
+          callId: 'call-host-1',
+          target: remoteTarget,
+          arguments: { command: 'docker logs api --tail 50' },
+        },
+      }}
+      scope="terminal"
+      composerState={createAiComposerState({
+        phase: 'waitingApproval', runtimeStatus: 'waiting', waitingApproval: true, sessionId: 'session-fixture',
+      })}
+      onApprove={onApprove}
+      onReject={vi.fn()}
+    />);
+
+    const allowHostBtn = screen.getByRole('button', { name: 'Always on host' });
+    expect(allowHostBtn).toBeVisible();
+    await user.click(allowHostBtn);
+    expect(onApprove).toHaveBeenCalledWith({ allowForHost: true });
+    safeRemote.unmount();
+
+    // Mutating file tools can be allowed for session, never persisted across sessions for the host.
+    render(<AiWorkspaceRoot
+      view={{
+        ...base,
+        pendingApproval: {
+          ...base.pendingApproval!,
+          approvalId: 'approval-host-2',
+          callId: 'call-host-2',
+          toolName: 'edit_file',
+          target: remoteTarget,
+          arguments: { path: '/srv/app/config.yaml' },
+        },
+      }}
+      scope="terminal"
+      composerState={createAiComposerState({
+        phase: 'waitingApproval', runtimeStatus: 'waiting', waitingApproval: true, sessionId: 'session-fixture',
+      })}
+      onApprove={vi.fn()}
+      onReject={vi.fn()}
+    />);
+
+    expect(screen.getByRole('button', { name: 'Allow for session' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Always on host' })).toBeNull();
+  });
 });

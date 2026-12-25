@@ -346,6 +346,10 @@ pub(crate) trait NativeToolRuntime: Send + Sync {
         None
     }
 
+    fn user_memory_context(&self) -> Option<String> {
+        None
+    }
+
     fn terminal_execution_capabilities(
         &self,
         _transport_session_id: &str,
@@ -711,6 +715,12 @@ impl NativeToolRuntime for NativeToolRuntimeSlot {
             .and_then(|runtime| runtime.host_memory_context(target))
     }
 
+    fn user_memory_context(&self) -> Option<String> {
+        self.runtime()
+            .ok()
+            .and_then(|runtime| runtime.user_memory_context())
+    }
+
     fn terminal_execution_capabilities(
         &self,
         transport_session_id: &str,
@@ -813,6 +823,18 @@ pub(crate) struct AgentToolDecisionInput {
     pub(crate) reason: Option<String>,
     #[serde(default)]
     pub(crate) allow_for_session: Option<bool>,
+    #[serde(default)]
+    pub(crate) allow_for_host: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PersistentHostAllowRule {
+    pub(crate) profile_id: String,
+    pub(crate) rule_kind: &'static str,
+    pub(crate) rule_key: String,
+    pub(crate) executable: Option<String>,
+    pub(crate) subcommand: Option<String>,
+    pub(crate) tool_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1122,6 +1144,84 @@ pub(crate) fn derive_session_allow_rule(
     None
 }
 
+pub(crate) fn derive_persistent_host_allow_rule(
+    database: &crate::db::Database,
+    request: &NativeToolRequest,
+    preparation: &NativeToolPreparation,
+) -> Option<PersistentHostAllowRule> {
+    if request.target.kind != "remote" {
+        return None;
+    }
+    let profile_id = request
+        .target
+        .profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let profile = database.get_profile(profile_id).ok().flatten()?;
+    if let Some(host) = request.target.host.as_deref() {
+        if profile.host != host {
+            return None;
+        }
+    }
+    if let Some(port) = request.target.port {
+        if profile.port != port {
+            return None;
+        }
+    }
+    if let Some(username) = request.target.username.as_deref() {
+        if profile.username != username {
+            return None;
+        }
+    }
+
+    let session_rule = derive_session_allow_rule(request, preparation)?;
+    match session_rule {
+        SessionAllowRule::CommandPrefix {
+            executable,
+            subcommand,
+            ..
+        } => {
+            let rule_key = match subcommand.as_deref() {
+                Some(sub) => format!("{executable} {sub}"),
+                None => executable.clone(),
+            };
+            Some(PersistentHostAllowRule {
+                profile_id: profile.id,
+                rule_kind: "commandPrefix",
+                rule_key,
+                executable: Some(executable),
+                subcommand,
+                tool_name: None,
+            })
+        }
+        SessionAllowRule::Tool { tool_name, .. } => {
+            if matches!(
+                tool_name.as_str(),
+                "read_file"
+                    | "list_directory"
+                    | "search_text"
+                    | "inspect_host"
+                    | "inspect_service"
+                    | "query_logs"
+                    | "diagnose_endpoint"
+                    | "probe_http"
+            ) {
+                Some(PersistentHostAllowRule {
+                    profile_id: profile.id,
+                    rule_kind: "tool",
+                    rule_key: tool_name.clone(),
+                    executable: None,
+                    subcommand: None,
+                    tool_name: Some(tool_name),
+                })
+            } else {
+                None
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AgentToolDecision {
@@ -1248,6 +1348,7 @@ pub(crate) struct AgentToolPipeline {
     orchestration: OrchestrationToolRuntimeSlot,
     app_inspector: super::app_actions::AppWorkspaceInspectorSlot,
     app_session_coordinator: super::app_actions::AppSessionCoordinatorSlot,
+    memory_db: Arc<Mutex<Option<crate::db::Database>>>,
     pending: Arc<Mutex<HashMap<String, PendingTool>>>,
     changed: Arc<Notify>,
     parallel_limit: Arc<std::sync::atomic::AtomicUsize>,
@@ -1281,6 +1382,7 @@ impl AgentToolPipeline {
             orchestration,
             app_inspector: super::app_actions::AppWorkspaceInspectorSlot::default(),
             app_session_coordinator: super::app_actions::AppSessionCoordinatorSlot::default(),
+            memory_db: Arc::new(Mutex::new(None)),
             pending: Arc::new(Mutex::new(HashMap::new())),
             changed: Arc::new(Notify::new()),
             parallel_limit: Arc::new(std::sync::atomic::AtomicUsize::new(
@@ -1334,6 +1436,39 @@ impl AgentToolPipeline {
         coordinator: Arc<dyn super::app_actions::AppSessionCoordinator>,
     ) -> Result<(), String> {
         self.app_session_coordinator.install(coordinator)
+    }
+
+    pub(crate) fn configure_memory_database(
+        &self,
+        database: crate::db::Database,
+    ) -> Result<(), String> {
+        let mut guard = self
+            .memory_db
+            .lock()
+            .map_err(|_| "Agent memory database lock unavailable".to_string())?;
+        *guard = Some(database);
+        Ok(())
+    }
+
+    fn memory_database(&self) -> Option<crate::db::Database> {
+        self.memory_db.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    pub(crate) fn index_completed_turn_digest(&self, session_id: &str, turn_id: &str) {
+        let Some(database) = self.memory_database() else {
+            return;
+        };
+        let Ok(snapshot) = self.sessions.snapshot(session_id) else {
+            return;
+        };
+        let header = snapshot.header;
+        let _ = self.sessions.read_events(session_id, |events| {
+            if let Err(error) =
+                super::memory::index_completed_turn_digest(&database, &header, turn_id, events)
+            {
+                log::warn!("Failed to index completed turn digest for {session_id}: {error}");
+            }
+        });
     }
 
     pub(super) fn question_gate(&self, session_id: &str) -> Result<Arc<Mutex<()>>, String> {
@@ -1598,6 +1733,50 @@ impl AgentToolPipeline {
                     source: super::AgentMessageSource::host_memory(),
                 });
             }
+        }
+        let user_memory = self
+            .memory_database()
+            .and_then(|db| super::memory::format_user_memory_for_prompt(&db))
+            .or_else(|| self.native.user_memory_context());
+        if let Some(memory) = user_memory {
+            assembly.context.push(super::prompt::ModelContextInjection {
+                content: memory,
+                source: super::AgentMessageSource::user_memory(),
+            });
+        }
+        // Prune memory tools when no database is attached, the target is not a saved
+        // remote profile (for record_host_facts), or the user disabled the toggle.
+        let (allow_auto_host_facts, allow_memory_proposals, allow_history_recall) =
+            if let Some(db) = self.memory_database() {
+                let is_saved_remote = header.target.as_ref().is_some_and(|target| {
+                    target.kind == "remote"
+                        && target
+                            .profile_id
+                            .as_deref()
+                            .is_some_and(|value| !value.trim().is_empty())
+                });
+                (
+                    is_saved_remote && db.agent_memory_auto_host_facts_enabled().unwrap_or(true),
+                    db.agent_memory_proposals_enabled().unwrap_or(true),
+                    true,
+                )
+            } else {
+                (false, false, false)
+            };
+        if !allow_auto_host_facts {
+            assembly
+                .tools
+                .retain(|tool| tool.name != super::memory::RECORD_HOST_FACTS_TOOL);
+        }
+        if !allow_memory_proposals {
+            assembly
+                .tools
+                .retain(|tool| tool.name != super::memory::PROPOSE_MEMORY_TOOL);
+        }
+        if !allow_history_recall {
+            assembly
+                .tools
+                .retain(|tool| tool.name != super::memory::RECALL_HOST_HISTORY_TOOL);
         }
         let has_fleet = self.sessions.has_fleet(&header.session_id).unwrap_or(false);
         let has_children = self
@@ -1971,6 +2150,23 @@ impl AgentToolPipeline {
                             }
                         }
                     }
+                    if super::memory::is_memory_tool(&call.name) {
+                        if !running.is_empty() {
+                            draining_barrier = true;
+                            continue;
+                        }
+                        self.process_memory_call(
+                            entry,
+                            turn_id,
+                            step_id,
+                            request_id,
+                            target.clone(),
+                            call.clone(),
+                        )?;
+                        next += 1;
+                        committed += 1;
+                        continue;
+                    }
                     if super::app_actions::is_app_control_tool(&call.name) {
                         if !running.is_empty() {
                             draining_barrier = true;
@@ -2242,6 +2438,30 @@ impl AgentToolPipeline {
                         if let Some(rule) = derive_session_allow_rule(&request, &preparation) {
                             if self.is_rule_allowed_for_session(&request.session_id, &rule) {
                                 preparation.requires_approval = false;
+                            }
+                        }
+                    }
+                    if preparation.requires_approval {
+                        if let Some(database) = self.memory_database() {
+                            if let Some(host_rule) =
+                                derive_persistent_host_allow_rule(&database, &request, &preparation)
+                            {
+                                if database
+                                    .is_profile_approval_rule_allowed(
+                                        &host_rule.profile_id,
+                                        host_rule.rule_kind,
+                                        &host_rule.rule_key,
+                                    )
+                                    .unwrap_or(false)
+                                {
+                                    preparation.requires_approval = false;
+                                    let _ = database.record_profile_approval_auto_hit(
+                                        &host_rule.profile_id,
+                                        host_rule.rule_kind,
+                                        &host_rule.rule_key,
+                                        crate::db::current_timestamp_ms(),
+                                    );
+                                }
                             }
                         }
                     }
@@ -2862,6 +3082,118 @@ impl AgentToolPipeline {
                     evidence_refs: Vec::new(),
                 },
             }),
+        }
+        self.sessions.append_batch(&entry.session_id, payloads)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_memory_call(
+        &self,
+        entry: &Arc<super::AgentEntry>,
+        turn_id: &str,
+        step_id: &str,
+        request_id: &str,
+        target: AgentSessionTarget,
+        call: ModelToolCall,
+    ) -> Result<(), String> {
+        let title = match call.name.as_str() {
+            super::memory::RECORD_HOST_FACTS_TOOL => "Record host environment facts",
+            super::memory::PROPOSE_MEMORY_TOOL => "Propose memory",
+            super::memory::RECALL_HOST_HISTORY_TOOL => "Recall past sessions",
+            _ => "Agent memory",
+        };
+        let effect = if call.name == super::memory::RECALL_HOST_HISTORY_TOOL {
+            AgentSessionEffect::ReadOnly
+        } else {
+            AgentSessionEffect::None
+        };
+        let recorded = RecordedToolCall {
+            call_id: call.call_id.clone(),
+            provider_call_id: call.provider_call_id.clone(),
+            name: call.name.clone(),
+            native_name: None,
+            arguments: call.arguments.clone(),
+            title: Some(title.into()),
+            effect: Some(effect),
+            target: Some(target.clone()),
+        };
+        let mut payloads = vec![
+            AgentScopedPayload {
+                turn_id: Some(turn_id.into()),
+                step_id: Some(step_id.into()),
+                payload: AgentSessionEventPayload::ToolCall { call: recorded },
+            },
+            AgentScopedPayload {
+                turn_id: Some(turn_id.into()),
+                step_id: Some(step_id.into()),
+                payload: AgentSessionEventPayload::ToolApproval {
+                    request_id: request_id.into(),
+                    call_id: call.call_id.clone(),
+                    approval_id: None,
+                    status: AgentToolApprovalStatus::Approved,
+                    risk: Some(effect),
+                    reason: Some("sessionRuntimeAuthorized".into()),
+                    expires_at_unix_ms: None,
+                    prompt: None,
+                },
+            },
+            AgentScopedPayload {
+                turn_id: Some(turn_id.into()),
+                step_id: Some(step_id.into()),
+                payload: AgentSessionEventPayload::ToolExecution {
+                    call_id: call.call_id.clone(),
+                    status: AgentToolExecutionStatus::Dispatched,
+                    idempotency: "yes".into(),
+                },
+            },
+        ];
+
+        let outcome = if entry.subagent.is_some() {
+            Err("Memory tools are only available in root sessions.".into())
+        } else if let Some(database) = self.memory_database() {
+            super::memory::execute_memory_tool(
+                &database,
+                &entry.session_id,
+                &target,
+                &call.name,
+                call.arguments,
+            )
+        } else {
+            Err("Agent memory database is not configured.".into())
+        };
+
+        match outcome {
+            Ok(result) => {
+                payloads.push(AgentScopedPayload {
+                    turn_id: Some(turn_id.into()),
+                    step_id: Some(step_id.into()),
+                    payload: AgentSessionEventPayload::ToolResult {
+                        call_id: call.call_id,
+                        name: call.name,
+                        status: AgentToolResultStatus::Completed,
+                        summary: result.content,
+                        data: Some(result.data),
+                        duration_ms: None,
+                        evidence_refs: Vec::new(),
+                    },
+                });
+            }
+            Err(error) => {
+                payloads.push(AgentScopedPayload {
+                    turn_id: Some(turn_id.into()),
+                    step_id: Some(step_id.into()),
+                    payload: AgentSessionEventPayload::ToolResult {
+                        call_id: call.call_id,
+                        name: call.name,
+                        status: AgentToolResultStatus::Rejected,
+                        summary: error,
+                        data: None,
+                        duration_ms: None,
+                        evidence_refs: Vec::new(),
+                    },
+                });
+            }
         }
         self.sessions.append_batch(&entry.session_id, payloads)?;
         Ok(())
@@ -5251,6 +5583,177 @@ mod ephemeral_terminal_result_tests {
         );
         plan_req.permission_mode = super::super::AgentSessionPermissionMode::Plan;
         assert_eq!(derive_session_allow_rule(&plan_req, &plan_prep), None);
+    }
+
+    #[test]
+    fn persistent_host_allow_rule_narrows_to_safe_remote_patterns_and_revokes_on_identity_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&dir.path().join("approval-rules.db")).unwrap();
+        db.insert_profile(&crate::models::ProfileRow {
+            id: "prof-prod".into(),
+            name: "Prod".into(),
+            host: "prod.example.com".into(),
+            port: 22,
+            username: "ops".into(),
+            auth_method: crate::models::ProfileAuthMethod::Key,
+            keychain_key_id: None,
+            jump_host_config: None,
+            organization_json: None,
+            created_at: 1,
+            updated_at: 1,
+        })
+        .unwrap();
+
+        let make_remote =
+            |name: &str, args: serde_json::Value, effect: AgentSessionEffect, host: &str| {
+                let target = AgentSessionTarget {
+                    kind: "remote".into(),
+                    target_id: "remote-1".into(),
+                    session_id: "term-1".into(),
+                    label: Some("Prod".into()),
+                    profile_id: Some("prof-prod".into()),
+                    host: Some(host.into()),
+                    port: Some(22),
+                    username: Some("ops".into()),
+                    cwd: Some("/srv/app".into()),
+                    root_path: None,
+                    local_root: None,
+                    local_sandbox_required: None,
+                    source_root: None,
+                    remote_sandbox_required: None,
+                };
+                let req = NativeToolRequest {
+                    session_id: "sess-1".into(),
+                    task_id: "task-1".into(),
+                    turn_id: "turn-1".into(),
+                    step_id: "step-1".into(),
+                    request_id: "req-1".into(),
+                    goal: "test".into(),
+                    success_criteria: Vec::new(),
+                    permission_mode: super::super::AgentSessionPermissionMode::RequestApproval,
+                    execution_surface: super::super::AgentExecutionSurface::BoundTerminal,
+                    target: target.clone(),
+                    scratch_target: target.clone(),
+                    model_call: ModelToolCall {
+                        call_id: "call-1".into(),
+                        provider_call_id: None,
+                        name: name.into(),
+                        arguments: args.clone(),
+                    },
+                };
+                let prep = NativeToolPreparation {
+                    token: "tok".into(),
+                    call: RecordedToolCall {
+                        call_id: "call-1".into(),
+                        provider_call_id: None,
+                        name: name.into(),
+                        native_name: Some(name.into()),
+                        arguments: args,
+                        title: None,
+                        effect: Some(effect),
+                        target: Some(target),
+                    },
+                    requires_approval: true,
+                    prompt: "Approve".into(),
+                    expires_at_unix_ms: 1000,
+                    idempotency: NativeToolIdempotency::Yes,
+                    parallel: false,
+                    exclusive: false,
+                };
+                (req, prep)
+            };
+
+        let (cmd_req, cmd_prep) = make_remote(
+            "terminal_execute",
+            serde_json::json!({"command": "docker logs api --tail 100"}),
+            AgentSessionEffect::StateChange,
+            "prod.example.com",
+        );
+        let cmd_rule = derive_persistent_host_allow_rule(&db, &cmd_req, &cmd_prep).unwrap();
+        assert_eq!(cmd_rule.rule_kind, "commandPrefix");
+        assert_eq!(cmd_rule.rule_key, "docker logs");
+
+        let (read_req, read_prep) = make_remote(
+            "query_logs",
+            serde_json::json!({"service": "nginx"}),
+            AgentSessionEffect::ReadOnly,
+            "prod.example.com",
+        );
+        let read_rule = derive_persistent_host_allow_rule(&db, &read_req, &read_prep).unwrap();
+        assert_eq!(read_rule.rule_kind, "tool");
+        assert_eq!(read_rule.rule_key, "query_logs");
+
+        // Mutating file tools must never persist across sessions.
+        let (edit_req, edit_prep) = make_remote(
+            "edit_file",
+            serde_json::json!({"path": "/etc/nginx/nginx.conf"}),
+            AgentSessionEffect::StateChange,
+            "prod.example.com",
+        );
+        assert!(derive_persistent_host_allow_rule(&db, &edit_req, &edit_prep).is_none());
+
+        // Drifted host identity must not match.
+        let (drifted_req, drifted_prep) = make_remote(
+            "terminal_execute",
+            serde_json::json!({"command": "docker logs api"}),
+            AgentSessionEffect::StateChange,
+            "other.example.com",
+        );
+        assert!(derive_persistent_host_allow_rule(&db, &drifted_req, &drifted_prep).is_none());
+
+        // Observe -> promote -> auto hit -> revoke on host identity change.
+        db.record_profile_manual_approval(
+            "apr_1",
+            "prof-prod",
+            "commandPrefix",
+            "docker logs",
+            Some("docker"),
+            Some("logs"),
+            None,
+            false,
+            100,
+        )
+        .unwrap();
+        assert!(!db
+            .is_profile_approval_rule_allowed("prof-prod", "commandPrefix", "docker logs")
+            .unwrap());
+        assert_eq!(
+            db.get_profile_approval_rule_count("prof-prod", "commandPrefix", "docker logs")
+                .unwrap(),
+            1
+        );
+
+        db.record_profile_manual_approval(
+            "apr_2",
+            "prof-prod",
+            "commandPrefix",
+            "docker logs",
+            Some("docker"),
+            Some("logs"),
+            None,
+            true,
+            200,
+        )
+        .unwrap();
+        assert!(db
+            .is_profile_approval_rule_allowed("prof-prod", "commandPrefix", "docker logs")
+            .unwrap());
+        db.record_profile_approval_auto_hit("prof-prod", "commandPrefix", "docker logs", 300)
+            .unwrap();
+        let summary = db.profile_approval_rule_summary("prof-prod").unwrap();
+        assert_eq!(summary.allowed_count, 1);
+        assert_eq!(summary.total_auto_hits, 1);
+
+        let mut profile = db.get_profile("prof-prod").unwrap().unwrap();
+        profile.host = "changed.example.com".into();
+        db.update_profile("prof-prod", &profile).unwrap();
+        assert!(!db
+            .is_profile_approval_rule_allowed("prof-prod", "commandPrefix", "docker logs")
+            .unwrap());
+        assert_eq!(
+            db.list_profile_approval_rules("prof-prod").unwrap().len(),
+            0
+        );
     }
 }
 

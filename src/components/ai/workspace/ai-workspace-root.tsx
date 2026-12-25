@@ -18,8 +18,9 @@ import { conversationArtifacts } from '@/lib/ai/conversation-artifact';
 import type { AiConversationNode } from '@/lib/ai/conversation-node';
 import { taskBudgetArtifactTitleKey } from '@/lib/ai/task-token-budget';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { AiComposerState } from '@/lib/ai/composer-machine';
 import type { AiInboxItem, AiSessionView } from '@/lib/ai/session-adapter';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
@@ -58,7 +59,9 @@ import {
   formatConversationMarkdown,
   hasExportableConversationMessages,
 } from '@/lib/ai/conversation-export';
-import { invokeExportLogFile, invokeRevealPath, isTauriRuntime } from '@/lib/ipc/tauri';
+import { invokeActiveMemoryCounts, invokeExportLogFile, invokeRevealPath, isTauriRuntime } from '@/lib/ipc/tauri';
+import { AGENT_MEMORY_UPDATED_EVENT } from './ai-memory-tool-card';
+import type { ActiveMemoryCounts } from '@/types/agent-memory';
 import { getPlatform } from '@/lib/platform';
 import { AiSessionHeader, type AiSessionHeaderSubagentNav } from './ai-session-header';
 import {
@@ -359,7 +362,7 @@ export interface AiWorkspaceRootProps {
   readonly onOpenArtifact?: (node: import('@/lib/ai/conversation-node').AiConversationNodeOf<'artifact'>) => void;
   readonly onScrollAnchorChange?: (anchor: AiScrollAnchor) => void;
   readonly onRouteReturnComplete?: () => void;
-  readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
+  readonly onApprove?: (options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
   readonly onOpenRollback?: (paths: readonly string[]) => void;
   readonly onOpenTurnChanges?: (turnKey: string, filePath?: string) => void;
@@ -1221,6 +1224,65 @@ export function AiWorkspaceRoot({
     [onOpenTurnChanges],
   );
 
+  const memoryTargetProfileId = view?.snapshot.value.header.target?.kind === 'remote'
+    ? (view.snapshot.value.header.target.profileId ?? null)
+    : null;
+  const [memoryCounts, setMemoryCounts] = useState<ActiveMemoryCounts | null>(null);
+  useEffect(() => {
+    if (!isTauriRuntime() || subagent) {
+      setMemoryCounts(null);
+      return;
+    }
+    let cancelled = false;
+    const loadCounts = () => {
+      void invokeActiveMemoryCounts(memoryTargetProfileId)
+        .then((counts) => {
+          if (!cancelled) setMemoryCounts(counts);
+        })
+        .catch(() => {
+          if (!cancelled) setMemoryCounts(null);
+        });
+    };
+    loadCounts();
+    window.addEventListener(AGENT_MEMORY_UPDATED_EVENT, loadCounts);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AGENT_MEMORY_UPDATED_EVENT, loadCounts);
+    };
+  }, [memoryTargetProfileId, subagent]);
+
+  const memoryBadge = useMemo(() => {
+    if (!memoryCounts) return null;
+    const total = memoryCounts.hostCount + memoryCounts.userCount;
+    if (total <= 0) return null;
+    const tooltip = memoryCounts.hostCount > 0
+      ? t('ai.workspace.memoryBadge.tooltip', {
+          hostCount: memoryCounts.hostCount,
+          userCount: memoryCounts.userCount,
+        })
+      : t('ai.workspace.memoryBadge.tooltipUserOnly', {
+          userCount: memoryCounts.userCount,
+        });
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <Badge
+              variant="secondary"
+              size="sm"
+              tabIndex={0}
+              data-slot="ai-session-memory-badge"
+              className={cn('shrink-0 cursor-default', BADGE_TONES.neutral)}
+            >
+              {t('ai.workspace.memoryBadge.label', { count: total })}
+            </Badge>
+          )}
+        />
+        <TooltipContent>{tooltip}</TooltipContent>
+      </Tooltip>
+    );
+  }, [memoryCounts, t]);
+
   return (
     <section
       ref={rootRef}
@@ -1257,6 +1319,7 @@ export function AiWorkspaceRoot({
           activeTasksSwitcher={activeTasksSwitcher}
           editorBadge={editorAttachedBadge}
           sandboxBadge={headerBadge}
+          memoryBadge={memoryBadge}
           title={resolvedTitle}
           context={headerContext}
           contextControl={headerContextControl}

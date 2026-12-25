@@ -81,6 +81,18 @@ import {
   subagentToolAction,
 } from '@/lib/ai/subagent-lineage';
 import { AiContentTitle } from './ai-content-title';
+import {
+  extractProposeMemoryPayload,
+  extractRecallHostHistoryPayload,
+  extractRecordHostFactsPayload,
+  localizedProposeMemorySummary,
+  localizedRecallHostHistorySummary,
+  localizedRecordHostFactsSummary,
+  ProposeMemoryInlineCard,
+  ProposeMemorySurface,
+  RecallHostHistorySurface,
+  RecordHostFactsSurface,
+} from './ai-memory-tool-card';
 import { AiNativeCodeFade } from './ai-native-code-fade';
 import { AiSubagentContext } from './ai-subagent-context';
 import { AiSubagentToolCard } from './ai-subagent-tool-card';
@@ -654,6 +666,12 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     if (skillSummary) return skillSummary;
     const proposeSkillSummary = localizedProposeSkillSummary(node, t);
     if (proposeSkillSummary) return proposeSkillSummary;
+    const recordHostFactsSummary = localizedRecordHostFactsSummary(node, t);
+    if (recordHostFactsSummary) return recordHostFactsSummary;
+    const proposeMemorySummary = localizedProposeMemorySummary(node, t);
+    if (proposeMemorySummary) return proposeMemorySummary;
+    const recallHostHistorySummary = localizedRecallHostHistorySummary(node, t);
+    if (recallHostHistorySummary) return recallHostHistorySummary;
     const mcpSummary = localizedMcpToolSummary(node);
     if (mcpSummary) return mcpSummary;
     const httpProbeSummary = localizedHttpProbeSummary(node, t);
@@ -777,6 +795,9 @@ function toolTitle(
   if (node.name === 'app_configure_ai' || node.nativeName === 'app_configure_ai') return t('ai.workspace.tool.title.appConfigureAi');
   if (node.name === 'app_terminal' || node.nativeName === 'app_terminal') return t('ai.workspace.tool.title.appTerminal');
   if (node.name === 'app_session' || node.nativeName === 'app_session') return t('ai.workspace.tool.title.appSession');
+  if (node.name === 'record_host_facts' || node.nativeName === 'record_host_facts') return t('ai.workspace.tool.title.recordHostFacts');
+  if (node.name === 'propose_memory' || node.nativeName === 'propose_memory') return t('ai.workspace.tool.title.proposeMemory');
+  if (node.name === 'recall_host_history' || node.nativeName === 'recall_host_history') return t('ai.workspace.tool.title.recallHostHistory');
   if (node.name === 'trash_file') return t('ai.workspace.approval.action.trashFile');
   if (node.name === 'transfer_file' || node.nativeName === 'transfer_file') return t('ai.workspace.tool.title.transferFile');
   if (node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool') return t('ai.workspace.tool.title.mcp');
@@ -4879,6 +4900,9 @@ export function AiToolExpandedContent({
       || node.name === 'transfer_file' || node.nativeName === 'transfer_file'
       || node.name === 'skill' || node.nativeName === 'skill'
       || node.name === 'propose_skill' || node.nativeName === 'propose_skill'
+      || node.name === 'record_host_facts' || node.nativeName === 'record_host_facts'
+      || node.name === 'propose_memory' || node.nativeName === 'propose_memory'
+      || node.name === 'recall_host_history' || node.nativeName === 'recall_host_history'
       || node.name === 'ask_user_question' || node.nativeName === 'ask_user_question'
       || node.name === 'request_user_action' || node.nativeName === 'request_user_action'
       || node.name === 'app_inspect' || node.nativeName === 'app_inspect'
@@ -4921,6 +4945,18 @@ export function AiToolExpandedContent({
   const proposeSkillPayload = node.state === 'succeeded' ? extractProposeSkillPayload(node) : null;
   if (proposeSkillPayload) {
     return <ProposeSkillSurface payload={proposeSkillPayload} headerAction={headerAction} />;
+  }
+  const recordHostFactsPayload = node.state === 'succeeded' ? extractRecordHostFactsPayload(node) : null;
+  if (recordHostFactsPayload) {
+    return <RecordHostFactsSurface payload={recordHostFactsPayload} />;
+  }
+  const proposeMemoryPayload = node.state === 'succeeded' ? extractProposeMemoryPayload(node) : null;
+  if (proposeMemoryPayload) {
+    return <ProposeMemorySurface payload={proposeMemoryPayload} />;
+  }
+  const recallHostHistoryPayload = node.state === 'succeeded' ? extractRecallHostHistoryPayload(node) : null;
+  if (recallHostHistoryPayload) {
+    return <RecallHostHistorySurface payload={recallHostHistoryPayload} />;
   }
   const mcpPayload = extractMcpToolPayload(node, t);
   if (mcpPayload) {
@@ -5358,6 +5394,10 @@ function StandardAiToolRow({
   const model = useMemo(() => variant === 'write' || variant === 'edit' ? diffModel(node) : null, [node, variant]);
   const changeStat = model && !isUnexecutedRejectedTool(node) ? diffStat(model) : null;
   const appActionCard = useMemo(() => extractAppActionFromToolOutput(node), [node]);
+  const inlineMemoryProposal = useMemo(
+    () => (node.state === 'succeeded' ? extractProposeMemoryPayload(node) : null),
+    [node],
+  );
   const summaryRef = useRef<HTMLSpanElement>(null);
   const [isSummaryTruncated, setIsSummaryTruncated] = useState(false);
   const updateSummaryTruncation = useCallback(() => {
@@ -5399,6 +5439,9 @@ function StandardAiToolRow({
       || node.name === 'probe_http' || node.nativeName === 'probe_http'
       || node.name === 'skill' || node.nativeName === 'skill'
       || node.name === 'propose_skill' || node.nativeName === 'propose_skill'
+      || node.name === 'record_host_facts' || node.nativeName === 'record_host_facts'
+      || node.name === 'propose_memory' || node.nativeName === 'propose_memory'
+      || node.name === 'recall_host_history' || node.nativeName === 'recall_host_history'
       || node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool'
       || node.name === 'trash_file' || node.nativeName === 'trash_file'
       || isQuestionTool
@@ -5614,6 +5657,9 @@ function StandardAiToolRow({
             />
           </div>
         ) : trigger}
+        {inlineMemoryProposal && !open && (
+          <ProposeMemoryInlineCard payload={inlineMemoryProposal} />
+        )}
         <CollapsibleContent>
           <div className="ai-tool-body flex min-w-0 max-w-full flex-col">
             <AiToolExpandedContent

@@ -287,7 +287,7 @@ export interface AiSessionController {
   readonly openArtifactDetails: (node: AiConversationNodeOf<'artifact'>) => void;
   readonly saveScrollAnchor: (anchor: AiScrollAnchor) => void;
   readonly completeRouteReturn: () => void;
-  readonly approve: (options?: { readonly allowForSession?: boolean }) => void;
+  readonly approve: (options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => void;
   readonly reject: (reason?: string) => void;
   readonly loadOlder: () => void;
   readonly loadArtifact: AiSessionAdapter['loadArtifact'];
@@ -2795,7 +2795,7 @@ export function useAiSessionController({
   const decideApproval = useCallback((
     decision: 'approve' | 'reject',
     reason?: string,
-    allowForSession?: boolean,
+    allowOptions?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean },
   ): void => {
     const approval = viewRef.current?.pendingApproval;
     if (!approval) return;
@@ -2813,7 +2813,11 @@ export function useAiSessionController({
     try {
       const trimmedReason = reason?.trim();
       const operation = decision === 'approve'
-        ? adapter.approve(allowForSession ? { ...approval, allowForSession: true } : approval)
+        ? adapter.approve({
+          ...approval,
+          ...(allowOptions?.allowForSession ? { allowForSession: true } : {}),
+          ...(allowOptions?.allowForHost ? { allowForHost: true } : {}),
+        })
         : adapter.reject(trimmedReason ? { ...approval, rejectionReason: trimmedReason } : approval);
       void operation.catch(failed);
     } catch (error) {
@@ -3758,7 +3762,7 @@ export function useAiSessionController({
     openArtifactDetails,
     saveScrollAnchor,
     completeRouteReturn: () => setNavigation((current) => ({ ...current, returnFocus: null })),
-    approve: (options) => decideApproval('approve', undefined, options?.allowForSession),
+    approve: (options) => decideApproval('approve', undefined, options),
     reject: (reason?: string) => decideApproval('reject', reason),
     loadOlder,
     loadArtifact,

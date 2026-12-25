@@ -47,8 +47,16 @@ fn initializes_empty_database_to_current_version() {
     assert_eq!(
         tables,
         [
+            "agent_memory_entries",
+            "agent_session_digests",
+            "agent_session_digests_fts",
+            "agent_session_digests_fts_config",
+            "agent_session_digests_fts_data",
+            "agent_session_digests_fts_docsize",
+            "agent_session_digests_fts_idx",
             "key_credentials",
             "preferences",
+            "profile_approval_rules",
             "profile_sandbox",
             "profile_sudo_policy",
             "profiles",

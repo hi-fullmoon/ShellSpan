@@ -19,6 +19,8 @@ const tauriMocks = vi.hoisted(() => ({
   saveSandbox: vi.fn(),
   getSudo: vi.fn(),
   saveSudo: vi.fn(),
+  getMemorySummary: vi.fn(),
+  getApprovalRulesSummary: vi.fn(),
 }));
 
 vi.mock('@/lib/ipc/tauri', async (original) => ({
@@ -27,6 +29,8 @@ vi.mock('@/lib/ipc/tauri', async (original) => ({
   invokeSaveProfileSandbox: tauriMocks.saveSandbox,
   invokeGetProfileSudoPolicy: tauriMocks.getSudo,
   invokeSaveProfileSudoPolicy: tauriMocks.saveSudo,
+  invokeProfileMemorySummary: tauriMocks.getMemorySummary,
+  invokeProfileApprovalRuleSummary: tauriMocks.getApprovalRulesSummary,
 }));
 
 describe('ConnectionAgentSecurityPanel', () => {
@@ -47,6 +51,18 @@ describe('ConnectionAgentSecurityPanel', () => {
     });
     tauriMocks.saveSandbox.mockResolvedValue(undefined);
     tauriMocks.saveSudo.mockResolvedValue(undefined);
+    tauriMocks.getMemorySummary.mockResolvedValue({
+      profileId: 'profile-1',
+      activeRuleCount: 0,
+      activeFactCount: 0,
+      staleCount: 0,
+      pendingProposalCount: 0,
+    });
+    tauriMocks.getApprovalRulesSummary.mockResolvedValue({
+      profileId: 'profile-1',
+      allowedCount: 0,
+      totalAutoHits: 0,
+    });
   });
 
   afterEach(() => {
@@ -290,5 +306,57 @@ describe('ConnectionAgentSecurityPanel', () => {
       );
     });
     expect(screen.queryByTestId('connection-security-sandbox-global-off-alert')).not.toBeInTheDocument();
+  });
+
+  it('renders host memory counts including rules, facts, pending proposals, and stale entries', async () => {
+    tauriMocks.getMemorySummary.mockResolvedValueOnce({
+      profileId: 'profile-1',
+      activeRuleCount: 2,
+      activeFactCount: 4,
+      staleCount: 1,
+      pendingProposalCount: 1,
+    });
+
+    render(
+      <ConnectionAgentSecurityPanel
+        profileId="profile-1"
+        username="ops"
+        hasUnsavedConnectionChanges={false}
+        savingConnection={false}
+        onSaveConnection={vi.fn()}
+      />,
+    );
+
+    const memoryCard = screen.getByTestId('connection-security-memory-card');
+    await waitFor(() => {
+      expect(memoryCard).toHaveTextContent('connection.security.memoryRuleCount:{"count":2}');
+      expect(memoryCard).toHaveTextContent('connection.security.memoryFactCount:{"count":4}');
+      expect(memoryCard).toHaveTextContent('connection.security.memoryPendingCount:{"count":1}');
+      expect(memoryCard).toHaveTextContent('connection.security.memoryStaleCount:{"count":1}');
+    });
+  });
+
+  it('renders trusted auto-approval rules count and auto-hit count', async () => {
+    tauriMocks.getApprovalRulesSummary.mockResolvedValueOnce({
+      profileId: 'profile-1',
+      allowedCount: 3,
+      totalAutoHits: 12,
+    });
+
+    render(
+      <ConnectionAgentSecurityPanel
+        profileId="profile-1"
+        username="ops"
+        hasUnsavedConnectionChanges={false}
+        savingConnection={false}
+        onSaveConnection={vi.fn()}
+      />,
+    );
+
+    const rulesCard = screen.getByTestId('connection-security-approval-rules-card');
+    await waitFor(() => {
+      expect(rulesCard).toHaveTextContent('connection.security.approvalRulesCount:{"count":3}');
+      expect(rulesCard).toHaveTextContent('connection.security.approvalRulesAutoHits:{"count":12}');
+    });
   });
 });

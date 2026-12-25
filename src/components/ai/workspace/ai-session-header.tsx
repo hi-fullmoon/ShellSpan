@@ -39,6 +39,7 @@ export interface AiSessionHeaderProps {
   readonly activeTasksSwitcher?: React.ReactNode;
   readonly editorBadge?: React.ReactNode;
   readonly sandboxBadge?: React.ReactNode;
+  readonly memoryBadge?: React.ReactNode;
   readonly subagentNav?: AiSessionHeaderSubagentNav;
   readonly sessionActions?: React.ReactNode;
   readonly extraActions?: React.ReactNode;
@@ -63,6 +64,7 @@ export function AiSessionHeader({
   activeTasksSwitcher,
   editorBadge,
   sandboxBadge,
+  memoryBadge,
   subagentNav,
   sessionActions,
   extraActions,
@@ -146,6 +148,7 @@ export function AiSessionHeader({
               <h2 className="ai-session-title min-w-0 truncate text-sm font-medium leading-5 text-foreground">{title}</h2>
               {editorBadge}
               {sandboxBadge}
+              {memoryBadge}
             </span>
             {contextControl ?? (
               <Tooltip>

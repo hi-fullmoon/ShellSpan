@@ -13,6 +13,7 @@ pub(crate) mod file_references;
 mod hooks;
 pub(crate) mod images;
 mod inbox;
+pub(crate) mod memory;
 mod model;
 mod model_tools;
 mod native;

@@ -177,6 +177,15 @@ impl AgentMessageSource {
         }
     }
 
+    pub(crate) fn user_memory() -> Self {
+        Self {
+            kind: AgentMessageSourceKind::Runtime,
+            label: "User preferences memory".into(),
+            producer_id: "shellspan.user-memory.v1".into(),
+            metadata: BTreeMap::from([("form".into(), Value::String("snapshot".into()))]),
+        }
+    }
+
     pub(crate) fn terminal_output(
         session_id: &str,
         version: u64,

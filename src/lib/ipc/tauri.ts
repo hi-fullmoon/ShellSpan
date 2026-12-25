@@ -2168,6 +2168,106 @@ export function invokeOpenUserSkillsDir(): Promise<void> {
   return invokeLogged<void>('agent_runtime_open_user_skills_dir');
 }
 
+export function invokeGetAgentMemorySettings(): Promise<import('@/types/agent-memory').AgentMemorySettings> {
+  return invokeLogged<import('@/types/agent-memory').AgentMemorySettings>('agent_runtime_get_memory_settings');
+}
+
+export function invokeSetAgentMemorySettings(
+  input: import('@/types/agent-memory').AgentMemorySettings,
+): Promise<import('@/types/agent-memory').AgentMemorySettings> {
+  return invokeLogged<import('@/types/agent-memory').AgentMemorySettings>('agent_runtime_set_memory_settings', { input });
+}
+
+export function invokeListAgentMemories(input: {
+  scope?: import('@/types/agent-memory').AgentMemoryScope;
+  profileId?: string;
+}): Promise<import('@/types/agent-memory').AgentMemoryEntry[]> {
+  return invokeLogged<import('@/types/agent-memory').AgentMemoryEntry[]>('agent_runtime_list_memories', { input });
+}
+
+export function invokeProfileMemorySummary(
+  profileId: string,
+): Promise<import('@/types/agent-memory').ProfileMemorySummary> {
+  return invokeLogged<import('@/types/agent-memory').ProfileMemorySummary>('agent_runtime_profile_memory_summary', { profileId });
+}
+
+export function invokeCreateAgentMemory(
+  input: import('@/types/agent-memory').CreateAgentMemoryInput,
+): Promise<import('@/types/agent-memory').AgentMemoryEntry> {
+  return invokeLogged<import('@/types/agent-memory').AgentMemoryEntry>('agent_runtime_create_memory', { input });
+}
+
+export function invokeUpdateAgentMemory(
+  input: import('@/types/agent-memory').UpdateAgentMemoryInput,
+): Promise<import('@/types/agent-memory').AgentMemoryEntry> {
+  return invokeLogged<import('@/types/agent-memory').AgentMemoryEntry>('agent_runtime_update_memory', { input });
+}
+
+export function invokeDeleteAgentMemory(id: string): Promise<boolean> {
+  return invokeLogged<boolean>('agent_runtime_delete_memory', { id });
+}
+
+export function invokeClearAgentMemories(input: {
+  scope: import('@/types/agent-memory').AgentMemoryScope;
+  profileId?: string;
+}): Promise<number> {
+  return invokeLogged<number>('agent_runtime_clear_memories', { input });
+}
+
+export function invokeDecideAgentMemoryProposal(
+  input: import('@/types/agent-memory').DecideMemoryProposalInput,
+): Promise<import('@/types/agent-memory').DecideMemoryProposalResult> {
+  return invokeLogged<import('@/types/agent-memory').DecideMemoryProposalResult>('agent_runtime_decide_memory_proposal', { input });
+}
+
+export function invokeListProfileApprovalRules(
+  profileId: string,
+): Promise<import('@/types/agent-memory').ProfileApprovalRule[]> {
+  return invokeLogged<import('@/types/agent-memory').ProfileApprovalRule[]>('agent_runtime_list_profile_approval_rules', { profileId });
+}
+
+export function invokeProfileApprovalRuleSummary(
+  profileId: string,
+): Promise<import('@/types/agent-memory').ProfileApprovalRuleSummary> {
+  return invokeLogged<import('@/types/agent-memory').ProfileApprovalRuleSummary>('agent_runtime_profile_approval_rule_summary', { profileId });
+}
+
+export function invokeProfileApprovalRuleCount(input: {
+  profileId: string;
+  ruleKind: import('@/types/agent-memory').ProfileApprovalRuleKind;
+  ruleKey: string;
+}): Promise<number> {
+  return invokeLogged<number>('agent_runtime_profile_approval_rule_count', { input });
+}
+
+export function invokeDeleteProfileApprovalRule(id: string): Promise<boolean> {
+  return invokeLogged<boolean>('agent_runtime_delete_profile_approval_rule', { id });
+}
+
+export function invokeClearProfileApprovalRules(profileId: string): Promise<number> {
+  return invokeLogged<number>('agent_runtime_clear_profile_approval_rules', { profileId });
+}
+
+export function invokeListProfileSessionDigests(input: {
+  profileId: string;
+  query?: string;
+  limit?: number;
+}): Promise<import('@/types/agent-memory').AgentSessionDigest[]> {
+  return invokeLogged<import('@/types/agent-memory').AgentSessionDigest[]>('agent_runtime_list_profile_session_digests', { input });
+}
+
+export function invokeDeleteAgentSessionDigest(id: string): Promise<boolean> {
+  return invokeLogged<boolean>('agent_runtime_delete_session_digest', { id });
+}
+
+export function invokeActiveMemoryCounts(
+  profileId?: string | null,
+): Promise<import('@/types/agent-memory').ActiveMemoryCounts> {
+  return invokeLogged<import('@/types/agent-memory').ActiveMemoryCounts>('agent_runtime_active_memory_counts', {
+    profileId: profileId ?? null,
+  });
+}
+
 /** Abort cancels only this query; native work remains bounded if the renderer disappears. */
 export async function invokeListAgentFileReferences(sessionId: string, query: string, signal: AbortSignal): Promise<import('@/types/agent-file-reference').FileReferenceList> {
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');

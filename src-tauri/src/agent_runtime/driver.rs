@@ -678,6 +678,9 @@ async fn run_turn_steps(
             && sessions.end_turn_if_no_step_input(&entry.session_id, turn_id, turn_end_reason)?
         {
             entry.set_scope(None)?;
+            if entry.subagent.is_none() {
+                tools.index_completed_turn_digest(&entry.session_id, turn_id);
+            }
             break;
         }
         if let Some(limit) = config
@@ -1522,6 +1525,7 @@ fn is_assembled_context_source(source: &super::AgentMessageSource) -> bool {
             | "shellspan.mcp-catalog.v1"
             | "shellspan.project-rules.v1"
             | "shellspan.host-memory.v1"
+            | "shellspan.user-memory.v1"
     )
 }
 
@@ -1589,6 +1593,7 @@ fn model_tools_for(
                 || (super::app_actions::is_app_control_tool(&tool.name)
                     && entry.subagent.is_none()
                     && !local_sandboxed)
+                || (super::memory::is_memory_tool(&tool.name) && entry.subagent.is_none())
                 || (super::skill_proposals::is_proposal_tool(&tool.name)
                     && entry.subagent.is_none()
                     && scope

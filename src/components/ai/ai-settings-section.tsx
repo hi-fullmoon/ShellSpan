@@ -24,11 +24,13 @@ import {
   invokeArchiveAgentRuntimeSession,
   invokeCancelAgentRuntime,
   invokeCleanupSandboxWorkspaces,
+  invokeGetAgentMemorySettings,
   invokeLocalSandboxStatus,
   invokeOpenAiModelsConfig,
   invokeReloadAiCatalogOverrides,
   invokeResetAiCatalogOverrides,
   invokeSandboxStorageStats,
+  invokeSetAgentMemorySettings,
   isTauriRuntime,
   type LocalSandboxStatus,
   type SandboxStorageStats,
@@ -61,6 +63,7 @@ import {
   VolcengineBrandIcon,
 } from './provider-brand-icons';
 import { ProviderSetupDialog } from './provider-setup-dialog';
+import { AiMemoryDialog } from './ai-memory-dialog';
 import { AiSessionRecordsDialog } from './ai-session-records-dialog';
 import { AiSkillsDialog } from './ai-skills-dialog';
 import { SettingRow, SettingsGroup } from '@/components/workbench/settings-layout';
@@ -195,16 +198,51 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const [sandboxStorageLoading, setSandboxStorageLoading] = React.useState(false);
   const [cleanupSandboxOpen, setCleanupSandboxOpen] = React.useState(false);
   const [sandboxCleanupBusy, setSandboxCleanupBusy] = React.useState(false);
+  const [memoryOpen, setMemoryOpen] = React.useState(false);
+  const [memorySettings, setMemorySettings] = React.useState<{
+    autoHostFacts: boolean;
+    proposalsEnabled: boolean;
+  }>({ autoHostFacts: true, proposalsEnabled: true });
+  const [memorySettingsReady, setMemorySettingsReady] = React.useState(false);
+  const [memorySettingsSaving, setMemorySettingsSaving] = React.useState(false);
   React.useEffect(() => {
     if (!isTauriRuntime()) return;
     let cancelled = false;
     void invokeLocalSandboxStatus().then((status) => {
       if (!cancelled) setLocalSandboxStatus(status);
     });
+    void invokeGetAgentMemorySettings()
+      .then((settings) => {
+        if (!cancelled) {
+          setMemorySettings(settings);
+          setMemorySettingsReady(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMemorySettingsReady(true);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
+  const handleSaveMemorySettings = async (next: {
+    autoHostFacts: boolean;
+    proposalsEnabled: boolean;
+  }): Promise<void> => {
+    if (memorySettingsSaving) return;
+    const previous = memorySettings;
+    setMemorySettings(next);
+    setMemorySettingsSaving(true);
+    try {
+      const saved = await invokeSetAgentMemorySettings(next);
+      setMemorySettings(saved);
+    } catch {
+      setMemorySettings(previous);
+      showError(t('settings.ai.memory.saveFailed'));
+    } finally {
+      setMemorySettingsSaving(false);
+    }
+  };
   const supportsLocalSandbox = localSandboxStatus?.supported === true;
   const supportsSandboxNetworkPolicy = supportsLocalSandbox && localSandboxStatus.kind === 'macNono';
   const loadSandboxStorage = React.useCallback(async () => {
@@ -917,6 +955,49 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
               {t('settings.ai.skills.manage')}
             </Button>
           </SettingRow>
+          <SettingRow
+            label={t('settings.ai.memory.autoHostFacts.title')}
+            description={t('settings.ai.memory.autoHostFacts.description')}
+            controlId="ai-memory-auto-host-facts-switch"
+          >
+            <Switch
+              id="ai-memory-auto-host-facts-switch"
+              aria-label={t('settings.ai.memory.autoHostFacts.title')}
+              checked={memorySettings.autoHostFacts}
+              disabled={!memorySettingsReady || memorySettingsSaving}
+              onCheckedChange={(enabled) => {
+                void handleSaveMemorySettings({ ...memorySettings, autoHostFacts: enabled });
+              }}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t('settings.ai.memory.proposals.title')}
+            description={t('settings.ai.memory.proposals.description')}
+            controlId="ai-memory-proposals-switch"
+          >
+            <Switch
+              id="ai-memory-proposals-switch"
+              aria-label={t('settings.ai.memory.proposals.title')}
+              checked={memorySettings.proposalsEnabled}
+              disabled={!memorySettingsReady || memorySettingsSaving}
+              onCheckedChange={(enabled) => {
+                void handleSaveMemorySettings({ ...memorySettings, proposalsEnabled: enabled });
+              }}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t('settings.ai.memory.title')}
+            description={t('settings.ai.memory.description')}
+          >
+            <Button
+              className="w-full @min-[32rem]:w-auto"
+              variant="soft"
+              size="sm"
+              onClick={() => setMemoryOpen(true)}
+            >
+              {t('settings.ai.memory.manage')}
+            </Button>
+          </SettingRow>
         </SettingsGroup>
       )}
 
@@ -957,6 +1038,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
 
       {recordsOpen && <AiSessionRecordsDialog onOpenChange={setRecordsOpen} />}
       {skillsOpen && <AiSkillsDialog onOpenChange={setSkillsOpen} />}
+      {memoryOpen && <AiMemoryDialog onOpenChange={setMemoryOpen} />}
 
       <ProviderSetupDialog
         open={addOpen}

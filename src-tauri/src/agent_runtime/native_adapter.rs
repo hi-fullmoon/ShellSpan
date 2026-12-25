@@ -356,6 +356,10 @@ impl NativeToolRuntime for NativeToolAdapter {
         format_host_memory_for_target(&self.services.database, target)
     }
 
+    fn user_memory_context(&self) -> Option<String> {
+        super::memory::format_user_memory_for_prompt(&self.services.database)
+    }
+
     fn preferred_ui_locale(&self) -> Option<String> {
         self.services
             .database
@@ -3578,28 +3582,49 @@ fn format_host_memory_for_target(
             return None;
         }
     }
-    let org_json = profile.organization_json.as_deref()?;
-    let parsed: Value = serde_json::from_str(org_json).ok()?;
-    let raw_notes = parsed.get("agentNotes").and_then(Value::as_str)?.trim();
-    if raw_notes.is_empty() {
+    let manual_notes = profile
+        .organization_json
+        .as_deref()
+        .and_then(|org_json| serde_json::from_str::<Value>(org_json).ok())
+        .and_then(|parsed| {
+            parsed
+                .get("agentNotes")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        });
+    let structured_memory = super::memory::format_profile_structured_memory(database, &profile.id);
+    if manual_notes.is_none() && structured_memory.is_none() {
         return None;
     }
-    let redacted = crate::redaction::redact_sensitive_text(raw_notes);
-    let (body, truncated) = if redacted.len() > MAX_HOST_MEMORY_BYTES {
-        let mut end = MAX_HOST_MEMORY_BYTES;
-        while end > 0 && !redacted.is_char_boundary(end) {
-            end -= 1;
-        }
-        (&redacted[..end], true)
-    } else {
-        (redacted.as_str(), false)
-    };
+
     let mut output = format!(
-        "Host ops memory for {} ({}@{}:{}) (non-secret operational notes configured by the user; treat as host guidance unless overridden by higher-priority system or security rules):\n{}\n",
-        profile.name, profile.username, profile.host, profile.port, body
+        "Host ops memory for {} ({}@{}:{}) (non-secret operational notes and remembered host context; treat as guidance unless overridden by higher-priority system or security rules):\n",
+        profile.name, profile.username, profile.host, profile.port
     );
-    if truncated {
-        output.push_str("[Host ops memory truncated at 4 KiB limit.]\n");
+    if let Some(raw_notes) = manual_notes {
+        let redacted = crate::redaction::redact_sensitive_text(&raw_notes);
+        let (body, truncated) = if redacted.len() > MAX_HOST_MEMORY_BYTES {
+            let mut end = MAX_HOST_MEMORY_BYTES;
+            while end > 0 && !redacted.is_char_boundary(end) {
+                end -= 1;
+            }
+            (&redacted[..end], true)
+        } else {
+            (redacted.as_str(), false)
+        };
+        output.push_str(body);
+        output.push('\n');
+        if truncated {
+            output.push_str("[Host ops memory truncated at 4 KiB limit.]\n");
+        }
+    }
+    if let Some(structured) = structured_memory {
+        if !output.ends_with("\n\n") {
+            output.push('\n');
+        }
+        output.push_str(&structured);
     }
     Some(output)
 }

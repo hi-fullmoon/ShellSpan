@@ -470,7 +470,7 @@ mod tests {
                 ),
                 65_536u64,
                 false,
-                12_800u64,
+                13_800u64,
             ),
             (
                 "local-direct-compact",
@@ -483,7 +483,7 @@ mod tests {
                 ),
                 32_768u64,
                 true,
-                10_200u64,
+                11_000u64,
             ),
             (
                 "remote-direct-standard",
@@ -496,7 +496,7 @@ mod tests {
                 ),
                 65_536u64,
                 false,
-                12_800u64,
+                13_800u64,
             ),
             (
                 "workbench-ask",

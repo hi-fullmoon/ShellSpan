@@ -36,6 +36,18 @@ const tauriMocks = vi.hoisted(() => ({
     runner: null,
     operations: [],
   })),
+  getProfileMemorySummary: vi.fn(() => Promise.resolve({
+    profileId: 'p1',
+    activeRuleCount: 0,
+    activeFactCount: 0,
+    staleCount: 0,
+    pendingProposalCount: 0,
+  })),
+  getProfileApprovalRuleSummary: vi.fn(() => Promise.resolve({
+    profileId: 'p1',
+    allowedRuleCount: 0,
+    totalHitCount: 0,
+  })),
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
@@ -46,6 +58,8 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokeTrustHost: tauriMocks.trustHost,
   invokeGetProfileSandbox: tauriMocks.getProfileSandbox,
   invokeGetProfileSudoPolicy: tauriMocks.getProfileSudoPolicy,
+  invokeProfileMemorySummary: tauriMocks.getProfileMemorySummary,
+  invokeProfileApprovalRuleSummary: tauriMocks.getProfileApprovalRuleSummary,
   invokeListKeyCredentials: vi.fn(() => Promise.resolve([])),
 }));
 

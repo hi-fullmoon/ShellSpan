@@ -188,6 +188,7 @@ pub(crate) fn configure_runtime(app: &AppHandle, runtime: &AgentRuntime) -> Resu
     runtime.configure_app_session_coordinator(Arc::new(
         super::app_actions::TauriAppSessionCoordinator::new(app.clone()),
     ))?;
+    runtime.configure_memory_database(app.state::<crate::db::Database>().inner().clone())?;
     let emitter = app.clone();
     runtime.set_event_publisher(Arc::new(move |event| {
         if let Err(error) = emitter.emit(AGENT_RUNTIME_SESSION_EVENT, event) {
@@ -2074,6 +2075,191 @@ pub(crate) fn agent_runtime_cancel_file_references(
 ) -> Result<(), String> {
     configure_runtime(&app, &runtime)?;
     runtime.file_references.cancel(input)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ListAgentMemoriesInput {
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    profile_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ClearAgentMemoriesInput {
+    scope: String,
+    #[serde(default)]
+    profile_id: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_get_memory_settings(
+    db: State<'_, crate::db::Database>,
+) -> Result<super::memory::AgentMemorySettings, String> {
+    super::memory::get_memory_settings(&db)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_set_memory_settings(
+    db: State<'_, crate::db::Database>,
+    input: super::memory::AgentMemorySettings,
+) -> Result<super::memory::AgentMemorySettings, String> {
+    super::memory::set_memory_settings(&db, input)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_list_memories(
+    db: State<'_, crate::db::Database>,
+    input: ListAgentMemoriesInput,
+) -> Result<Vec<crate::db::AgentMemoryRow>, String> {
+    super::memory::list_memories(&db, input.scope.as_deref(), input.profile_id.as_deref())
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_profile_memory_summary(
+    db: State<'_, crate::db::Database>,
+    profile_id: String,
+) -> Result<super::memory::ProfileMemorySummary, String> {
+    super::memory::profile_memory_summary(&db, &profile_id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_create_memory(
+    db: State<'_, crate::db::Database>,
+    input: super::memory::CreateAgentMemoryInput,
+) -> Result<crate::db::AgentMemoryRow, String> {
+    super::memory::create_manual_memory(&db, input)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_update_memory(
+    db: State<'_, crate::db::Database>,
+    input: super::memory::UpdateAgentMemoryInput,
+) -> Result<crate::db::AgentMemoryRow, String> {
+    super::memory::update_memory(&db, input)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_delete_memory(
+    db: State<'_, crate::db::Database>,
+    id: String,
+) -> Result<bool, String> {
+    db.delete_agent_memory(&id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_clear_memories(
+    db: State<'_, crate::db::Database>,
+    input: ClearAgentMemoriesInput,
+) -> Result<usize, String> {
+    db.clear_agent_memories(&input.scope, input.profile_id.as_deref())
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_decide_memory_proposal(
+    db: State<'_, crate::db::Database>,
+    input: super::memory::DecideMemoryProposalInput,
+) -> Result<super::memory::DecideMemoryProposalResult, String> {
+    super::memory::decide_memory_proposal(&db, input)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ProfileApprovalRuleCountInput {
+    profile_id: String,
+    rule_kind: String,
+    rule_key: String,
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_list_profile_approval_rules(
+    db: State<'_, crate::db::Database>,
+    profile_id: String,
+) -> Result<Vec<crate::db::ProfileApprovalRuleRow>, String> {
+    db.list_profile_approval_rules(&profile_id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_profile_approval_rule_summary(
+    db: State<'_, crate::db::Database>,
+    profile_id: String,
+) -> Result<crate::db::ProfileApprovalRuleSummary, String> {
+    db.profile_approval_rule_summary(&profile_id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_profile_approval_rule_count(
+    db: State<'_, crate::db::Database>,
+    input: ProfileApprovalRuleCountInput,
+) -> Result<i64, String> {
+    db.get_profile_approval_rule_count(&input.profile_id, &input.rule_kind, &input.rule_key)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_delete_profile_approval_rule(
+    db: State<'_, crate::db::Database>,
+    id: String,
+) -> Result<bool, String> {
+    db.delete_profile_approval_rule(&id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_clear_profile_approval_rules(
+    db: State<'_, crate::db::Database>,
+    profile_id: String,
+) -> Result<usize, String> {
+    db.clear_profile_approval_rules(&profile_id)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ListProfileSessionDigestsInput {
+    profile_id: String,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActiveMemoryCounts {
+    host_count: usize,
+    user_count: usize,
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_list_profile_session_digests(
+    db: State<'_, crate::db::Database>,
+    input: ListProfileSessionDigestsInput,
+) -> Result<Vec<crate::db::AgentSessionDigestRow>, String> {
+    db.list_profile_session_digests(
+        &input.profile_id,
+        input.query.as_deref(),
+        input.limit.unwrap_or(25),
+    )
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_delete_session_digest(
+    db: State<'_, crate::db::Database>,
+    id: String,
+) -> Result<bool, String> {
+    db.delete_agent_session_digest(&id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_active_memory_counts(
+    db: State<'_, crate::db::Database>,
+    profile_id: Option<String>,
+) -> Result<ActiveMemoryCounts, String> {
+    let (host_count, user_count) = db.active_memory_counts(profile_id.as_deref())?;
+    Ok(ActiveMemoryCounts {
+        host_count,
+        user_count,
+    })
 }
 
 #[cfg(test)]

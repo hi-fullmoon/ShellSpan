@@ -1,12 +1,24 @@
 import { useEffect, useState } from 'react';
-import { InfoIcon, KeyRound, ShieldCheckIcon, TriangleAlertIcon } from 'lucide-react';
+import { BookmarkIcon, CheckCircle2Icon, InfoIcon, KeyRound, ShieldCheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useI18n } from '@/hooks/useI18n';
-import { invokeGetProfileSandbox, invokeGetProfileSudoPolicy } from '@/lib/ipc/tauri';
+import {
+  invokeGetProfileSandbox,
+  invokeGetProfileSudoPolicy,
+  invokeProfileApprovalRuleSummary,
+  invokeProfileMemorySummary,
+} from '@/lib/ipc/tauri';
+import { AGENT_MEMORY_UPDATED_EVENT } from '@/components/ai/workspace/ai-memory-tool-card';
 import type { SandboxMode, SandboxPolicy } from '@/types';
+import type { ProfileApprovalRuleSummary, ProfileMemorySummary } from '@/types/agent-memory';
+import {
+  AGENT_APPROVAL_RULES_UPDATED_EVENT,
+  ConnectionApprovalRulesDialog,
+} from './connection-approval-rules-dialog';
+import { ConnectionHostMemoryDialog } from './connection-host-memory-dialog';
 import { ConnectionSandboxDialog } from './connection-sandbox-dialog';
 import { ConnectionSudoPolicyDialog, type SudoPolicySummary } from './connection-sudo-policy-dialog';
 
@@ -29,6 +41,16 @@ type SudoLoadState =
   | { status: 'ready'; summary: SudoPolicySummary }
   | { status: 'error'; summary: SudoPolicySummary | null };
 
+type MemoryLoadState =
+  | { status: 'loading'; summary: ProfileMemorySummary | null }
+  | { status: 'ready'; summary: ProfileMemorySummary }
+  | { status: 'error'; summary: ProfileMemorySummary | null };
+
+type ApprovalRulesLoadState =
+  | { status: 'loading'; summary: ProfileApprovalRuleSummary | null }
+  | { status: 'ready'; summary: ProfileApprovalRuleSummary }
+  | { status: 'error'; summary: ProfileApprovalRuleSummary | null };
+
 export function ConnectionAgentSecurityPanel({
   profileId,
   username,
@@ -47,6 +69,26 @@ export function ConnectionAgentSecurityPanel({
     status: 'loading',
     summary: null,
   });
+  const [memoryState, setMemoryState] = useState<MemoryLoadState>({
+    status: 'loading',
+    summary: null,
+  });
+  const [approvalRulesState, setApprovalRulesState] = useState<ApprovalRulesLoadState>({
+    status: 'loading',
+    summary: null,
+  });
+
+  useEffect(() => {
+    const handleUpdated = () => {
+      setReloadVersion((value) => value + 1);
+    };
+    window.addEventListener(AGENT_MEMORY_UPDATED_EVENT, handleUpdated);
+    window.addEventListener(AGENT_APPROVAL_RULES_UPDATED_EVENT, handleUpdated);
+    return () => {
+      window.removeEventListener(AGENT_MEMORY_UPDATED_EVENT, handleUpdated);
+      window.removeEventListener(AGENT_APPROVAL_RULES_UPDATED_EVENT, handleUpdated);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -58,11 +100,21 @@ export function ConnectionAgentSecurityPanel({
       status: 'loading',
       summary: prev.summary,
     }));
+    setMemoryState((prev) => ({
+      status: 'loading',
+      summary: prev.summary,
+    }));
+    setApprovalRulesState((prev) => ({
+      status: 'loading',
+      summary: prev.summary,
+    }));
 
     void Promise.allSettled([
       invokeGetProfileSandbox(profileId),
       invokeGetProfileSudoPolicy(profileId),
-    ]).then(([sandboxResult, sudoResult]) => {
+      invokeProfileMemorySummary(profileId),
+      invokeProfileApprovalRuleSummary(profileId),
+    ]).then(([sandboxResult, sudoResult, memoryResult, approvalRulesResult]) => {
       if (!active) return;
 
       if (sandboxResult.status === 'fulfilled') {
@@ -85,6 +137,18 @@ export function ConnectionAgentSecurityPanel({
         });
       } else {
         setSudoState({ status: 'error', summary: null });
+      }
+
+      if (memoryResult.status === 'fulfilled') {
+        setMemoryState({ status: 'ready', summary: memoryResult.value });
+      } else {
+        setMemoryState({ status: 'error', summary: null });
+      }
+
+      if (approvalRulesResult.status === 'fulfilled') {
+        setApprovalRulesState({ status: 'ready', summary: approvalRulesResult.value });
+      } else {
+        setApprovalRulesState({ status: 'error', summary: null });
       }
     });
 
@@ -279,6 +343,113 @@ export function ConnectionAgentSecurityPanel({
               </Button>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card size="sm" radius="compact" variant="outline" data-testid="connection-security-memory-card">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-1">
+            <BookmarkIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>{t('connection.security.memoryTitle')}</span>
+          </CardTitle>
+          <CardDescription className="flex flex-wrap items-center gap-1 pt-0.5">
+            {memoryState.status === 'loading' && !memoryState.summary ? (
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                {t('common.loading')}
+              </Badge>
+            ) : memoryState.summary && (
+              memoryState.summary.activeRuleCount > 0
+              || memoryState.summary.activeFactCount > 0
+              || memoryState.summary.staleCount > 0
+              || memoryState.summary.pendingProposalCount > 0
+            ) ? (
+              <>
+                {memoryState.summary.activeRuleCount > 0 && (
+                  <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+                    {t('connection.security.memoryRuleCount', { count: memoryState.summary.activeRuleCount })}
+                  </Badge>
+                )}
+                {memoryState.summary.activeFactCount > 0 && (
+                  <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                    {t('connection.security.memoryFactCount', { count: memoryState.summary.activeFactCount })}
+                  </Badge>
+                )}
+                {memoryState.summary.pendingProposalCount > 0 && (
+                  <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
+                    {t('connection.security.memoryPendingCount', { count: memoryState.summary.pendingProposalCount })}
+                  </Badge>
+                )}
+                {memoryState.summary.staleCount > 0 && (
+                  <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
+                    {t('connection.security.memoryStaleCount', { count: memoryState.summary.staleCount })}
+                  </Badge>
+                )}
+              </>
+            ) : (
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                {t('connection.security.memoryEmpty')}
+              </Badge>
+            )}
+          </CardDescription>
+          <CardAction>
+            <ConnectionHostMemoryDialog
+              key={profileId}
+              profileId={profileId}
+              disabled={hasUnsavedConnectionChanges}
+              triggerLabel={t('connection.security.manage')}
+              triggerAriaLabel={t('connection.memory.manage')}
+              triggerClassName="shrink-0"
+              onChanged={(summary) => setMemoryState({ status: 'ready', summary })}
+            />
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
+          <p>{t('connection.security.memorySummary')}</p>
+        </CardContent>
+      </Card>
+
+      <Card size="sm" radius="compact" variant="outline" data-testid="connection-security-approval-rules-card">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-1">
+            <CheckCircle2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>{t('connection.security.approvalRulesTitle')}</span>
+          </CardTitle>
+          <CardDescription className="flex flex-wrap items-center gap-1 pt-0.5">
+            {approvalRulesState.status === 'loading' && !approvalRulesState.summary ? (
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                {t('common.loading')}
+              </Badge>
+            ) : approvalRulesState.summary && approvalRulesState.summary.allowedCount > 0 ? (
+              <>
+                <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+                  {t('connection.security.approvalRulesCount', { count: approvalRulesState.summary.allowedCount })}
+                </Badge>
+                {approvalRulesState.summary.totalAutoHits > 0 && (
+                  <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                    {t('connection.security.approvalRulesAutoHits', { count: approvalRulesState.summary.totalAutoHits })}
+                  </Badge>
+                )}
+              </>
+            ) : (
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                {t('connection.security.approvalRulesEmpty')}
+              </Badge>
+            )}
+          </CardDescription>
+          <CardAction>
+            <ConnectionApprovalRulesDialog
+              key={profileId}
+              profileId={profileId}
+              disabled={hasUnsavedConnectionChanges}
+              triggerLabel={t('connection.security.manage')}
+              triggerAriaLabel={t('connection.approvalRules.manage')}
+              triggerClassName="shrink-0"
+              onChanged={(summary) => setApprovalRulesState({ status: 'ready', summary })}
+            />
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
+          <p>{t('connection.security.approvalRulesSummary')}</p>
         </CardContent>
       </Card>
     </div>

@@ -136,7 +136,7 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly onResumeQueueItem?: (item: AiInboxItem) => void;
   readonly onReorderQueueLane?: (lane: AiInboxItem['lane'], orderedItemIds: readonly string[]) => void;
   readonly onOpenModel?: () => void;
-  readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
+  readonly onApprove?: (options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
   readonly promptHistory?: readonly string[];
   readonly editorRef?: React.RefObject<ComposerEditorHandle | null>;

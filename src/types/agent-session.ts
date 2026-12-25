@@ -1010,6 +1010,7 @@ export interface AgentRuntimeToolDecisionInput {
   readonly approvalId: string;
   readonly reason?: string;
   readonly allowForSession?: boolean;
+  readonly allowForHost?: boolean;
 }
 
 export interface AgentSubagentSpawnRequest {

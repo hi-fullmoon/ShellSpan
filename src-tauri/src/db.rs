@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CURRENT_SCHEMA_VERSION: i32 = 8;
+const CURRENT_SCHEMA_VERSION: i32 = 11;
 const MAX_SFTP_ORPHANS_PER_HOST: i64 = 200;
 const MAX_SFTP_ORPHANS_GLOBAL: i64 = 1000;
 pub(crate) const DATABASE_FILE_NAME: &str = "shellspan-main.db";
@@ -15,6 +15,8 @@ const AGENT_SANDBOX_NETWORK_MODE_KEY: &str = "ai.agentSandboxNetworkMode";
 #[cfg(target_os = "macos")]
 const AGENT_SANDBOX_NETWORK_ALLOWLIST_KEY: &str = "ai.agentSandboxNetworkAllowlist";
 const VIM_BRIDGE_AUTO_ATTACH_KEY: &str = "ai.vimBridgeAutoAttach";
+const AGENT_MEMORY_AUTO_HOST_FACTS_KEY: &str = "ai.memoryAutoHostFacts";
+const AGENT_MEMORY_PROPOSALS_ENABLED_KEY: &str = "ai.memoryProposalsEnabled";
 const AGENT_SANDBOX_DISABLED: &str = "AGENT_SANDBOX_DISABLED: enable Agent sandbox in AI Settings";
 
 fn validate_terminal_workspace(workspace_json: &str) -> Result<(), String> {
@@ -277,6 +279,226 @@ END;
 INSERT INTO schema_version (version) VALUES (8);
 ";
 
+const SCHEMA_AGENT_MEMORY: &str = "
+CREATE TABLE agent_memory_entries (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL CHECK(scope IN ('user', 'profile')),
+    profile_id TEXT REFERENCES profiles(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('fact', 'rule', 'preference')),
+    fact_key TEXT,
+    content TEXT NOT NULL,
+    reason TEXT,
+    source TEXT NOT NULL CHECK(source IN ('auto', 'proposed', 'manual')),
+    pinned INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'proposed', 'stale', 'disabled')),
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    verified_at INTEGER NOT NULL,
+    CHECK (
+        (scope = 'user' AND profile_id IS NULL)
+        OR (scope = 'profile' AND profile_id IS NOT NULL)
+    )
+);
+
+CREATE UNIQUE INDEX idx_agent_memory_profile_fact_key
+    ON agent_memory_entries(profile_id, fact_key)
+    WHERE scope = 'profile' AND fact_key IS NOT NULL AND status = 'active';
+
+CREATE INDEX idx_agent_memory_scope_profile_status
+    ON agent_memory_entries(scope, profile_id, status);
+
+CREATE TRIGGER invalidate_agent_memory_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+BEGIN
+    DELETE FROM agent_memory_entries
+    WHERE profile_id = NEW.id AND (source = 'auto' OR status = 'proposed');
+
+    UPDATE agent_memory_entries
+    SET status = 'stale'
+    WHERE profile_id = NEW.id AND source != 'auto' AND status = 'active';
+END;
+
+INSERT INTO schema_version (version) VALUES (9);
+";
+
+const SCHEMA_PROFILE_APPROVAL_RULES: &str = "
+CREATE TABLE profile_approval_rules (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    rule_kind TEXT NOT NULL CHECK(rule_kind IN ('commandPrefix', 'tool')),
+    rule_key TEXT NOT NULL,
+    executable TEXT,
+    subcommand TEXT,
+    tool_name TEXT,
+    status TEXT NOT NULL CHECK(status IN ('observed', 'allowed')),
+    manual_approvals INTEGER NOT NULL DEFAULT 0,
+    auto_hits INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    UNIQUE(profile_id, rule_kind, rule_key)
+);
+
+CREATE INDEX idx_profile_approval_rules_profile_status
+    ON profile_approval_rules(profile_id, status);
+
+CREATE TRIGGER revoke_approval_rules_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+BEGIN
+    DELETE FROM profile_approval_rules WHERE profile_id = NEW.id;
+END;
+
+INSERT INTO schema_version (version) VALUES (10);
+";
+
+const MAX_SESSION_DIGESTS_PER_PROFILE: i64 = 200;
+const MAX_SESSION_DIGESTS_GLOBAL: i64 = 1000;
+
+const SCHEMA_AGENT_SESSION_DIGESTS: &str = "
+CREATE TABLE agent_session_digests (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    profile_id TEXT REFERENCES profiles(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('local', 'remote')),
+    host_label TEXT,
+    session_title TEXT,
+    user_request TEXT NOT NULL,
+    outcome_summary TEXT NOT NULL,
+    commands_summary TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_agent_session_digests_profile_updated
+    ON agent_session_digests(profile_id, updated_at DESC);
+
+CREATE INDEX idx_agent_session_digests_session
+    ON agent_session_digests(session_id);
+
+CREATE VIRTUAL TABLE agent_session_digests_fts USING fts5(
+    session_title,
+    user_request,
+    outcome_summary,
+    commands_summary,
+    content='agent_session_digests',
+    content_rowid='rowid',
+    tokenize='unicode61'
+);
+
+CREATE TRIGGER agent_session_digests_ai AFTER INSERT ON agent_session_digests BEGIN
+    INSERT INTO agent_session_digests_fts(rowid, session_title, user_request, outcome_summary, commands_summary)
+    VALUES (NEW.rowid, COALESCE(NEW.session_title, ''), NEW.user_request, NEW.outcome_summary, NEW.commands_summary);
+END;
+
+CREATE TRIGGER agent_session_digests_ad AFTER DELETE ON agent_session_digests BEGIN
+    INSERT INTO agent_session_digests_fts(agent_session_digests_fts, rowid, session_title, user_request, outcome_summary, commands_summary)
+    VALUES ('delete', OLD.rowid, COALESCE(OLD.session_title, ''), OLD.user_request, OLD.outcome_summary, OLD.commands_summary);
+END;
+
+CREATE TRIGGER agent_session_digests_au AFTER UPDATE ON agent_session_digests BEGIN
+    INSERT INTO agent_session_digests_fts(agent_session_digests_fts, rowid, session_title, user_request, outcome_summary, commands_summary)
+    VALUES ('delete', OLD.rowid, COALESCE(OLD.session_title, ''), OLD.user_request, OLD.outcome_summary, OLD.commands_summary);
+    INSERT INTO agent_session_digests_fts(rowid, session_title, user_request, outcome_summary, commands_summary)
+    VALUES (NEW.rowid, COALESCE(NEW.session_title, ''), NEW.user_request, NEW.outcome_summary, NEW.commands_summary);
+END;
+
+CREATE TRIGGER clear_digests_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+BEGIN
+    DELETE FROM agent_session_digests WHERE profile_id = NEW.id;
+END;
+
+INSERT INTO schema_version (version) VALUES (11);
+";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentSessionDigestRow {
+    pub(crate) id: String,
+    pub(crate) session_id: String,
+    pub(crate) turn_id: String,
+    pub(crate) profile_id: Option<String>,
+    pub(crate) target_kind: String,
+    pub(crate) host_label: Option<String>,
+    pub(crate) session_title: Option<String>,
+    pub(crate) user_request: String,
+    pub(crate) outcome_summary: String,
+    pub(crate) commands_summary: String,
+    pub(crate) created_at: i64,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfileApprovalRuleRow {
+    pub(crate) id: String,
+    pub(crate) profile_id: String,
+    pub(crate) rule_kind: String,
+    pub(crate) rule_key: String,
+    pub(crate) executable: Option<String>,
+    pub(crate) subcommand: Option<String>,
+    pub(crate) tool_name: Option<String>,
+    pub(crate) status: String,
+    pub(crate) manual_approvals: i64,
+    pub(crate) auto_hits: i64,
+    pub(crate) created_at: i64,
+    pub(crate) updated_at: i64,
+    pub(crate) last_used_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfileApprovalRuleSummary {
+    pub(crate) profile_id: String,
+    pub(crate) allowed_count: usize,
+    pub(crate) total_auto_hits: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentMemoryRow {
+    pub(crate) id: String,
+    pub(crate) scope: String,
+    pub(crate) profile_id: Option<String>,
+    pub(crate) kind: String,
+    pub(crate) fact_key: Option<String>,
+    pub(crate) content: String,
+    pub(crate) reason: Option<String>,
+    pub(crate) source: String,
+    pub(crate) pinned: bool,
+    pub(crate) status: String,
+    pub(crate) hit_count: i64,
+    pub(crate) created_at: i64,
+    pub(crate) updated_at: i64,
+    pub(crate) verified_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UpsertAutoFactOutcome {
+    Inserted {
+        entry: AgentMemoryRow,
+        evicted_id: Option<String>,
+    },
+    Updated {
+        entry: AgentMemoryRow,
+        previous_content: String,
+    },
+    SkippedPinned {
+        existing: AgentMemoryRow,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SftpRemoteOrphanKind {
     File,
@@ -382,6 +604,57 @@ fn upgrade_auto_auth_method(conn: &mut Connection) -> Result<(), String> {
         .map_err(|error| format!("failed to migrate auto auth method: {error}"))
 }
 
+fn upgrade_agent_memory(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| format!("failed to start agent memory migration: {error}"))?;
+    let version: i32 = tx
+        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })
+        .map_err(|error| format!("failed to read schema version before v9 migration: {error}"))?;
+    if version == 8 {
+        tx.execute_batch(SCHEMA_AGENT_MEMORY)
+            .map_err(|error| format!("failed to migrate agent memory table: {error}"))?;
+    }
+    tx.commit()
+        .map_err(|error| format!("failed to commit agent memory migration: {error}"))
+}
+
+fn upgrade_profile_approval_rules(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| format!("failed to start profile approval rules migration: {error}"))?;
+    let version: i32 = tx
+        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })
+        .map_err(|error| format!("failed to read schema version before v10 migration: {error}"))?;
+    if version == 9 {
+        tx.execute_batch(SCHEMA_PROFILE_APPROVAL_RULES)
+            .map_err(|error| format!("failed to migrate profile approval rules table: {error}"))?;
+    }
+    tx.commit()
+        .map_err(|error| format!("failed to commit profile approval rules migration: {error}"))
+}
+
+fn upgrade_agent_session_digests(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| format!("failed to start agent session digests migration: {error}"))?;
+    let version: i32 = tx
+        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })
+        .map_err(|error| format!("failed to read schema version before v11 migration: {error}"))?;
+    if version == 10 {
+        tx.execute_batch(SCHEMA_AGENT_SESSION_DIGESTS)
+            .map_err(|error| format!("failed to migrate agent session digests table: {error}"))?;
+    }
+    tx.commit()
+        .map_err(|error| format!("failed to commit agent session digests migration: {error}"))
+}
+
 #[derive(Clone)]
 pub(crate) struct Database {
     conn: Arc<Mutex<Connection>>,
@@ -482,7 +755,10 @@ impl Database {
                 .map_err(|e| format!("failed to commit database initialization: {e}"))?;
             upgrade_terminal_capabilities(&mut conn)?;
             upgrade_sftp_remote_orphans(&mut conn)?;
-            return upgrade_auto_auth_method(&mut conn);
+            upgrade_auto_auth_method(&mut conn)?;
+            upgrade_agent_memory(&mut conn)?;
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
         }
 
         let versions = conn
@@ -519,21 +795,45 @@ impl Database {
             tx.commit().map_err(|e| e.to_string())?;
             upgrade_terminal_capabilities(&mut conn)?;
             upgrade_sftp_remote_orphans(&mut conn)?;
-            return upgrade_auto_auth_method(&mut conn);
+            upgrade_auto_auth_method(&mut conn)?;
+            upgrade_agent_memory(&mut conn)?;
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5] {
             upgrade_terminal_capabilities(&mut conn)?;
             upgrade_sftp_remote_orphans(&mut conn)?;
-            return upgrade_auto_auth_method(&mut conn);
+            upgrade_auto_auth_method(&mut conn)?;
+            upgrade_agent_memory(&mut conn)?;
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6] {
             upgrade_sftp_remote_orphans(&mut conn)?;
-            return upgrade_auto_auth_method(&mut conn);
+            upgrade_auto_auth_method(&mut conn)?;
+            upgrade_agent_memory(&mut conn)?;
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6, 7] {
-            return upgrade_auto_auth_method(&mut conn);
+            upgrade_auto_auth_method(&mut conn)?;
+            upgrade_agent_memory(&mut conn)?;
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
         }
-        if versions != [1, 2, 3, 4, 5, 6, 7, CURRENT_SCHEMA_VERSION] {
+        if versions == [1, 2, 3, 4, 5, 6, 7, 8] {
+            upgrade_agent_memory(&mut conn)?;
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
+        }
+        if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9] {
+            upgrade_profile_approval_rules(&mut conn)?;
+            return upgrade_agent_session_digests(&mut conn);
+        }
+        if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
+            return upgrade_agent_session_digests(&mut conn);
+        }
+        if versions != [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, CURRENT_SCHEMA_VERSION] {
             return Err(format!(
                 "invalid database schema version: expected version {CURRENT_SCHEMA_VERSION}"
             ));
@@ -1337,6 +1637,49 @@ impl Database {
         Ok(preference.as_deref() == Some("true"))
     }
 
+    pub(crate) fn agent_memory_auto_host_facts_enabled(&self) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "database lock unavailable")?;
+        let preference = conn
+            .query_row(
+                "SELECT value FROM preferences WHERE key=?1",
+                [AGENT_MEMORY_AUTO_HOST_FACTS_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        Ok(preference.as_deref() != Some("false"))
+    }
+
+    pub(crate) fn agent_memory_proposals_enabled(&self) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "database lock unavailable")?;
+        let preference = conn
+            .query_row(
+                "SELECT value FROM preferences WHERE key=?1",
+                [AGENT_MEMORY_PROPOSALS_ENABLED_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        Ok(preference.as_deref() != Some("false"))
+    }
+
+    pub(crate) fn set_agent_memory_settings(
+        &self,
+        auto_host_facts: bool,
+        proposals_enabled: bool,
+    ) -> Result<(), String> {
+        self.save_preferences(&[
+            (
+                AGENT_MEMORY_AUTO_HOST_FACTS_KEY.into(),
+                auto_host_facts.to_string(),
+            ),
+            (
+                AGENT_MEMORY_PROPOSALS_ENABLED_KEY.into(),
+                proposals_enabled.to_string(),
+            ),
+        ])
+    }
+
     pub(crate) fn require_agent_sandbox_enabled(&self) -> Result<(), String> {
         if self.agent_sandbox_enabled()? {
             Ok(())
@@ -1807,6 +2150,939 @@ impl Database {
         .map_err(|e| format!("failed to retire aged SFTP remote orphan: {e}"))?;
         tx.commit()
             .map_err(|e| format!("failed to commit SFTP remote orphan attempt: {e}"))
+    }
+
+    // --- Agent Memory ---
+
+    fn read_agent_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentMemoryRow> {
+        Ok(AgentMemoryRow {
+            id: row.get(0)?,
+            scope: row.get(1)?,
+            profile_id: row.get(2)?,
+            kind: row.get(3)?,
+            fact_key: row.get(4)?,
+            content: row.get(5)?,
+            reason: row.get(6)?,
+            source: row.get(7)?,
+            pinned: row.get::<_, i64>(8)? != 0,
+            status: row.get(9)?,
+            hit_count: row.get(10)?,
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+            verified_at: row.get(13)?,
+        })
+    }
+
+    pub(crate) fn list_agent_memories(
+        &self,
+        scope: Option<&str>,
+        profile_id: Option<&str>,
+        status_filter: Option<&str>,
+    ) -> Result<Vec<AgentMemoryRow>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, scope, profile_id, kind, fact_key, content, reason, source,
+                        pinned, status, hit_count, created_at, updated_at, verified_at
+                 FROM agent_memory_entries
+                 WHERE (?1 IS NULL OR scope = ?1)
+                   AND (?2 IS NULL OR profile_id = ?2)
+                   AND (?3 IS NULL OR status = ?3)
+                 ORDER BY pinned DESC, verified_at DESC, updated_at DESC, id ASC",
+            )
+            .map_err(|e| format!("failed to prepare agent memory query: {e}"))?;
+        let rows = stmt
+            .query_map(
+                params![scope, profile_id, status_filter],
+                Self::read_agent_memory_row,
+            )
+            .map_err(|e| format!("failed to query agent memories: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("failed to read agent memory row: {e}"))?;
+        Ok(rows)
+    }
+
+    pub(crate) fn get_agent_memory(&self, id: &str) -> Result<Option<AgentMemoryRow>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        conn.query_row(
+            "SELECT id, scope, profile_id, kind, fact_key, content, reason, source,
+                    pinned, status, hit_count, created_at, updated_at, verified_at
+             FROM agent_memory_entries
+             WHERE id = ?1",
+            [id],
+            Self::read_agent_memory_row,
+        )
+        .optional()
+        .map_err(|e| format!("failed to load agent memory {id}: {e}"))
+    }
+
+    pub(crate) fn insert_agent_memory(&self, row: &AgentMemoryRow) -> Result<(), String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        conn.execute(
+            "INSERT INTO agent_memory_entries (
+                id, scope, profile_id, kind, fact_key, content, reason, source,
+                pinned, status, hit_count, created_at, updated_at, verified_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                row.id,
+                row.scope,
+                row.profile_id,
+                row.kind,
+                row.fact_key,
+                row.content,
+                row.reason,
+                row.source,
+                if row.pinned { 1_i64 } else { 0_i64 },
+                row.status,
+                row.hit_count,
+                row.created_at,
+                row.updated_at,
+                row.verified_at,
+            ],
+        )
+        .map_err(|e| format!("failed to insert agent memory: {e}"))?;
+        Ok(())
+    }
+
+    pub(crate) fn upsert_auto_host_fact(
+        &self,
+        id: &str,
+        profile_id: &str,
+        fact_key: &str,
+        content: &str,
+        max_auto_facts: usize,
+        now_ms: i64,
+    ) -> Result<UpsertAutoFactOutcome, String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("failed to start auto host fact transaction: {e}"))?;
+
+        let existing = tx
+            .query_row(
+                "SELECT id, scope, profile_id, kind, fact_key, content, reason, source,
+                        pinned, status, hit_count, created_at, updated_at, verified_at
+                 FROM agent_memory_entries
+                 WHERE scope = 'profile' AND profile_id = ?1 AND fact_key = ?2 AND status = 'active'",
+                params![profile_id, fact_key],
+                Self::read_agent_memory_row,
+            )
+            .optional()
+            .map_err(|e| format!("failed to check existing host fact: {e}"))?;
+
+        if let Some(mut row) = existing {
+            if row.pinned {
+                tx.commit()
+                    .map_err(|e| format!("failed to commit pinned fact check: {e}"))?;
+                return Ok(UpsertAutoFactOutcome::SkippedPinned { existing: row });
+            }
+            let previous_content = row.content.clone();
+            row.content = content.to_string();
+            row.updated_at = now_ms;
+            row.verified_at = now_ms;
+            tx.execute(
+                "UPDATE agent_memory_entries
+                 SET content = ?2, updated_at = ?3, verified_at = ?4
+                 WHERE id = ?1",
+                params![row.id, row.content, row.updated_at, row.verified_at],
+            )
+            .map_err(|e| format!("failed to update auto host fact: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("failed to commit auto host fact update: {e}"))?;
+            return Ok(UpsertAutoFactOutcome::Updated {
+                entry: row,
+                previous_content,
+            });
+        }
+
+        let auto_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM agent_memory_entries
+                 WHERE scope = 'profile' AND profile_id = ?1 AND kind = 'fact'
+                   AND source = 'auto' AND pinned = 0 AND status = 'active'",
+                [profile_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("failed to count auto host facts: {e}"))?;
+
+        let mut evicted_id = None;
+        if auto_count as usize >= max_auto_facts {
+            let oldest: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM agent_memory_entries
+                     WHERE scope = 'profile' AND profile_id = ?1 AND kind = 'fact'
+                       AND source = 'auto' AND pinned = 0 AND status = 'active'
+                     ORDER BY verified_at ASC, updated_at ASC, id ASC
+                     LIMIT 1",
+                    [profile_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("failed to select oldest auto host fact: {e}"))?;
+            if let Some(oldest_id) = oldest {
+                tx.execute(
+                    "DELETE FROM agent_memory_entries WHERE id = ?1",
+                    [&oldest_id],
+                )
+                .map_err(|e| format!("failed to evict oldest auto host fact: {e}"))?;
+                evicted_id = Some(oldest_id);
+            }
+        }
+
+        let entry = AgentMemoryRow {
+            id: id.to_string(),
+            scope: "profile".into(),
+            profile_id: Some(profile_id.to_string()),
+            kind: "fact".into(),
+            fact_key: Some(fact_key.to_string()),
+            content: content.to_string(),
+            reason: None,
+            source: "auto".into(),
+            pinned: false,
+            status: "active".into(),
+            hit_count: 0,
+            created_at: now_ms,
+            updated_at: now_ms,
+            verified_at: now_ms,
+        };
+        tx.execute(
+            "INSERT INTO agent_memory_entries (
+                id, scope, profile_id, kind, fact_key, content, reason, source,
+                pinned, status, hit_count, created_at, updated_at, verified_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                entry.id,
+                entry.scope,
+                entry.profile_id,
+                entry.kind,
+                entry.fact_key,
+                entry.content,
+                entry.reason,
+                entry.source,
+                0_i64,
+                entry.status,
+                0_i64,
+                entry.created_at,
+                entry.updated_at,
+                entry.verified_at,
+            ],
+        )
+        .map_err(|e| format!("failed to insert auto host fact: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("failed to commit auto host fact insert: {e}"))?;
+        Ok(UpsertAutoFactOutcome::Inserted { entry, evicted_id })
+    }
+
+    pub(crate) fn remove_auto_host_fact(
+        &self,
+        profile_id: &str,
+        fact_key: &str,
+    ) -> Result<Option<AgentMemoryRow>, String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("failed to start auto host fact remove transaction: {e}"))?;
+        let existing = tx
+            .query_row(
+                "SELECT id, scope, profile_id, kind, fact_key, content, reason, source,
+                        pinned, status, hit_count, created_at, updated_at, verified_at
+                 FROM agent_memory_entries
+                 WHERE scope = 'profile' AND profile_id = ?1 AND fact_key = ?2 AND status = 'active'",
+                params![profile_id, fact_key],
+                Self::read_agent_memory_row,
+            )
+            .optional()
+            .map_err(|e| format!("failed to look up auto host fact for removal: {e}"))?;
+        let Some(row) = existing else {
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(None);
+        };
+        if row.pinned {
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        tx.execute("DELETE FROM agent_memory_entries WHERE id = ?1", [&row.id])
+            .map_err(|e| format!("failed to delete auto host fact: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("failed to commit auto host fact removal: {e}"))?;
+        Ok(Some(row))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_agent_memory(
+        &self,
+        id: &str,
+        content: Option<&str>,
+        scope: Option<&str>,
+        profile_id: Option<Option<&str>>,
+        kind: Option<&str>,
+        pinned: Option<bool>,
+        status: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Option<AgentMemoryRow>, String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("failed to start agent memory update transaction: {e}"))?;
+        let Some(mut row) = tx
+            .query_row(
+                "SELECT id, scope, profile_id, kind, fact_key, content, reason, source,
+                        pinned, status, hit_count, created_at, updated_at, verified_at
+                 FROM agent_memory_entries
+                 WHERE id = ?1",
+                [id],
+                Self::read_agent_memory_row,
+            )
+            .optional()
+            .map_err(|e| format!("failed to load agent memory {id}: {e}"))?
+        else {
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(None);
+        };
+
+        if let Some(new_content) = content {
+            row.content = new_content.to_string();
+        }
+        if let Some(new_scope) = scope {
+            row.scope = new_scope.to_string();
+        }
+        if let Some(new_profile_id) = profile_id {
+            row.profile_id = new_profile_id.map(str::to_string);
+        }
+        if let Some(new_kind) = kind {
+            row.kind = new_kind.to_string();
+        }
+        if let Some(new_pinned) = pinned {
+            row.pinned = new_pinned;
+        }
+        if let Some(new_status) = status {
+            row.status = new_status.to_string();
+            if new_status == "active" {
+                row.verified_at = now_ms;
+            }
+        }
+        if row.scope == "user" {
+            row.profile_id = None;
+            row.fact_key = None;
+        }
+        row.updated_at = now_ms;
+
+        tx.execute(
+            "UPDATE agent_memory_entries
+             SET scope = ?2, profile_id = ?3, kind = ?4, fact_key = ?5, content = ?6,
+                 pinned = ?7, status = ?8, updated_at = ?9, verified_at = ?10
+             WHERE id = ?1",
+            params![
+                row.id,
+                row.scope,
+                row.profile_id,
+                row.kind,
+                row.fact_key,
+                row.content,
+                if row.pinned { 1_i64 } else { 0_i64 },
+                row.status,
+                row.updated_at,
+                row.verified_at,
+            ],
+        )
+        .map_err(|e| format!("failed to update agent memory {id}: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("failed to commit agent memory update: {e}"))?;
+        Ok(Some(row))
+    }
+
+    pub(crate) fn delete_agent_memory(&self, id: &str) -> Result<bool, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let removed = conn
+            .execute("DELETE FROM agent_memory_entries WHERE id = ?1", [id])
+            .map_err(|e| format!("failed to delete agent memory {id}: {e}"))?;
+        Ok(removed > 0)
+    }
+
+    pub(crate) fn clear_agent_memories(
+        &self,
+        scope: &str,
+        profile_id: Option<&str>,
+    ) -> Result<usize, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let removed = if scope == "profile" {
+            let Some(pid) = profile_id else {
+                return Err("profile_id is required when clearing profile memories".into());
+            };
+            let _ = conn.execute(
+                "DELETE FROM agent_session_digests WHERE profile_id = ?1",
+                [pid],
+            );
+            conn.execute(
+                "DELETE FROM agent_memory_entries WHERE scope = 'profile' AND profile_id = ?1",
+                [pid],
+            )
+            .map_err(|e| format!("failed to clear profile memories: {e}"))?
+        } else {
+            conn.execute("DELETE FROM agent_memory_entries WHERE scope = 'user'", [])
+                .map_err(|e| format!("failed to clear user memories: {e}"))?
+        };
+        Ok(removed)
+    }
+
+    // --- Profile Approval Rules ---
+
+    fn read_profile_approval_rule_row(
+        row: &rusqlite::Row<'_>,
+    ) -> rusqlite::Result<ProfileApprovalRuleRow> {
+        Ok(ProfileApprovalRuleRow {
+            id: row.get(0)?,
+            profile_id: row.get(1)?,
+            rule_kind: row.get(2)?,
+            rule_key: row.get(3)?,
+            executable: row.get(4)?,
+            subcommand: row.get(5)?,
+            tool_name: row.get(6)?,
+            status: row.get(7)?,
+            manual_approvals: row.get(8)?,
+            auto_hits: row.get(9)?,
+            created_at: row.get(10)?,
+            updated_at: row.get(11)?,
+            last_used_at: row.get(12)?,
+        })
+    }
+
+    pub(crate) fn is_profile_approval_rule_allowed(
+        &self,
+        profile_id: &str,
+        rule_kind: &str,
+        rule_key: &str,
+    ) -> Result<bool, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM profile_approval_rules
+                 WHERE profile_id = ?1 AND rule_kind = ?2 AND rule_key = ?3 AND status = 'allowed'",
+                params![profile_id, rule_kind, rule_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("failed to check profile approval rule: {e}"))?;
+        Ok(exists.is_some())
+    }
+
+    pub(crate) fn record_profile_approval_auto_hit(
+        &self,
+        profile_id: &str,
+        rule_kind: &str,
+        rule_key: &str,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        conn.execute(
+            "UPDATE profile_approval_rules
+             SET auto_hits = auto_hits + 1, last_used_at = ?4, updated_at = ?4
+             WHERE profile_id = ?1 AND rule_kind = ?2 AND rule_key = ?3 AND status = 'allowed'",
+            params![profile_id, rule_kind, rule_key, now_ms],
+        )
+        .map_err(|e| format!("failed to record approval rule auto hit: {e}"))?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_profile_manual_approval(
+        &self,
+        id: &str,
+        profile_id: &str,
+        rule_kind: &str,
+        rule_key: &str,
+        executable: Option<&str>,
+        subcommand: Option<&str>,
+        tool_name: Option<&str>,
+        promote_to_allowed: bool,
+        now_ms: i64,
+    ) -> Result<ProfileApprovalRuleRow, String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("failed to start approval rule transaction: {e}"))?;
+        let target_status = if promote_to_allowed {
+            "allowed"
+        } else {
+            "observed"
+        };
+        tx.execute(
+            "INSERT INTO profile_approval_rules (
+                id, profile_id, rule_kind, rule_key, executable, subcommand, tool_name,
+                status, manual_approvals, auto_hits, created_at, updated_at, last_used_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, 0, ?9, ?9, ?9)
+             ON CONFLICT(profile_id, rule_kind, rule_key) DO UPDATE SET
+                manual_approvals = manual_approvals + 1,
+                status = CASE
+                    WHEN excluded.status = 'allowed' THEN 'allowed'
+                    ELSE profile_approval_rules.status
+                END,
+                updated_at = excluded.updated_at,
+                last_used_at = excluded.last_used_at",
+            params![
+                id,
+                profile_id,
+                rule_kind,
+                rule_key,
+                executable,
+                subcommand,
+                tool_name,
+                target_status,
+                now_ms,
+            ],
+        )
+        .map_err(|e| format!("failed to upsert profile approval rule: {e}"))?;
+        let row = tx
+            .query_row(
+                "SELECT id, profile_id, rule_kind, rule_key, executable, subcommand, tool_name,
+                        status, manual_approvals, auto_hits, created_at, updated_at, last_used_at
+                 FROM profile_approval_rules
+                 WHERE profile_id = ?1 AND rule_kind = ?2 AND rule_key = ?3",
+                params![profile_id, rule_kind, rule_key],
+                Self::read_profile_approval_rule_row,
+            )
+            .map_err(|e| format!("failed to read upserted profile approval rule: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("failed to commit approval rule transaction: {e}"))?;
+        Ok(row)
+    }
+
+    pub(crate) fn get_profile_approval_rule_count(
+        &self,
+        profile_id: &str,
+        rule_kind: &str,
+        rule_key: &str,
+    ) -> Result<i64, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let count: Option<i64> = conn
+            .query_row(
+                "SELECT manual_approvals FROM profile_approval_rules
+                 WHERE profile_id = ?1 AND rule_kind = ?2 AND rule_key = ?3",
+                params![profile_id, rule_kind, rule_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("failed to query profile approval count: {e}"))?;
+        Ok(count.unwrap_or(0))
+    }
+
+    pub(crate) fn list_profile_approval_rules(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<ProfileApprovalRuleRow>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, profile_id, rule_kind, rule_key, executable, subcommand, tool_name,
+                        status, manual_approvals, auto_hits, created_at, updated_at, last_used_at
+                 FROM profile_approval_rules
+                 WHERE profile_id = ?1 AND status = 'allowed'
+                 ORDER BY auto_hits DESC, updated_at DESC, rule_key ASC",
+            )
+            .map_err(|e| format!("failed to prepare profile approval rules query: {e}"))?;
+        let rows = stmt
+            .query_map([profile_id], Self::read_profile_approval_rule_row)
+            .map_err(|e| format!("failed to list profile approval rules: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("failed to read profile approval rule row: {e}"))?;
+        Ok(rows)
+    }
+
+    pub(crate) fn profile_approval_rule_summary(
+        &self,
+        profile_id: &str,
+    ) -> Result<ProfileApprovalRuleSummary, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let (allowed_count, total_auto_hits): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(auto_hits), 0)
+                 FROM profile_approval_rules
+                 WHERE profile_id = ?1 AND status = 'allowed'",
+                [profile_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| format!("failed to summarize profile approval rules: {e}"))?;
+        Ok(ProfileApprovalRuleSummary {
+            profile_id: profile_id.to_string(),
+            allowed_count: allowed_count.max(0) as usize,
+            total_auto_hits,
+        })
+    }
+
+    pub(crate) fn delete_profile_approval_rule(&self, id: &str) -> Result<bool, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let removed = conn
+            .execute("DELETE FROM profile_approval_rules WHERE id = ?1", [id])
+            .map_err(|e| format!("failed to delete profile approval rule {id}: {e}"))?;
+        Ok(removed > 0)
+    }
+
+    pub(crate) fn clear_profile_approval_rules(&self, profile_id: &str) -> Result<usize, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let removed = conn
+            .execute(
+                "DELETE FROM profile_approval_rules WHERE profile_id = ?1",
+                [profile_id],
+            )
+            .map_err(|e| format!("failed to clear profile approval rules: {e}"))?;
+        Ok(removed)
+    }
+
+    // --- Agent Session Digests (FTS5 Incident Recall) ---
+
+    fn read_agent_session_digest_row(
+        row: &rusqlite::Row<'_>,
+    ) -> rusqlite::Result<AgentSessionDigestRow> {
+        Ok(AgentSessionDigestRow {
+            id: row.get(0)?,
+            session_id: row.get(1)?,
+            turn_id: row.get(2)?,
+            profile_id: row.get(3)?,
+            target_kind: row.get(4)?,
+            host_label: row.get(5)?,
+            session_title: row.get(6)?,
+            user_request: row.get(7)?,
+            outcome_summary: row.get(8)?,
+            commands_summary: row.get(9)?,
+            created_at: row.get(10)?,
+            updated_at: row.get(11)?,
+        })
+    }
+
+    pub(crate) fn upsert_agent_session_digest(
+        &self,
+        row: &AgentSessionDigestRow,
+    ) -> Result<(), String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| format!("failed to start session digest transaction: {e}"))?;
+        tx.execute(
+            "INSERT INTO agent_session_digests (
+                id, session_id, turn_id, profile_id, target_kind, host_label,
+                session_title, user_request, outcome_summary, commands_summary,
+                created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                host_label = excluded.host_label,
+                session_title = excluded.session_title,
+                user_request = excluded.user_request,
+                outcome_summary = excluded.outcome_summary,
+                commands_summary = excluded.commands_summary,
+                updated_at = excluded.updated_at",
+            params![
+                row.id,
+                row.session_id,
+                row.turn_id,
+                row.profile_id,
+                row.target_kind,
+                row.host_label,
+                row.session_title,
+                row.user_request,
+                row.outcome_summary,
+                row.commands_summary,
+                row.created_at,
+                row.updated_at,
+            ],
+        )
+        .map_err(|e| format!("failed to upsert session digest: {e}"))?;
+
+        if let Some(pid) = row.profile_id.as_deref() {
+            tx.execute(
+                "DELETE FROM agent_session_digests
+                 WHERE profile_id = ?1 AND id NOT IN (
+                     SELECT id FROM agent_session_digests
+                     WHERE profile_id = ?1
+                     ORDER BY updated_at DESC, id ASC
+                     LIMIT ?2
+                 )",
+                params![pid, MAX_SESSION_DIGESTS_PER_PROFILE],
+            )
+            .map_err(|e| format!("failed to prune per-profile session digests: {e}"))?;
+        }
+
+        tx.execute(
+            "DELETE FROM agent_session_digests
+             WHERE id NOT IN (
+                 SELECT id FROM agent_session_digests
+                 ORDER BY updated_at DESC, id ASC
+                 LIMIT ?1
+             )",
+            params![MAX_SESSION_DIGESTS_GLOBAL],
+        )
+        .map_err(|e| format!("failed to prune global session digests: {e}"))?;
+
+        tx.commit()
+            .map_err(|e| format!("failed to commit session digest: {e}"))
+    }
+
+    pub(crate) fn search_agent_session_digests(
+        &self,
+        query: &str,
+        profile_id: Option<&str>,
+        exclude_session_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AgentSessionDigestRow>, String> {
+        let clamped_limit = limit.clamp(1, 10) as i64;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+
+        let tokens: Vec<String> = query
+            .split(|ch: char| {
+                ch.is_whitespace()
+                    || matches!(
+                        ch,
+                        ',' | '.'
+                            | ';'
+                            | ':'
+                            | '!'
+                            | '?'
+                            | '"'
+                            | '\''
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | '/'
+                            | '\\'
+                            | '，'
+                            | '。'
+                            | '；'
+                            | '：'
+                            | '！'
+                            | '？'
+                            | '、'
+                    )
+            })
+            .map(str::trim)
+            .filter(|tok| !tok.is_empty())
+            .take(8)
+            .map(str::to_string)
+            .collect();
+
+        let mut results: Vec<AgentSessionDigestRow> = Vec::new();
+        let mut seen = std::collections::HashSet::<String>::new();
+
+        // 1. Primary FTS5 BM25 query for fast token & prefix matching.
+        if !tokens.is_empty() {
+            let fts_query = tokens
+                .iter()
+                .map(|tok| format!("\"{}\"*", tok.replace('"', "")))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            let mut stmt = conn
+                .prepare(
+                    "SELECT d.id, d.session_id, d.turn_id, d.profile_id, d.target_kind,
+                            d.host_label, d.session_title, d.user_request, d.outcome_summary,
+                            d.commands_summary, d.created_at, d.updated_at
+                     FROM agent_session_digests_fts f
+                     JOIN agent_session_digests d ON d.rowid = f.rowid
+                     WHERE agent_session_digests_fts MATCH ?1
+                       AND (?2 IS NULL OR d.profile_id = ?2)
+                       AND (?3 IS NULL OR d.session_id != ?3)
+                     ORDER BY bm25(agent_session_digests_fts), d.updated_at DESC
+                     LIMIT ?4",
+                )
+                .map_err(|e| format!("failed to prepare FTS5 session digest query: {e}"))?;
+            if let Ok(mapped) = stmt.query_map(
+                params![fts_query, profile_id, exclude_session_id, clamped_limit],
+                Self::read_agent_session_digest_row,
+            ) {
+                for row in mapped.flatten() {
+                    if seen.insert(row.id.clone()) {
+                        results.push(row);
+                    }
+                }
+            };
+        }
+
+        // 2. Substring LIKE fallback (especially important for CJK short terms).
+        if (results.len() as i64) < clamped_limit {
+            let like_terms: Vec<String> = if tokens.is_empty() {
+                let trimmed = query.trim();
+                if trimmed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![trimmed.to_string()]
+                }
+            } else {
+                tokens
+            };
+            for term in like_terms {
+                if (results.len() as i64) >= clamped_limit {
+                    break;
+                }
+                let escaped = term
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                let pattern = format!("%{escaped}%");
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, session_id, turn_id, profile_id, target_kind, host_label,
+                                session_title, user_request, outcome_summary, commands_summary,
+                                created_at, updated_at
+                         FROM agent_session_digests
+                         WHERE (?1 IS NULL OR profile_id = ?1)
+                           AND (?2 IS NULL OR session_id != ?2)
+                           AND (
+                               COALESCE(session_title, '') LIKE ?3 ESCAPE '\\'
+                               OR user_request LIKE ?3 ESCAPE '\\'
+                               OR outcome_summary LIKE ?3 ESCAPE '\\'
+                               OR commands_summary LIKE ?3 ESCAPE '\\'
+                           )
+                         ORDER BY updated_at DESC, id ASC
+                         LIMIT ?4",
+                    )
+                    .map_err(|e| format!("failed to prepare fallback session digest query: {e}"))?;
+                let rows = stmt
+                    .query_map(
+                        params![profile_id, exclude_session_id, pattern, clamped_limit],
+                        Self::read_agent_session_digest_row,
+                    )
+                    .map_err(|e| format!("failed to run fallback session digest query: {e}"))?;
+                for row in rows.flatten() {
+                    if (results.len() as i64) >= clamped_limit {
+                        break;
+                    }
+                    if seen.insert(row.id.clone()) {
+                        results.push(row);
+                    }
+                }
+            }
+        }
+
+        Ok(results)
+    }
+
+    pub(crate) fn list_profile_session_digests(
+        &self,
+        profile_id: &str,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AgentSessionDigestRow>, String> {
+        if let Some(trimmed) = query.map(str::trim).filter(|v| !v.is_empty()) {
+            return self.search_agent_session_digests(trimmed, Some(profile_id), None, limit);
+        }
+        let clamped_limit = limit.clamp(1, 50) as i64;
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, session_id, turn_id, profile_id, target_kind, host_label,
+                        session_title, user_request, outcome_summary, commands_summary,
+                        created_at, updated_at
+                 FROM agent_session_digests
+                 WHERE profile_id = ?1
+                 ORDER BY updated_at DESC, id ASC
+                 LIMIT ?2",
+            )
+            .map_err(|e| format!("failed to prepare profile session digests list: {e}"))?;
+        let rows = stmt
+            .query_map(
+                params![profile_id, clamped_limit],
+                Self::read_agent_session_digest_row,
+            )
+            .map_err(|e| format!("failed to list profile session digests: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("failed to read profile session digest row: {e}"))?;
+        Ok(rows)
+    }
+
+    pub(crate) fn delete_agent_session_digest(&self, id: &str) -> Result<bool, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let removed = conn
+            .execute("DELETE FROM agent_session_digests WHERE id = ?1", [id])
+            .map_err(|e| format!("failed to delete session digest {id}: {e}"))?;
+        Ok(removed > 0)
+    }
+
+    pub(crate) fn active_memory_counts(
+        &self,
+        profile_id: Option<&str>,
+    ) -> Result<(usize, usize), String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let user_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM agent_memory_entries WHERE scope = 'user' AND status = 'active'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("failed to count active user memories: {e}"))?;
+        let host_count: i64 = if let Some(pid) = profile_id.filter(|v| !v.trim().is_empty()) {
+            conn.query_row(
+                "SELECT COUNT(*) FROM agent_memory_entries WHERE scope = 'profile' AND profile_id = ?1 AND status = 'active'",
+                [pid],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("failed to count active profile memories: {e}"))?
+        } else {
+            0
+        };
+        Ok((host_count.max(0) as usize, user_count.max(0) as usize))
     }
 
     pub(crate) fn compact(&self, db_path: &Path) -> Result<u64, String> {

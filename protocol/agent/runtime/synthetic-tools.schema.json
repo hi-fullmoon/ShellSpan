@@ -34,7 +34,8 @@
         "userInteraction",
         "subagentOrchestration",
         "fleetOrchestration",
-        "appControl"
+        "appControl",
+        "memory"
       ]
     },
     "syntheticToolDescriptor": {

@@ -895,6 +895,13 @@ impl AgentRuntime {
         self.tools.configure_app_session_coordinator(coordinator)
     }
 
+    pub(crate) fn configure_memory_database(
+        &self,
+        database: crate::db::Database,
+    ) -> Result<(), String> {
+        self.tools.configure_memory_database(database)
+    }
+
     pub(crate) fn configure_native(&self, app: tauri::AppHandle) -> Result<(), String> {
         self.native_engine.reconcile_remote_visible_rollout()?;
         let sudo_emitter = app.clone();
