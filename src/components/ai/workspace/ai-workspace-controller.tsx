@@ -314,13 +314,19 @@ export function AiWorkspaceController({
     : realTerminalState !== 'ready'
       ? realTerminalState
       : null;
-  const [pendingReconnectTerminalId, setPendingReconnectTerminalId] = useState<string | null>(null);
+  const [pendingReconnectTerminal, setPendingReconnectTerminal] = useState<{
+    readonly terminalId: string;
+    readonly sessionId: string | null;
+    readonly reason: 'recovery' | 'disconnected';
+  } | null>(null);
   const [pendingSwitchDirect, setPendingSwitchDirect] = useState<{
     readonly terminalId: string;
     readonly sessionId: string | null;
   } | null>(null);
   const activeSessionId = session?.header.sessionId ?? null;
+  const activeTerminalDisconnected = activeTerminalStatus === 'disconnected' || activeTerminalStatus === 'error';
   const reconnectActionDisabled = terminalReconnecting
+    || controller.composer.phase === 'submitting'
     || controller.composer.phase === 'stopping'
     || Boolean(terminalRecovery && terminalRecovery.needsStop)
     || controller.view?.status === 'running'
@@ -332,8 +338,26 @@ export function AiWorkspaceController({
     && !terminalReconnecting
     && !(terminalRecovery && terminalRecovery.needsStop),
   );
+  const canStopAndReconnectDisconnected = Boolean(
+    activeTerminalId
+    && activeSessionId
+    && controller.composer.sessionId
+    && activeTerminalDisconnected
+    && agentTurnActive
+    && !controller.readOnlySession
+    && !session?.header.subagent
+    && !terminalReconnecting
+    && !(terminalRecovery && terminalRecovery.needsStop),
+  );
   const stoppingForReconnect = Boolean(
-    pendingReconnectTerminalId && pendingReconnectTerminalId === activeTerminalId,
+    pendingReconnectTerminal
+    && pendingReconnectTerminal.reason === 'recovery'
+    && pendingReconnectTerminal.terminalId === activeTerminalId,
+  );
+  const stoppingForDisconnectedReconnect = Boolean(
+    pendingReconnectTerminal
+    && pendingReconnectTerminal.reason === 'disconnected'
+    && pendingReconnectTerminal.terminalId === activeTerminalId,
   );
   const canStopAndSwitchDirect = Boolean(
     scope === 'terminal'
@@ -384,15 +408,23 @@ export function AiWorkspaceController({
     uncertainNativeEffects,
     selectExecutionSurface,
   ]);
+  const pendingContinueAfterReconnectRef = useRef<{
+    terminalId: string;
+    sessionId: string;
+    started: boolean;
+  } | null>(null);
   useEffect(() => {
-    if (!pendingReconnectTerminalId) return;
+    if (!pendingReconnectTerminal) return;
+    const stillApplicable = pendingReconnectTerminal.reason === 'recovery'
+      ? activeTerminalStatus === 'connected' && terminalNeedsRecovery
+      : activeTerminalDisconnected;
     if (
-      activeTerminalId !== pendingReconnectTerminalId
-      || activeTerminalStatus !== 'connected'
-      || !terminalNeedsRecovery
+      activeTerminalId !== pendingReconnectTerminal.terminalId
+      || activeSessionId !== pendingReconnectTerminal.sessionId
+      || !stillApplicable
       || controller.composer.phase === 'error'
     ) {
-      setPendingReconnectTerminalId(null);
+      setPendingReconnectTerminal(null);
       return;
     }
     if (
@@ -402,24 +434,33 @@ export function AiWorkspaceController({
     ) {
       return;
     }
-    setPendingReconnectTerminalId(null);
+    const { reason } = pendingReconnectTerminal;
+    setPendingReconnectTerminal(null);
+    if (reason === 'disconnected' && !terminalRecovery && !uncertainNativeEffects && session) {
+      pendingContinueAfterReconnectRef.current = {
+        terminalId: activeTerminalId,
+        sessionId: session.header.sessionId,
+        started: false,
+      };
+    }
+    controller.dismissError();
     void reconnectSession(activeTerminalId);
   }, [
-    pendingReconnectTerminalId,
+    pendingReconnectTerminal,
     activeTerminalId,
+    activeSessionId,
     activeTerminalStatus,
+    activeTerminalDisconnected,
     terminalNeedsRecovery,
     controller.composer.phase,
+    controller.dismissError,
     agentTurnActive,
     terminalReconnecting,
     terminalRecovery,
+    uncertainNativeEffects,
+    session,
     reconnectSession,
   ]);
-  const pendingContinueAfterReconnectRef = useRef<{
-    terminalId: string;
-    sessionId: string;
-    started: boolean;
-  } | null>(null);
   const handleReconnectTerminal = activeTerminalId
     ? () => {
       // Stopping must settle first; reconnect must never bypass an active recovery gate.
@@ -524,7 +565,22 @@ export function AiWorkspaceController({
   const handleStopAndReconnect = canStopAndReconnect && activeTerminalId
     ? () => {
       if (stoppingForReconnect || controller.composer.phase === 'stopping' || terminalReconnecting) return;
-      setPendingReconnectTerminalId(activeTerminalId);
+      setPendingReconnectTerminal({
+        terminalId: activeTerminalId,
+        sessionId: activeSessionId,
+        reason: 'recovery',
+      });
+      controller.stop();
+    }
+    : undefined;
+  const handleStopAndReconnectDisconnected = canStopAndReconnectDisconnected && activeTerminalId
+    ? () => {
+      if (stoppingForDisconnectedReconnect || controller.composer.phase === 'stopping' || terminalReconnecting) return;
+      setPendingReconnectTerminal({
+        terminalId: activeTerminalId,
+        sessionId: activeSessionId,
+        reason: 'disconnected',
+      });
       controller.stop();
     }
     : undefined;
@@ -1225,7 +1281,13 @@ export function AiWorkspaceController({
               />
             )
           : undefined}
-        {terminalAgentWorkspaceMode && activeTerminalStatus !== 'connected' && !controller.readOnlySession ? <AgentWorkspaceNoTarget /> : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
+        {terminalAgentWorkspaceMode && activeTerminalStatus !== 'connected' && !controller.readOnlySession ? (
+          <AgentWorkspaceNoTarget
+            onStopAndReconnect={canStopAndReconnectDisconnected ? handleStopAndReconnectDisconnected : undefined}
+            stoppingForReconnect={stoppingForDisconnectedReconnect || (canStopAndReconnectDisconnected && controller.composer.phase === 'stopping')}
+            stopAndReconnectDisabled={terminalReconnecting || controller.composer.phase === 'stopping'}
+          />
+        ) : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
         && !(controller.sandboxVisiblePty && !activeSandboxAgentId)
         && !(terminalNeedsRecovery && terminalRecovery)
         && (controller.selectedExecutionSurface === 'boundTerminal' || controller.glibcMismatch || controller.windowsPowerShell7Fallback)
@@ -1260,9 +1322,17 @@ export function AiWorkspaceController({
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
       onContinueInDirect={controller.continueReconnectedInDirect ?? undefined}
       terminalReconnectBusy={controller.terminalReconnectBusy}
+      terminalReconnectDisabled={reconnectActionDisabled}
       onReconnectTerminal={scope === 'terminal' && activeTerminalId
         && (terminalRecovery || controller.agentUnavailableAction === 'reconnect')
         ? handleReconnectTerminal : undefined}
+      onStopAndReconnect={scope === 'terminal' && activeTerminalId
+        && !terminalRecovery
+        && controller.agentUnavailableAction === 'reconnect'
+        && canStopAndReconnectDisconnected
+        ? handleStopAndReconnectDisconnected : undefined}
+      stoppingForReconnect={stoppingForDisconnectedReconnect || (canStopAndReconnectDisconnected && controller.composer.phase === 'stopping')}
+      stopAndReconnectDisabled={terminalReconnecting || controller.composer.phase === 'stopping'}
       historicalContinuationAvailable={controller.historicalContinuationAvailable}
       historicalContinuationBusy={controller.historicalContinuationBusy}
       historicalContinuationError={controller.historicalContinuationError}

@@ -23,6 +23,10 @@ interface HostKeyPromptOptions {
 
 export function openHostKeyPrompt(options: HostKeyPromptOptions): void {
   const { host, port, fingerprint, mismatch, errorSessionId, onTrusted } = options;
+  const previousErrorSessionId = useHostKeyDialogStore.getState().errorSessionId;
+  if (previousErrorSessionId && previousErrorSessionId !== errorSessionId) {
+    processingSessionErrors.delete(previousErrorSessionId);
+  }
   let trusting = false;
   useHostKeyDialogStore.getState().openDialog(
     {

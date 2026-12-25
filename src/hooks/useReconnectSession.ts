@@ -21,6 +21,8 @@ import {
   getMissingKeychainKeyTarget,
   promptForMissingKeychainKey,
 } from '@/lib/connections/keychain-key-prompt';
+import { openHostKeyPrompt, releaseSessionError } from '@/lib/host/host-key-prompt';
+import { useHostKeyDialogStore } from '@/stores/hostKeyDialogStore';
 import { usePortForwardStore } from '@/stores/portForwardStore';
 import { useAppStore } from '@/stores/appStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -94,6 +96,29 @@ function retryableConnectionError(error: unknown): boolean {
   return /connect|network|offline|unreachable|timeout|timed out|reset|refused|broken pipe/i.test(message);
 }
 
+function parseHostKeyError(
+  error: unknown,
+  fallbackHost: string,
+  fallbackPort: number,
+): { host: string; port: number; fingerprint?: string; mismatch: boolean } | null {
+  if (typeof error !== 'object' || error === null || !('type' in error)) return null;
+  const typed = error as { type?: unknown; payload?: Record<string, unknown> };
+  if (typed.type !== 'HostKeyUnknown' && typed.type !== 'HostKeyMismatch') return null;
+  const payload = typed.payload ?? {};
+  const host = typeof payload.host === 'string' && payload.host ? payload.host : fallbackHost;
+  const port = typeof payload.port === 'number' && Number.isFinite(payload.port)
+    ? payload.port
+    : fallbackPort;
+  return {
+    host,
+    port,
+    fingerprint: typeof payload.fingerprint === 'string' && payload.fingerprint
+      ? payload.fingerprint
+      : undefined,
+    mismatch: typed.type === 'HostKeyMismatch',
+  };
+}
+
 function waitForConnectionRetry(delayMs: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
@@ -117,11 +142,11 @@ export function useReconnectSession(): (
   options?: ReconnectSessionOptions,
 ) => Promise<void> {
   const { t } = useI18n();
-  return useCallback(async (
+  return useCallback(async function reconnect(
     sessionId: string,
     automatic = false,
     options?: ReconnectSessionOptions,
-  ): Promise<void> => {
+  ): Promise<void> {
     if (reconnectInFlight.has(sessionId)) {
       logger.info(`Reconnect already in flight for session ${sessionId}, ignoring`);
       return;
@@ -338,6 +363,34 @@ export function useReconnectSession(): (
           if (automatic && attempt + 1 < limit && retryableConnectionError(error)) {
             logger.warn(`Reconnect attempt ${attempt + 1} failed for ${sessionId}`, error);
             continue;
+          }
+          const hostKeyError = parseHostKeyError(error, activeProfile.host, activeProfile.port);
+          if (hostKeyError) {
+            if (isSessionClosing(sessionId) || !useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) {
+              const hostKeyState = useHostKeyDialogStore.getState();
+              if (
+                hostKeyState.dialog.open
+                && hostKeyState.errorSessionId
+                && hostKeyState.dialog.host === hostKeyError.host
+                && hostKeyState.dialog.port === hostKeyError.port
+                && !useTerminalStore.getState().sessions.some((item) => item.sessionId === hostKeyState.errorSessionId)
+              ) {
+                releaseSessionError(hostKeyState.errorSessionId);
+                hostKeyState.closeDialog();
+              }
+              return;
+            }
+            logger.warn(
+              `Host key verification prompt (${hostKeyError.mismatch ? 'HostKeyMismatch' : 'HostKeyUnknown'}) for reconnect session ${sessionId} ${hostKeyError.host}:${hostKeyError.port}`,
+            );
+            updateReconnectStatus('disconnected', t('terminal.notice.pressEnterReconnect'));
+            openHostKeyPrompt({
+              ...hostKeyError,
+              onTrusted: () => {
+                void reconnect(sessionId, false, options);
+              },
+            });
+            return;
           }
           logger.error(`Failed to reconnect session ${sessionId}`, error);
           const message = getToastErrorMessage(error);

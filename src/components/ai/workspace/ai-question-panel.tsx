@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/collapsible';
 import { useI18n } from '@/hooks/useI18n';
 import { AiContentTitle } from './ai-content-title';
+import { AiControlTooltip } from '../ai-control-tooltip';
 import { MarkdownContent } from '../assistant-message-content';
 import { AiToolCopyButton } from './ai-tool-presentation';
 import { AiSubmissionButtonLabel, submissionFeedbackMs } from './ai-submission-button-label';
@@ -71,6 +72,8 @@ export interface AiQuestionPanelProps {
   readonly onRefresh?: (input: AnswerQuestionInput) => Promise<void>;
   readonly onOpenSettings?: () => void;
   readonly onInsertToTerminal?: (code: string) => boolean;
+  readonly actionCompleteDisabled?: boolean;
+  readonly actionCompleteDisabledReason?: string;
 }
 
 const recommendedSuffix = /\s+\(Recommended\)$/i;
@@ -197,6 +200,8 @@ export function AiQuestionPanel({
   onRefresh,
   onOpenSettings,
   onInsertToTerminal,
+  actionCompleteDisabled = false,
+  actionCompleteDisabledReason,
 }: AiQuestionPanelProps): React.ReactNode {
   const { t } = useI18n();
   const userAction = pendingUserAction(question);
@@ -349,11 +354,17 @@ export function AiQuestionPanel({
     });
   };
   const handoffActionsRef = useRef({
-    complete: () => { void submit('completed', question.answers); },
+    complete: () => {
+      if (actionCompleteDisabled) return;
+      void submit('completed', question.answers);
+    },
     openFeedback: openChangePlanFeedback,
   });
   handoffActionsRef.current = {
-    complete: () => { void submit('completed', question.answers); },
+    complete: () => {
+      if (actionCompleteDisabled) return;
+      void submit('completed', question.answers);
+    },
     openFeedback: openChangePlanFeedback,
   };
   useEffect(() => {
@@ -841,10 +852,16 @@ export function AiQuestionPanel({
                   onClick={openChangePlanFeedback}>
                   <SubmitButtonLabel label={t('ai.workspace.question.actionChangePlan')} busy={submitting === 'change_plan'} />
                 </Button>
-                <Button type="button" size="sm" disabled={pending || !onAnswer}
-                  onClick={() => void submit('completed', question.answers)}>
-                  <SubmitButtonLabel label={t('ai.workspace.question.actionComplete')} busy={submitting === 'completed'} />
-                </Button>
+                <AiControlTooltip
+                  enabled={Boolean(actionCompleteDisabled && actionCompleteDisabledReason)}
+                  controlDisabled={actionCompleteDisabled}
+                  label={actionCompleteDisabledReason ?? ''}
+                >
+                  <Button type="button" size="sm" disabled={pending || !onAnswer || actionCompleteDisabled}
+                    onClick={() => void submit('completed', question.answers)}>
+                    <SubmitButtonLabel label={t('ai.workspace.question.actionComplete')} busy={submitting === 'completed'} />
+                  </Button>
+                </AiControlTooltip>
               </> : <>
               <Button
                 className="min-w-[68px] @max-[421px]/ai-workspace:min-w-auto"

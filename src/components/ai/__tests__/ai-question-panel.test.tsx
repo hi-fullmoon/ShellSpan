@@ -819,4 +819,51 @@ describe('Question form', () => {
     fireEvent.keyDown(panel, { key: 'ArrowLeft', altKey: true });
     expect(screen.getAllByText('Which approach?')[0]).toBeVisible();
   });
+
+  it('disables Continue verification when actionCompleteDisabled is set while keeping Cancel and Report issue enabled', async () => {
+    const user = userEvent.setup();
+    const onAnswer = vi.fn(async () => undefined);
+    const manualQuestion: AgentQuestionView = {
+      ...question,
+      questions: [{
+        id: 'manual',
+        question: 'Complete host check',
+        multi_select: false,
+        user_action: {
+          instructions: 'Verify host fingerprint in terminal.',
+          verification_command: 'hostname && id -un',
+        },
+      }],
+      answers: [],
+    };
+
+    render(
+      <AiQuestionPanel
+        question={manualQuestion}
+        onAnswer={onAnswer}
+        actionCompleteDisabled
+        actionCompleteDisabledReason="Terminal is disconnected"
+      />,
+    );
+
+    const completeButton = screen.getByRole('button', { name: 'Continue verification' });
+    expect(completeButton).toBeDisabled();
+    await user.click(completeButton);
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    act(() => {
+      useAgentQuestionStore.getState().handoffControls[manualQuestion.identity.sessionId]?.complete();
+    });
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    const reportButton = screen.getByRole('button', { name: 'Report issue' });
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(reportButton).toBeEnabled();
+    expect(cancelButton).toBeEnabled();
+
+    await user.click(cancelButton);
+    await waitFor(() => {
+      expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ action: 'cancelled' }));
+    });
+  });
 });

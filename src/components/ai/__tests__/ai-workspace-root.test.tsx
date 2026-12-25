@@ -459,6 +459,60 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(onContinueInDirect).toHaveBeenCalledTimes(1);
   });
 
+  it('disables the reconnect action when terminalReconnectDisabled is set and renders Stop & reconnect with stopping feedback', async () => {
+    const user = userEvent.setup();
+    const onReconnect = vi.fn();
+    const onStopAndReconnect = vi.fn();
+    const { rerender } = render(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('waiting')}
+        agentUnavailableAction="reconnect"
+        agentUnavailableReason={t('agent.availability.terminalDisconnected')}
+        terminalReconnectDisabled
+        onReconnectTerminal={onReconnect}
+      />,
+    );
+
+    const disabledReconnect = screen.getByRole('button', { name: t('ai.workspace.status.reconnect') });
+    expect(disabledReconnect).toBeDisabled();
+    await user.click(disabledReconnect);
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('waiting')}
+        agentUnavailableAction="reconnect"
+        agentUnavailableReason={t('agent.availability.terminalDisconnectedActive')}
+        onReconnectTerminal={onReconnect}
+        onStopAndReconnect={onStopAndReconnect}
+      />,
+    );
+
+    const stopAndReconnect = screen.getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') });
+    expect(stopAndReconnect).toBeEnabled();
+    await user.click(stopAndReconnect);
+    expect(onStopAndReconnect).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('waiting')}
+        agentUnavailableAction="reconnect"
+        agentUnavailableReason={t('agent.availability.terminalDisconnectedActive')}
+        onReconnectTerminal={onReconnect}
+        onStopAndReconnect={onStopAndReconnect}
+        stoppingForReconnect
+        stopAndReconnectDisabled
+      />,
+    );
+
+    const stoppingButton = screen.getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') });
+    expect(stoppingButton).toBeDisabled();
+    expect(stoppingButton).toHaveAttribute('aria-busy', 'true');
+  });
+
   it.each([
     ['reconnect', 'Reconnect terminal'],
     ['settings', 'Open AI settings'],

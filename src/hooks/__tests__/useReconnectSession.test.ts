@@ -8,6 +8,8 @@ import { useProfileStore } from '@/stores/profileStore';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { usePortForwardStore } from '@/stores/portForwardStore';
 import { useAppStore } from '@/stores/appStore';
+import { useHostKeyDialogStore } from '@/stores/hostKeyDialogStore';
+import { handleSessionErrorEvent } from '@/lib/host/host-key-prompt';
 import { appendTerminalOutput, getRecentTerminalOutput } from '@/lib/terminal/terminal-output-buffer';
 
 vi.mock('@/lib/ipc/tauri', async (importActual) => ({
@@ -32,6 +34,7 @@ vi.mock('@/lib/ipc/tauri', async (importActual) => ({
     username: 'u',
   }),
   invokeCloseSession: vi.fn().mockResolvedValue(undefined),
+  invokeTrustHost: vi.fn().mockResolvedValue(undefined),
   invokeRetrieveProfilePassword: vi.fn().mockResolvedValue(undefined),
   invokeRetrieveProfileSecret: vi.fn().mockResolvedValue(undefined),
   invokeMarkSessionReady: vi.fn().mockResolvedValue(undefined),
@@ -93,6 +96,7 @@ describe('useReconnectSession', () => {
     useProfileStore.setState(initialProfile, true);
     usePortForwardStore.setState(initialPortForward, true);
     useAppStore.setState(initialApp, true);
+    useHostKeyDialogStore.getState().closeDialog();
     terminalRegistry.disposeAll();
     vi.mocked(promptForMissingPassword).mockReset();
     vi.mocked(promptForMissingPassword).mockImplementation((profile) =>
@@ -108,6 +112,7 @@ describe('useReconnectSession', () => {
 
   afterEach(() => {
     terminalRegistry.disposeAll();
+    useHostKeyDialogStore.getState().closeDialog();
     useTerminalStore.setState(initialTerminal, true);
     useProfileStore.setState(initialProfile, true);
     usePortForwardStore.setState(initialPortForward, true);
@@ -675,5 +680,98 @@ describe('useReconnectSession', () => {
 
     expect(invokeCloseSession).toHaveBeenCalledWith('s-resurrected');
     expect(useTerminalStore.getState().sessions).toHaveLength(0);
+  });
+
+  it('opens HostKeyDialog on HostKeyUnknown during reconnect without writing error status and reconnects the real session after trusting', async () => {
+    const profile = {
+      id: 'p1',
+      name: 'Prod',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      authMethod: 'password' as const,
+      password: 'secret',
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    useProfileStore.setState({ profiles: [profile] });
+    useTerminalStore.getState().addSession(
+      { sessionId: 's1', title: 'Prod', host: '175.178.66.45', port: 22, username: 'root' },
+      'p1',
+    );
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 's1' ? { ...session, status: 'disconnected' } : session
+      )),
+    }));
+
+    const { invokeCreateSession, invokeTrustHost } = await import('@/lib/ipc/tauri');
+    const staleEventReconnect = vi.fn(async () => undefined);
+    vi.mocked(invokeCreateSession)
+      .mockImplementationOnce(async () => {
+        // Simulate backend emitting ssh-session-error with the ephemeral failed session ID first.
+        handleSessionErrorEvent(
+          {
+            type: 'HostKeyUnknown',
+            payload: {
+              sessionId: 'ephemeral-failed-id',
+              host: '175.178.66.45',
+              port: 22,
+              fingerprint: 'ECDSA SHA256:abc123',
+            },
+          },
+          staleEventReconnect,
+        );
+        throw {
+          type: 'HostKeyUnknown',
+          payload: {
+            host: '175.178.66.45',
+            port: 22,
+            fingerprint: 'ECDSA SHA256:abc123',
+          },
+        };
+      })
+      .mockResolvedValueOnce({
+        sessionId: 's2',
+        title: 'Prod',
+        host: '175.178.66.45',
+        port: 22,
+        username: 'root',
+      });
+
+    const { result } = renderHook(() => useReconnectSession());
+    await act(async () => {
+      await result.current('s1');
+    });
+
+    // Must stay cleanly disconnected instead of entering error state with a truncated colon message.
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      sessionId: 's1',
+      status: 'disconnected',
+    });
+    const dialog = useHostKeyDialogStore.getState().dialog;
+    expect(dialog).toMatchObject({
+      open: true,
+      host: '175.178.66.45',
+      port: 22,
+      fingerprint: 'ECDSA SHA256:abc123',
+      mismatch: false,
+    });
+    expect(useHostKeyDialogStore.getState().errorSessionId).toBeNull();
+
+    // Trusting must invoke trust_host and reconnect the existing s1 tab (not the stale ephemeral ID).
+    await act(async () => {
+      await dialog.onTrust();
+    });
+
+    expect(invokeTrustHost).toHaveBeenCalledWith('175.178.66.45', 22, 'ECDSA SHA256:abc123');
+    expect(staleEventReconnect).not.toHaveBeenCalled();
+    expect(useHostKeyDialogStore.getState().dialog.open).toBe(false);
+    await vi.waitFor(() => {
+      expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+        sessionId: 's2',
+        replacesSessionId: 's1',
+      });
+    });
   });
 });

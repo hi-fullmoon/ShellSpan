@@ -104,6 +104,8 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly announcement?: string | null;
   readonly pendingApproval?: AiPendingApproval | null;
   readonly pendingQuestion?: import('@/types/agent-question').AgentQuestionView | null;
+  readonly questionActionCompleteDisabled?: boolean;
+  readonly questionActionCompleteDisabledReason?: string;
   readonly pendingSkillProposal?: import('@/types/agent-skill').AgentSkillProposalView | null;
   readonly onResolveSkillProposal?: (input: import('@/types/agent-skill').ResolveSkillProposalInput) => Promise<void>;
   readonly onInspectSkillTarget?: (input: import('@/types/agent-skill').InspectSkillTargetInput) => Promise<import('@/types/agent-skill').SkillTargetInspection>;
@@ -189,6 +191,8 @@ export function AiComposerSeat({
   announcement,
   pendingApproval,
   pendingQuestion,
+  questionActionCompleteDisabled = false,
+  questionActionCompleteDisabledReason,
   pendingSkillProposal,
   onResolveSkillProposal,
   onInspectSkillTarget,
@@ -668,6 +672,8 @@ export function AiComposerSeat({
           onRefresh={onRefreshQuestionAnswer}
           onOpenSettings={onOpenModel}
           onInsertToTerminal={handoffTerminalId ? handleInsertHandoffCommand : undefined}
+          actionCompleteDisabled={questionActionCompleteDisabled}
+          actionCompleteDisabledReason={questionActionCompleteDisabledReason}
         />
         {mode === 'agent' && (
           <AiSkillProposalSeat

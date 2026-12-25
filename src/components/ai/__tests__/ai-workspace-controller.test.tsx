@@ -23,6 +23,7 @@ import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import * as connectSessionModule from '@/hooks/useConnectSession';
+import * as reconnectSessionModule from '@/hooks/useReconnectSession';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
 import { appendTerminalOutput, clearTerminalOutput } from '@/lib/terminal/terminal-output-buffer';
 import type { ResolvedModel } from '@/lib/ai/provider-contract';
@@ -4420,5 +4421,162 @@ describe('Queue mutation controller', () => {
       connectSpy.mockRestore();
       useProfileStore.setState({ profiles: [] });
     }
+  });
+
+  it('offers Stop & reconnect when the terminal is disconnected during a waiting Agent turn and reconnects after stop settles', async () => {
+    const user = userEvent.setup();
+    connectedTerminal();
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 'terminal-1'
+          ? { ...session, status: 'error', statusMessage: 'disconnected' }
+          : session
+      )),
+    }));
+    const base = runningAgentView();
+    const waitingView: AiSessionView = {
+      ...base,
+      status: 'waiting',
+      summary: { ...base.summary, status: 'waiting' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'waiting',
+          header: { ...base.snapshot.value.header, executionSurface: 'direct' },
+        },
+      },
+    };
+    const cancelledView: AiSessionView = {
+      ...waitingView,
+      status: 'cancelled',
+      summary: { ...waitingView.summary, status: 'cancelled' },
+      snapshot: {
+        kind: 'agent',
+        value: { ...waitingView.snapshot.value, status: 'cancelled' },
+      },
+    };
+    let publish: ((view: AiSessionView) => void) | undefined;
+    const stop = vi.fn()
+      .mockRejectedValueOnce(new Error('stop failed'))
+      .mockResolvedValueOnce(undefined);
+    const reconnectSession = vi.fn(async () => undefined);
+    const reconnectSpy = vi.spyOn(reconnectSessionModule, 'useReconnectSession')
+      .mockReturnValue(reconnectSession);
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [waitingView.summary] })),
+      open: vi.fn(async () => waitingView),
+      subscribe: vi.fn((_id, listener) => {
+        publish = listener;
+        return () => undefined;
+      }),
+      stop,
+    });
+
+    try {
+      render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+      const notice = await screen.findByRole('status', { name: t('agent.availability.title') });
+      expect(notice).toHaveTextContent(t('agent.availability.terminalDisconnectedActive'));
+      expect(notice).not.toHaveTextContent(t('agent.availability.terminalDisconnected'));
+      expect(notice.className).toContain('text-app-warning');
+      expect(within(notice).queryByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeNull();
+
+      // First click fails to stop: button must recover from Stopping… so the user can retry.
+      const stopAndReconnect = within(notice).getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') });
+      expect(stopAndReconnect).toBeEnabled();
+      await user.click(stopAndReconnect);
+      expect(stop).toHaveBeenCalledWith(waitingView.summary.id);
+      expect(reconnectSession).not.toHaveBeenCalled();
+
+      await waitFor(() => {
+        expect(within(notice).getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') })).toBeEnabled();
+      });
+
+      // Second click stops and shows disabled busy feedback until the turn settles, then reconnects.
+      await user.click(within(notice).getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') }));
+      expect(within(notice).getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') })).toBeDisabled();
+      expect(reconnectSession).not.toHaveBeenCalled();
+
+      act(() => publish?.(cancelledView));
+      await waitFor(() => {
+        expect(reconnectSession).toHaveBeenCalledWith('terminal-1');
+      });
+    } finally {
+      reconnectSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['boundTerminal', true],
+    ['direct', false],
+  ] as const)('gates Continue verification on a disconnected %s terminal while keeping Cancel and Stop & reconnect available', async (surface, expectCompleteDisabled) => {
+    connectedTerminal();
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 'terminal-1'
+          ? { ...session, status: 'disconnected' }
+          : session
+      )),
+    }));
+    const base = runningAgentView();
+    const pendingQuestion = {
+      identity: {
+        sessionId: base.summary.id,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        requestId: 'req-1',
+        callId: 'call-1',
+        questionRequestId: 'q-1',
+      },
+      questions: [{
+        id: 'manual',
+        question: 'Complete host verification',
+        multi_select: false,
+        user_action: {
+          instructions: 'Check the host key fingerprint.',
+          verification_command: 'hostname && id -un',
+        },
+      }],
+      status: 'pending' as const,
+      answers: [],
+      firstSeq: 1,
+      lastSeq: 2,
+      timestamp: '2026-12-25T07:00:00Z',
+    };
+    const waitingView: AiSessionView = {
+      ...base,
+      status: 'waiting',
+      statusReason: 'waitingForUserAction',
+      pendingQuestion,
+      summary: { ...base.summary, status: 'waiting' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'waiting',
+          header: { ...base.snapshot.value.header, executionSurface: surface },
+        },
+      },
+    };
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [waitingView.summary] })),
+      open: vi.fn(async () => waitingView),
+    });
+
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    const notice = await screen.findByRole('status', { name: t('agent.availability.title') });
+    expect(notice).toHaveTextContent(t('agent.availability.terminalDisconnectedActive'));
+    expect(within(notice).getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') })).toBeEnabled();
+
+    const completeButton = await screen.findByRole('button', { name: t('ai.workspace.question.actionComplete') });
+    if (expectCompleteDisabled) {
+      expect(completeButton).toBeDisabled();
+    } else {
+      expect(completeButton).toBeEnabled();
+    }
+    expect(screen.getByRole('button', { name: t('ai.workspace.question.actionCancel') })).toBeEnabled();
+    expect(screen.getByRole('button', { name: t('ai.workspace.question.actionChangePlan') })).toBeEnabled();
   });
 });

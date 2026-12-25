@@ -1999,9 +1999,33 @@ export function useAiSessionController({
       return { reason, action, tone: 'warning' };
     })()
     : null;
-  const terminalUnavailable: { readonly reason: string; readonly action: AiAvailabilityAction } | null =
+  const activeTurnOnDisconnectedTerminal = Boolean(
+    activeTerminal
+    && terminalUnavailableReason
+    && !readOnlySession
+    && !isSubagent
+    && visibleView
+    && composer.sessionId
+    && (
+      visibleView.status === 'running'
+      || visibleView.status === 'waiting'
+      || composer.phase === 'submitting'
+      || composer.phase === 'stopping'
+    ),
+  );
+  const terminalUnavailable: {
+    readonly reason: string;
+    readonly action: AiAvailabilityAction;
+    readonly tone?: AiAvailabilityTone;
+  } | null =
     terminalUnavailableReason
-      ? { reason: terminalUnavailableReason, action: activeTerminal ? 'reconnect' : 'none' }
+      ? {
+        reason: activeTurnOnDisconnectedTerminal
+          ? t('agent.availability.terminalDisconnectedActive')
+          : terminalUnavailableReason,
+        action: activeTerminal ? 'reconnect' : 'none',
+        ...(activeTurnOnDisconnectedTerminal ? { tone: 'warning' as const } : {}),
+      }
       : null;
   const agentUnavailable: {
     readonly reason: string | null;

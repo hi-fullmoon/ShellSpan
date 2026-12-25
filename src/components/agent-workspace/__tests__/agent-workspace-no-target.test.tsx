@@ -172,4 +172,42 @@ describe('AgentWorkspaceNoTarget', () => {
     useTerminalStore.getState().setStatus('s-other', { sessionId: 's-other', status: 'connected' });
     expect(useAgentWorkspaceStore.getState().targetSessionId).toBe('closed-s1');
   });
+
+  it('shows warning Stop & reconnect instead of direct reconnect when an Agent turn is active on a disconnected target', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's1',
+      title: 'old-host',
+      host: '10.0.0.1',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().setStatus('s1', { sessionId: 's1', status: 'disconnected' });
+    useAgentWorkspaceStore.setState({ enabled: true, targetSessionId: 's1' });
+
+    const onStopAndReconnect = vi.fn();
+    const { rerender } = render(
+      <AgentWorkspaceNoTarget onStopAndReconnect={onStopAndReconnect} />,
+    );
+
+    const notice = screen.getByRole('status');
+    expect(notice).toHaveTextContent(t('agent.availability.terminalDisconnectedActive'));
+    expect(notice.className).toContain('text-app-warning');
+    expect(screen.queryByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeNull();
+
+    const stopButton = screen.getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') });
+    fireEvent.click(stopButton);
+    expect(onStopAndReconnect).toHaveBeenCalledTimes(1);
+    expect(reconnectSessionMock).not.toHaveBeenCalled();
+
+    rerender(
+      <AgentWorkspaceNoTarget
+        onStopAndReconnect={onStopAndReconnect}
+        stoppingForReconnect
+        stopAndReconnectDisabled
+      />,
+    );
+    const stoppingButton = screen.getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') });
+    expect(stoppingButton).toBeDisabled();
+    expect(stoppingButton).toHaveAttribute('aria-busy', 'true');
+  });
 });

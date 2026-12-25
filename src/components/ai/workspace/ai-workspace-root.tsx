@@ -325,7 +325,11 @@ export interface AiWorkspaceRootProps {
   readonly onContinueOnReconnectedTerminal?: () => void;
   readonly onContinueInDirect?: () => void;
   readonly terminalReconnectBusy?: boolean;
+  readonly terminalReconnectDisabled?: boolean;
   readonly onReconnectTerminal?: () => void;
+  readonly onStopAndReconnect?: () => void;
+  readonly stoppingForReconnect?: boolean;
+  readonly stopAndReconnectDisabled?: boolean;
   readonly historicalContinuationAvailable?: boolean;
   readonly historicalContinuationBusy?: boolean;
   readonly historicalContinuationError?: string | null;
@@ -457,7 +461,11 @@ export function AiWorkspaceRoot({
   onContinueOnReconnectedTerminal,
   onContinueInDirect,
   terminalReconnectBusy = false,
+  terminalReconnectDisabled = false,
   onReconnectTerminal,
+  onStopAndReconnect,
+  stoppingForReconnect = false,
+  stopAndReconnectDisabled = false,
   historicalContinuationAvailable = false,
   historicalContinuationBusy = false,
   historicalContinuationError = null,
@@ -974,7 +982,7 @@ export function AiWorkspaceRoot({
   // Update the icon inset and text padding in the same render as the action.
   const resolvedAvailabilityAction = agentUnavailableAction ?? (
     terminalConflict ? 'none'
-      : onReconnectTerminal ? 'reconnect'
+      : (onStopAndReconnect || onReconnectTerminal) ? 'reconnect'
         : onContinueInDirect ? 'continueInDirect'
           : onContinueOnReconnectedTerminal ? 'continue'
             : !readOnlySession && canStartAgent && onOpenModel ? 'openSettings'
@@ -989,27 +997,46 @@ export function AiWorkspaceRoot({
     : t('ai.workspace.sessions.previousTerminalReadOnly'));
   const hasDualAvailabilityActions = resolvedAvailabilityAction === 'reconnect'
     && Boolean(onReconnectTerminal && onContinueInDirect);
-  const availabilityAction = resolvedAvailabilityAction === 'reconnect' && onReconnectTerminal
-    ? onContinueInDirect
+  const availabilityAction = resolvedAvailabilityAction === 'reconnect' && (onStopAndReconnect || onReconnectTerminal)
+    ? onStopAndReconnect && !onContinueInDirect
       ? (
-        <span className="mt-0.5 flex basis-full flex-wrap items-center gap-3">
-          <AiNoticeAction disabled={terminalReconnecting} onClick={onReconnectTerminal}>
-            {t('ai.workspace.status.reconnect')}
-          </AiNoticeAction>
-          <AiNoticeAction
-            className="text-muted-foreground hover:text-foreground"
-            disabled={terminalReconnecting}
-            onClick={onContinueInDirect}
-          >
-            {t('ai.workspace.continueInDirect')}
-          </AiNoticeAction>
-        </span>
-      )
-      : (
-        <AiNoticeAction disabled={terminalReconnecting} onClick={onReconnectTerminal}>
-          {t('ai.workspace.status.reconnect')}
+        <AiNoticeAction
+          disabled={Boolean(stoppingForReconnect || stopAndReconnectDisabled)}
+          aria-busy={stoppingForReconnect || undefined}
+          onClick={onStopAndReconnect}
+        >
+          <StableContent
+            className="justify-items-end"
+            active={stoppingForReconnect ? 1 : 0}
+            variants={[
+              t('ai.workspace.status.stopAndReconnect'),
+              t('ai.workspace.terminalRecovery.stopping'),
+            ]}
+          />
         </AiNoticeAction>
       )
+      : onContinueInDirect && onReconnectTerminal
+        ? (
+          <span className="mt-0.5 flex basis-full flex-wrap items-center gap-3">
+            <AiNoticeAction disabled={terminalReconnecting || terminalReconnectDisabled} onClick={onReconnectTerminal}>
+              {t('ai.workspace.status.reconnect')}
+            </AiNoticeAction>
+            <AiNoticeAction
+              className="text-muted-foreground hover:text-foreground"
+              disabled={terminalReconnecting}
+              onClick={onContinueInDirect}
+            >
+              {t('ai.workspace.continueInDirect')}
+            </AiNoticeAction>
+          </span>
+        )
+        : onReconnectTerminal
+          ? (
+            <AiNoticeAction disabled={terminalReconnecting || terminalReconnectDisabled} onClick={onReconnectTerminal}>
+              {t('ai.workspace.status.reconnect')}
+            </AiNoticeAction>
+          )
+          : null
     : resolvedAvailabilityAction === 'continueInDirect' && onContinueInDirect
       ? <AiNoticeAction onClick={onContinueInDirect}>{t('ai.workspace.continueInDirect')}</AiNoticeAction>
       : resolvedAvailabilityAction === 'continue' && onContinueOnReconnectedTerminal
@@ -1679,6 +1706,15 @@ export function AiWorkspaceRoot({
           announcement={announcement}
           pendingApproval={canResolveApproval ? view.pendingApproval : undefined}
           pendingQuestion={readOnlySession ? undefined : view?.pendingQuestion}
+          questionActionCompleteDisabled={Boolean(
+            scope === 'terminal'
+            && !terminalConnected
+            && view?.snapshot.kind === 'agent'
+            && view.snapshot.value.header.executionSurface === 'boundTerminal'
+            && activeBlockingQuestion
+            && pendingUserAction(activeBlockingQuestion),
+          )}
+          questionActionCompleteDisabledReason={t('ai.workspace.question.actionCompleteTerminalDisconnected')}
           onAnswerQuestion={readOnlySession ? undefined : onAnswerQuestion}
           onRefreshQuestionAnswer={onRefreshQuestionAnswer}
           pendingSkillProposal={readOnlySession ? undefined : view?.pendingSkillProposal}
