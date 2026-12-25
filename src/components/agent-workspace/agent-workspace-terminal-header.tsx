@@ -84,6 +84,8 @@ type RenderedRightPaneTab =
   | { readonly key: string; readonly kind: 'terminal'; readonly session: TerminalSession; readonly active: boolean }
   | { readonly key: 'terminal:empty'; readonly kind: 'terminal-empty'; readonly active: boolean };
 
+const TAB_FADE_SAFE_INSET_PX = 24;
+
 export interface AgentWorkspaceTerminalHeaderProps {
   readonly changesSummary?: TurnFileChangesSummary | null;
 }
@@ -94,11 +96,13 @@ export function AgentWorkspaceTerminalHeader({
   const { t } = useI18n();
   const reconnectSession = useReconnectSession();
   const enabled = useAgentWorkspaceStore((state) => state.enabled);
+  const terminalOpen = useAgentWorkspaceStore((state) => state.terminalOpen);
   const rightPaneMaximized = useAgentWorkspaceStore((state) => state.rightPaneMaximized);
   const rightPaneTab = useAgentWorkspaceStore((state) => state.rightPaneTab);
   const companionTabs = useAgentWorkspaceStore((state) => state.companionTabs);
   const activeCompanionTabId = useAgentWorkspaceStore((state) => state.activeCompanionTabId);
   const rightPaneTabOrder = useAgentWorkspaceStore((state) => state.rightPaneTabOrder);
+  const rightPaneTabRevealNonce = useAgentWorkspaceStore((state) => state.rightPaneTabRevealNonce);
   const activateCompanionTab = useAgentWorkspaceStore((state) => state.activateCompanionTab);
   const closeCompanionTab = useAgentWorkspaceStore((state) => state.closeCompanionTab);
   const pinFileTab = useAgentWorkspaceStore((state) => state.pinFileTab);
@@ -202,6 +206,11 @@ export function AgentWorkspaceTerminalHeader({
     () => tabs.find((item) => item.active)?.key ?? null,
     [tabs],
   );
+  const tabOrderKey = useMemo(
+    () => tabs.map((item) => item.key).join('\0'),
+    [tabs],
+  );
+  const hasTabOverflow = tabOverflow.left || tabOverflow.right;
 
   const syncTabOverflow = useCallback((): void => {
     const container = scrollRef.current;
@@ -219,25 +228,60 @@ export function AgentWorkspaceTerminalHeader({
   const scrollActiveTabIntoView = useCallback((): void => {
     if (!activeTabKey) return;
     const container = scrollRef.current;
-    const tabEl = tabRefs.current.get(activeTabKey);
-    if (!container || !tabEl) return;
+    const tabButton = tabRefs.current.get(activeTabKey);
+    if (!container || !tabButton) return;
+    const tabEl = tabButton.closest<HTMLElement>('[data-slot="agent-workspace-right-tab-item"]') ?? tabButton;
     const containerRect = container.getBoundingClientRect();
     const tabRect = tabEl.getBoundingClientRect();
-    if (containerRect.width <= 0) return;
-    if (tabRect.left < containerRect.left) {
-      container.scrollLeft -= containerRect.left - tabRect.left + 4;
-    } else if (tabRect.right > containerRect.right) {
-      container.scrollLeft += tabRect.right - containerRect.right + 4;
+    if (containerRect.width <= 0 || tabRect.width <= 0) return;
+
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    if (maxScroll <= 1) {
+      if (container.scrollLeft !== 0) {
+        container.scrollLeft = 0;
+      }
+      syncTabOverflow();
+      return;
+    }
+
+    let nextScrollLeft = container.scrollLeft;
+    if (tabRect.width >= containerRect.width) {
+      nextScrollLeft += tabRect.left - containerRect.left;
+    } else {
+      const safeInset = Math.min(
+        TAB_FADE_SAFE_INSET_PX,
+        Math.max(0, Math.floor((containerRect.width - tabRect.width) / 2)),
+      );
+      if (tabRect.left < containerRect.left + safeInset) {
+        nextScrollLeft -= (containerRect.left + safeInset) - tabRect.left;
+      } else if (tabRect.right > containerRect.right - safeInset) {
+        nextScrollLeft += tabRect.right - (containerRect.right - safeInset);
+      }
+    }
+
+    const clampedScrollLeft = Math.max(0, Math.min(maxScroll, nextScrollLeft));
+    if (Math.abs(clampedScrollLeft - container.scrollLeft) > 0.5) {
+      container.scrollLeft = clampedScrollLeft;
     }
     syncTabOverflow();
   }, [activeTabKey, syncTabOverflow]);
 
   useEffect(() => {
+    if (!enabled) return;
     scrollActiveTabIntoView();
     syncTabOverflow();
-  }, [scrollActiveTabIntoView, syncTabOverflow, tabs.length]);
+  }, [
+    enabled,
+    terminalOpen,
+    hasTabOverflow,
+    rightPaneTabRevealNonce,
+    tabOrderKey,
+    scrollActiveTabIntoView,
+    syncTabOverflow,
+  ]);
 
   useEffect(() => {
+    if (!enabled) return;
     const container = scrollRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
@@ -246,7 +290,7 @@ export function AgentWorkspaceTerminalHeader({
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [scrollActiveTabIntoView, syncTabOverflow]);
+  }, [enabled, scrollActiveTabIntoView, syncTabOverflow]);
 
   const selectRenderedTab = useCallback((item: RenderedRightPaneTab, focus = false): void => {
     if (item.kind === 'changes' || item.kind === 'file' || item.kind === 'launcher') {
@@ -333,8 +377,6 @@ export function AgentWorkspaceTerminalHeader({
     document.addEventListener('shellspan:close-agent-workspace-file-tab', handleShortcutCloseFileTab);
     return () => document.removeEventListener('shellspan:close-agent-workspace-file-tab', handleShortcutCloseFileTab);
   }, [enabled, handleCloseRenderedTab, tabs]);
-
-  const hasTabOverflow = tabOverflow.left || tabOverflow.right;
 
   useEffect(() => {
     if (!hasTabOverflow && overflowMenuOpen) {
@@ -766,6 +808,11 @@ export function AgentWorkspaceTerminalHeader({
                         key={item.key}
                         value={item.key}
                         closeOnClick
+                        onClick={() => {
+                          if (item.key === activeTabKey) {
+                            scrollActiveTabIntoView();
+                          }
+                        }}
                         className="py-1.5 pr-8 pl-2 text-xs leading-4"
                       >
                         <span className="min-w-0 truncate">{itemLabel}</span>

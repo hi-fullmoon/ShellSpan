@@ -1902,12 +1902,14 @@ export function AgentWorkspaceSidebar({
     const agentWorkspace = useAgentWorkspaceStore.getState();
     if (activeLane === 'terminal' && summary.id === activeTerminalSessionId && agentWorkspaceTargetId === terminalId) {
       if (agentWorkspace.rightPaneMaximized) agentWorkspace.setRightPaneMaximized(false);
+      if (terminalId) agentWorkspace.activateTerminalTab(terminalId);
       return;
     }
     if (!agentWorkspace.enabled || agentWorkspace.activeLane !== 'terminal' || agentWorkspace.targetSessionId !== terminalId) {
       agentWorkspace.enterForTerminal(terminalId, summary.id);
-    } else if (agentWorkspace.rightPaneMaximized) {
-      agentWorkspace.setRightPaneMaximized(false);
+    } else {
+      if (agentWorkspace.rightPaneMaximized) agentWorkspace.setRightPaneMaximized(false);
+      if (terminalId) agentWorkspace.activateTerminalTab(terminalId);
     }
     terminalBridge?.openSession(summary);
   };
@@ -3058,6 +3060,9 @@ export function AgentWorkspaceSidebar({
                                   toggleFilteredGroupCollapse(group.key);
                                 } else {
                                   toggleTerminalCollapsed(group.key);
+                                }
+                                if (terminalId) {
+                                  handleOpenTerminalInPane(terminalId);
                                 }
                               }}
                               onNewSession={terminalId ? () => handleNewTerminalSession(terminalId) : undefined}

@@ -2166,4 +2166,83 @@ describe('AgentWorkspaceSidebar', () => {
       cafSpy.mockRestore();
     }
   });
+
+  it('clicking a live terminal or its active session in the left sidebar reveals its tab in the right pane', async () => {
+    const user = userEvent.setup();
+    useTerminalStore.setState({
+      sessions: [
+        {
+          sessionId: 'term-ssh-1',
+          title: '175.178.66.45',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          status: 'connected',
+        } as never,
+        {
+          sessionId: 'term-local-zsh',
+          title: 'zsh',
+          host: 'local',
+          port: 0,
+          username: 'user',
+          status: 'connected',
+        } as never,
+      ],
+      activeSessionId: 'term-ssh-1',
+    });
+    const zshSession = makeSummary({
+      id: 'term-sess-zsh',
+      title: 'Inspect local repo',
+      scopeKey: 'terminal-login:local',
+      targetId: 'terminal-term-local-zsh',
+      targetLabel: 'zsh',
+    });
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'changes',
+      rightPaneTabRevealNonce: 0,
+      targetSessionId: null,
+    });
+
+    const projectBridge = makeBridge({ sessions: [] });
+    const terminalBridge = makeBridge({
+      sessions: [zshSession],
+      activeSessionId: 'term-sess-zsh',
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar projectBridge={projectBridge} terminalBridge={terminalBridge} />
+      </TooltipProvider>,
+    );
+
+    // Clicking zsh in the left sidebar switches the right pane to the zsh tab and bumps reveal nonce
+    // without switching away from the active project lane.
+    await user.click(screen.getByRole('button', { name: 'zsh' }));
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+    expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
+    expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
+    expect(useTerminalStore.getState().activeSessionId).toBe('term-local-zsh');
+    const nonceAfterFirstClick = useAgentWorkspaceStore.getState().rightPaneTabRevealNonce;
+    expect(nonceAfterFirstClick).toBeGreaterThan(0);
+
+    // Clicking zsh again while it is already active still bumps reveal nonce to bring a scrolled tab back into view.
+    await user.click(screen.getByRole('button', { name: 'zsh' }));
+    expect(useAgentWorkspaceStore.getState().rightPaneTabRevealNonce).toBeGreaterThan(nonceAfterFirstClick);
+
+    // Clicking an already-active terminal session row also reveals its live terminal tab in the right pane.
+    useAgentWorkspaceStore.setState({
+      activeLane: 'terminal',
+      targetSessionId: 'term-local-zsh',
+      rightPaneTab: 'changes',
+    });
+    const nonceBeforeSessionClick = useAgentWorkspaceStore.getState().rightPaneTabRevealNonce;
+    await user.click(screen.getByText('Inspect local repo').closest('button')!);
+    expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
+    expect(useTerminalStore.getState().activeSessionId).toBe('term-local-zsh');
+    expect(useAgentWorkspaceStore.getState().rightPaneTabRevealNonce).toBeGreaterThan(nonceBeforeSessionClick);
+  });
 });

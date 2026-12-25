@@ -267,6 +267,7 @@ export interface AgentWorkspaceState {
   companionTabs: readonly AgentWorkspaceCompanionTab[];
   activeCompanionTabId: string | null;
   rightPaneTabOrder: readonly string[];
+  rightPaneTabRevealNonce: number;
   recentFilePaths: readonly string[];
   changesTarget: AgentWorkspaceChangesTarget | null;
   targetSessionId: string | null;
@@ -340,6 +341,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
   companionTabs: [{ id: AGENT_WORKSPACE_CHANGES_TAB_ID, kind: 'changes' }],
   activeCompanionTabId: AGENT_WORKSPACE_CHANGES_TAB_ID,
   rightPaneTabOrder: [AGENT_WORKSPACE_CHANGES_TAB_ID],
+  rightPaneTabRevealNonce: 0,
   recentFilePaths: [],
   changesTarget: null,
   targetSessionId: null,
@@ -521,7 +523,9 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         && state.targetSessionId === nextTarget
         && state.conversationSessionId === nextConversation
       ) {
-        return state;
+        return requested
+          ? { rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1 }
+          : state;
       }
       return {
         enabled: true,
@@ -534,6 +538,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         rightPaneTab: nextRightPaneTab,
         activeCompanionTabId: nextActiveCompanionTabId,
         rightPaneTabByLane: nextRightPaneTabByLane,
+        ...(!explicitOffline ? { rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1 } : {}),
         targetSessionId: nextTarget,
         ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
       };
@@ -690,6 +695,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
           ...state.rightPaneTabByLane,
           [state.activeLane]: 'launcher',
         },
+        rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       };
     }
     if (tab === 'changes') {
@@ -703,6 +709,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
           ...state.rightPaneTabByLane,
           [state.activeLane]: 'changes',
         },
+        rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       };
     }
     if (tab === 'file') {
@@ -716,6 +723,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
           ...state.rightPaneTabByLane,
           [state.activeLane]: 'file',
         },
+        rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       };
     }
     return {
@@ -724,6 +732,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         ...state.rightPaneTabByLane,
         [state.activeLane]: 'terminal',
       },
+      rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
     };
   }),
 
@@ -743,6 +752,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         ...state.rightPaneTabByLane,
         [state.activeLane]: 'launcher',
       },
+      rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
     };
   }),
 
@@ -827,6 +837,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
           ...state.rightPaneTabByLane,
           [state.activeLane]: 'file',
         },
+        rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       };
     });
   },
@@ -862,6 +873,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         ...state.rightPaneTabByLane,
         [state.activeLane]: target.kind,
       },
+      rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
     };
   }),
 
@@ -1114,6 +1126,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
           ...state.rightPaneTabByLane,
           [state.activeLane]: 'terminal',
         },
+        rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       };
     });
   },
@@ -1137,6 +1150,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         ...state.rightPaneTabByLane,
         [state.activeLane]: 'changes',
       },
+      rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       changesTarget: {
         sessionId: target?.sessionId !== undefined ? target.sessionId : state.conversationSessionId,
         turnKey: target?.turnKey ?? null,
@@ -1164,6 +1178,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
       terminalOpenByLane: { ...prev.terminalOpenByLane, terminal: true },
       rightPaneTab: 'terminal',
       rightPaneTabByLane: { ...prev.rightPaneTabByLane, terminal: 'terminal' },
+      rightPaneTabRevealNonce: prev.rightPaneTabRevealNonce + 1,
     }));
     useTerminalStore.getState().setActiveSession(sessionId);
     return true;

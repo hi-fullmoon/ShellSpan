@@ -29,6 +29,7 @@ afterEach(() => {
     companionTabs: [{ id: AGENT_WORKSPACE_CHANGES_TAB_ID, kind: 'changes' }],
     activeCompanionTabId: AGENT_WORKSPACE_CHANGES_TAB_ID,
     rightPaneTabOrder: [AGENT_WORKSPACE_CHANGES_TAB_ID],
+    rightPaneTabRevealNonce: 0,
     recentFilePaths: [],
     changesTarget: null,
     targetSessionId: null,
@@ -653,5 +654,147 @@ describe('AgentWorkspaceTerminalHeader', () => {
     window.dispatchEvent(unloadEvent);
     expect(unloadEvent.defaultPrevented).toBe(true);
     useCodeEditorDocumentStore.getState().resetAll();
+  });
+
+  it('scrolls clipped or fade-obscured active right-pane tabs into view when re-activated, enabled later, or clicked in the overflow menu', async () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's1',
+      title: '175.178.66.45',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().addSession({
+      sessionId: 's2',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'user',
+    });
+    useTerminalStore.getState().setStatus('s1', { sessionId: 's1', status: 'disconnected' });
+    useTerminalStore.getState().setStatus('s2', { sessionId: 's2', status: 'connected' });
+    useTerminalStore.getState().setActiveSession('s2');
+    useAgentWorkspaceStore.setState({
+      enabled: false,
+      hasOpened: true,
+      activeLane: 'terminal',
+      terminalOpen: true,
+      rightPaneTab: 'terminal',
+      rightPaneTabOrder: [AGENT_WORKSPACE_CHANGES_TAB_ID, 'terminal:s1', 'terminal:s2'],
+      rightPaneTabRevealNonce: 0,
+    });
+
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const observed: Element[] = [];
+    class MockResizeObserver {
+      observe(target: Element): void {
+        observed.push(target);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      render(
+        <TooltipProvider>
+          <AgentWorkspaceTerminalHeader />
+        </TooltipProvider>,
+      );
+
+      // Starting disabled mounts no header yet; enabling later must attach ResizeObserver.
+      expect(observed).toHaveLength(0);
+      act(() => {
+        useAgentWorkspaceStore.setState({ enabled: true });
+      });
+
+      const tablist = document.querySelector<HTMLElement>('[data-slot="agent-workspace-right-tabs"]')!;
+      const tabsWrap = document.querySelector<HTMLElement>('[data-slot="agent-workspace-right-tabs-wrap"]')!;
+      expect(observed).toContain(tablist);
+
+      const s1Item = screen.getByRole('tab', { name: '175.178.66.45' }).closest<HTMLElement>('[data-slot="agent-workspace-right-tab-item"]')!;
+      const zshItem = screen.getByRole('tab', { name: 'zsh' }).closest<HTMLElement>('[data-slot="agent-workspace-right-tab-item"]')!;
+
+      // Model a 300px viewport with 460px total tab width:
+      // changes [0..80], s1 [84..234], zsh [392..460] (maxScroll = 160).
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 460 });
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 });
+      vi.spyOn(tablist, 'getBoundingClientRect').mockImplementation(() => ({
+        left: 0,
+        right: 300,
+        top: 0,
+        bottom: 28,
+        width: 300,
+        height: 28,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }));
+      vi.spyOn(s1Item, 'getBoundingClientRect').mockImplementation(() => ({
+        left: 84 - tablist.scrollLeft,
+        right: 294 - tablist.scrollLeft,
+        top: 0,
+        bottom: 28,
+        width: 210,
+        height: 28,
+        x: 84 - tablist.scrollLeft,
+        y: 0,
+        toJSON: () => ({}),
+      }));
+      vi.spyOn(zshItem, 'getBoundingClientRect').mockImplementation(() => ({
+        left: 392 - tablist.scrollLeft,
+        right: 460 - tablist.scrollLeft,
+        top: 0,
+        bottom: 28,
+        width: 68,
+        height: 28,
+        x: 392 - tablist.scrollLeft,
+        y: 0,
+        toJSON: () => ({}),
+      }));
+
+      // First scroll establishes overflow (mounting the overflow button and auto-scrolling zsh into view).
+      tablist.scrollLeft = 110;
+      fireEvent.scroll(tablist);
+      expect(tablist.scrollLeft).toBe(160);
+      expect(tabsWrap).toHaveAttribute('data-fade-left', 'true');
+      expect(tabsWrap).not.toHaveAttribute('data-fade-right');
+
+      // With overflow already active, manually scrolling left clips zsh on the right edge again.
+      tablist.scrollLeft = 110;
+      fireEvent.scroll(tablist);
+      expect(tablist.scrollLeft).toBe(110);
+      expect(tabsWrap).toHaveAttribute('data-fade-left', 'true');
+      expect(tabsWrap).toHaveAttribute('data-fade-right', 'true');
+
+      // Re-activating the already-active zsh tab (e.g. clicking zsh in the left sidebar)
+      // scrolls zsh fully into view and clears the right fade mask.
+      act(() => {
+        useAgentWorkspaceStore.getState().activateTerminalTab('s2');
+      });
+      expect(tablist.scrollLeft).toBe(160);
+      expect(tabsWrap).toHaveAttribute('data-fade-left', 'true');
+      expect(tabsWrap).not.toHaveAttribute('data-fade-right');
+
+      // Switching to middle tab s1 when its right edge sits inside the 20px right fade zone
+      // scrolls it clear of the fade inset.
+      tablist.scrollLeft = 0;
+      act(() => {
+        useAgentWorkspaceStore.getState().activateTerminalTab('s1');
+      });
+      expect(tablist.scrollLeft).toBe(18);
+
+      // Manually scrolling s1 out of view and clicking the already-active item in the overflow menu
+      // still scrolls it back into the viewport.
+      tablist.scrollLeft = 160;
+      fireEvent.scroll(tablist);
+      const overflowButton = screen.getByRole('button', { name: t('agentWorkspace.rightPane.allTabs') });
+      fireEvent.click(overflowButton);
+      const s1Option = await screen.findByRole('menuitemradio', { name: '175.178.66.45' });
+      fireEvent.click(s1Option);
+      expect(tablist.scrollLeft).toBe(60);
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
   });
 });
