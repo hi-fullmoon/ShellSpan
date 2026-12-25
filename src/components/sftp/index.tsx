@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderIcon, ServerIcon } from 'lucide-react';
+import { FolderIcon } from 'lucide-react';
 import { useI18n } from '@/hooks/useI18n';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
@@ -1099,7 +1099,6 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                 </div>
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" onClick={() => setPaneLocal(connection.id, 'remote')}>
-                    <FolderIcon data-icon="inline-start" />
                     {t('sftp.source.local')}
                   </Button>
                   <Button
@@ -1110,7 +1109,6 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                       setNewConnectionMenuOpen(true);
                     }}
                   >
-                    <ServerIcon data-icon="inline-start" />
                     {t('sftp.source.remote')}
                   </Button>
                 </div>
