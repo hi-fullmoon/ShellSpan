@@ -19,6 +19,8 @@ import {
 } from '@/components/ui/compact-dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxList } from '@/components/ui/combobox';
+import { Select, SelectContent, SelectItem } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipProvider } from '@/components/ui/tooltip';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
@@ -42,7 +44,7 @@ describe('DialogContent motion', () => {
       'data-closed:animate-[dialog-fade-out_150ms_ease-in]',
       'p-4',
     );
-    expect(overlay).toHaveClass('transition-none', 'duration-150');
+    expect(overlay).toHaveClass('transition-none', 'duration-150', 'data-closed:fill-mode-forwards');
     expect(content).not.toHaveClass('data-open:animate-in', 'data-closed:animate-out');
   });
 });
@@ -63,7 +65,7 @@ describe('AlertDialogContent padding', () => {
     const content = document.querySelector('[data-slot="alert-dialog-content"]');
     const overlay = document.querySelector('[data-slot="alert-dialog-overlay"]');
     expect(content).toHaveClass('p-4', 'transition-none', 'duration-150');
-    expect(overlay).toHaveClass('transition-none', 'duration-150');
+    expect(overlay).toHaveClass('transition-none', 'duration-150', 'data-closed:fill-mode-forwards');
   });
 });
 
@@ -111,9 +113,9 @@ describe('Dialog footer spacing', () => {
 });
 
 describe('Overlay popups transition isolation', () => {
-  it('disables implicit all-property transitions on popover and combobox popups', () => {
+  it('disables implicit all-property transitions and holds exit end state on floating popups', () => {
     render(
-      <>
+      <TooltipProvider>
         <Popover open>
           <PopoverContent>Popover body</PopoverContent>
         </Popover>
@@ -124,11 +126,36 @@ describe('Overlay popups transition isolation', () => {
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
-      </>,
+        <Select open defaultValue="a">
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectItem value="a">Option A</SelectItem>
+          </SelectContent>
+        </Select>
+        <Tooltip open>
+          <TooltipContent>Tooltip body</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
     );
 
-    expect(document.querySelector('[data-slot="popover-content"]')).toHaveClass('transition-none', 'duration-100');
-    expect(document.querySelector('[data-slot="combobox-content"]')).toHaveClass('transition-none', 'duration-100', 'outline-none');
+    expect(document.querySelector('[data-slot="popover-content"]')).toHaveClass(
+      'transition-none',
+      'duration-100',
+      'data-closed:fill-mode-forwards',
+    );
+    expect(document.querySelector('[data-slot="combobox-content"]')).toHaveClass(
+      'transition-none',
+      'duration-100',
+      'outline-none',
+      'data-closed:fill-mode-forwards',
+    );
+    expect(document.querySelector('[data-slot="select-content"]')).toHaveClass(
+      'transition-none',
+      'duration-100',
+      'data-closed:fill-mode-forwards',
+    );
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveClass(
+      'data-closed:fill-mode-forwards',
+    );
   });
 });
 

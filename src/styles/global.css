@@ -88,7 +88,8 @@ textarea,
     }
 
     *:hover,
-    *:focus-visible {
+    *:focus-visible,
+    [data-slot='combobox-list'] {
       scrollbar-color: var(--app-scrollbar-thumb) transparent;
     }
   }
@@ -146,26 +147,33 @@ textarea,
     --app-native-scrollbar-thumb: var(--app-scrollbar-thumb);
   }
 
+  /* Combobox lists stay open while focus remains in the search input, so keep
+     their overflow scrollbar visible even before the pointer enters the popup. */
+  body [data-slot='combobox-list'] {
+    --app-native-scrollbar-thumb: var(--app-scrollbar-thumb);
+  }
+
   @layer base {
-    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup) {
+    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):where(:not([data-closed])) {
       transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;
     }
 
-    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):hover,
-    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):focus-visible {
+    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):where(:not([data-closed])):hover,
+    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):where(:not([data-closed])):focus-visible {
       transition-duration: 200ms;
       transition-delay: 0ms;
     }
   }
 
   /* Popups apply transition-none to avoid outline/shadow flashes; keep only the
-     scrollbar fade active so their native scrollbars match the shared timing. */
-  :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']) {
+     scrollbar fade active while open, and drop it on [data-closed] so losing
+     :hover on inert close never triggers a 650ms transition that blocks unmount. */
+  :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):where(:not([data-closed])) {
     transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;
   }
 
-  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):hover,
-  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):focus-visible {
+  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):where(:not([data-closed])):hover,
+  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):where(:not([data-closed])):focus-visible {
     transition-duration: 200ms;
     transition-delay: 0ms;
   }

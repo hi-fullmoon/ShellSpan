@@ -27,7 +27,7 @@ const alertVariants = cva(
       },
       surface: {
         card: "rounded-lg border border-border bg-card",
-        plain: "rounded-none border-0 bg-transparent",
+        soft: "rounded-lg border-0 bg-muted/70 dark:bg-muted/85",
       },
       size: {
         default: "gap-1 px-3 py-2.5 text-sm has-[>svg]:gap-x-1 *:[svg:not([class*='size-'])]:size-4",
@@ -37,8 +37,9 @@ const alertVariants = cva(
     },
     compoundVariants: [
       {
-        surface: "plain",
-        className: "px-0 py-0.5",
+        surface: "soft",
+        size: "sm",
+        className: "px-2.5",
       },
       {
         variant: "subtle",

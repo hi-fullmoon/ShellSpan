@@ -198,13 +198,13 @@ export function WorkbenchInlineApprovalDialog({
               </div>
             )}
             {!loading && loadError && (
-              <Alert variant="destructive" surface="plain" size="sm">
+              <Alert variant="destructiveSubtle" surface="soft" size="sm">
                 <CircleAlertIcon aria-hidden="true" />
                 <AlertDescription>{loadError}</AlertDescription>
               </Alert>
             )}
             {!loading && !loadError && !approval && (
-              <Alert variant="info" surface="plain" size="sm">
+              <Alert variant="info" surface="soft" size="sm">
                 <InfoIcon aria-hidden="true" />
                 <AlertDescription>
                   {t('ai.workbench.orchestration.inlineApprovalNoLongerPending')}

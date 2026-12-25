@@ -699,7 +699,7 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
     <>
       {activeEdit.conflict && (
         <div className="shrink-0 border-b border-app-border/40 bg-card px-3 py-2">
-          <Alert variant="warning" size="sm" data-slot="code-editor-conflict-alert">
+          <Alert variant="warning" surface="soft" size="sm" data-slot="code-editor-conflict-alert">
             <AlertTriangleIcon aria-hidden="true" />
             <AlertTitle>{t('editor.conflict.title')}</AlertTitle>
             <AlertDescription className="flex flex-col gap-2">

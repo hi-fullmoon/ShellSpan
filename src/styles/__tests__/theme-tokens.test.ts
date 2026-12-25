@@ -115,6 +115,12 @@ describe('base theme palette and focus ring tokens', () => {
     expect(globalCss).toContain('::-webkit-scrollbar-thumb:active');
     expect(globalCss).toContain('background: var(--app-scrollbar-thumb-active);');
     expect(globalCss).toContain('transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;');
+    expect(globalCss).toContain(
+      ":where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):where(:not([data-closed]))",
+    );
+    expect(globalCss).toContain(
+      ':where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):where(:not([data-closed]))',
+    );
     expect(aiResponsiveCss).toContain('::-webkit-scrollbar-thumb:active');
     expect(aiResponsiveCss).toContain('background: var(--app-scrollbar-thumb-active);');
     expect(terminalCss).toContain('transition: opacity 200ms ease-out 0ms;');

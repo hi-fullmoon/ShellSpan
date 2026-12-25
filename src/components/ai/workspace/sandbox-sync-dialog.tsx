@@ -283,8 +283,8 @@ export function SandboxSyncDialog({
 
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             {report && report.conflictCount > 0 && (
-              <Alert variant="destructiveSubtle" surface="plain" className="shrink-0">
-                <AlertTriangleIcon className="size-4" />
+              <Alert variant="destructiveSubtle" surface="soft" className="shrink-0">
+                <AlertTriangleIcon aria-hidden="true" className="size-4" />
                 <AlertDescription className="flex flex-col gap-2">
                   <span>{t('ai.sandboxSync.conflictNotice', { count: report.conflictCount })}</span>
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
@@ -300,8 +300,8 @@ export function SandboxSyncDialog({
             )}
 
             {applyErrors.length > 0 && (
-              <Alert variant="destructiveSubtle" surface="plain" className="shrink-0">
-                <AlertTriangleIcon className="size-4" />
+              <Alert variant="destructiveSubtle" surface="soft" className="shrink-0">
+                <AlertTriangleIcon aria-hidden="true" className="size-4" />
                 <AlertDescription className="flex flex-col gap-1">
                   <span className="font-medium text-foreground">{t('ai.sandboxSync.applyErrorsTitle')}</span>
                   <ul className="list-disc pl-4 font-mono text-[11px]">

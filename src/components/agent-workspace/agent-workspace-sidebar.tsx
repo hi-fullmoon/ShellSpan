@@ -3115,7 +3115,7 @@ export function AgentWorkspaceSidebar({
             >
               <PreviewCard.Popup
                 data-slot="agent-workspace-node-preview"
-                className="pointer-events-none z-50 w-72 max-w-80 origin-(--transform-origin) rounded-xl bg-popover px-3.5 py-2.5 text-popover-foreground shadow-lg ring-1 ring-border/70 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+                className="pointer-events-none z-50 w-72 max-w-80 origin-(--transform-origin) rounded-xl bg-popover px-3.5 py-2.5 text-popover-foreground shadow-lg ring-1 ring-border/70 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fill-mode-forwards data-closed:fade-out-0 data-closed:zoom-out-95"
               >
                 {payload && (
                   <div className="flex min-w-0 flex-col gap-1.5">

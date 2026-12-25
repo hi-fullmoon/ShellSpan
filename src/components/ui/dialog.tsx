@@ -98,7 +98,7 @@ function DialogOverlay({
           ? "image-preview-overlay"
           : nested
             ? "bg-transparent"
-            : 'bg-black/30 backdrop-blur-sm transition-none duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+            : 'bg-black/30 backdrop-blur-sm transition-none duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fill-mode-forwards data-closed:fade-out-0',
         className
       )}
       {...props}

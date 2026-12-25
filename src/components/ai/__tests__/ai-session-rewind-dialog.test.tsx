@@ -63,8 +63,9 @@ it.each(['zh-CN', 'en-US'] as const)('renders rewind dialog with side-effect ale
   const sideEffectsAlert = screen.getByTestId('ai-rewind-side-effects-alert');
   expect(sideEffectsAlert).toBeInTheDocument();
   expect(sideEffectsAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
-  expect(sideEffectsAlert).toHaveAttribute('data-surface', 'plain');
-  expect(sideEffectsAlert).toHaveClass('bg-transparent', 'border-0', '*:[svg]:text-destructive');
+  expect(sideEffectsAlert).toHaveAttribute('data-surface', 'soft');
+  expect(sideEffectsAlert).toHaveClass('rounded-lg', 'border-0', 'bg-muted/70', '*:[svg]:text-destructive');
+  expect(sideEffectsAlert).not.toHaveClass('border-t');
   expect(sideEffectsAlert.querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');
 
   // Footer must not add a top border divider per AGENTS.md, and ScrollArea must participate in flex height contraction.

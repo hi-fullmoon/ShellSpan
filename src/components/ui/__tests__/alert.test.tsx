@@ -29,9 +29,9 @@ describe('Alert compact typography', () => {
     expect(alert).not.toHaveClass('bg-destructive/5', 'bg-app-warning/10', 'bg-primary/10');
   });
 
-  it('supports a borderless plain surface for in-dialog notices', () => {
+  it('supports a borderless soft surface for in-dialog notices', () => {
     render(
-      <Alert variant="destructiveSubtle" surface="plain">
+      <Alert variant="destructiveSubtle" surface="soft">
         <InfoIcon aria-hidden="true" />
         <AlertTitle>提示标题</AlertTitle>
         <AlertDescription>提示正文</AlertDescription>
@@ -39,9 +39,22 @@ describe('Alert compact typography', () => {
     );
     const alert = screen.getByRole('alert');
     expect(alert).toHaveAttribute('data-variant', 'destructiveSubtle');
-    expect(alert).toHaveAttribute('data-surface', 'plain');
-    expect(alert).toHaveClass('border-0', 'bg-transparent', 'px-0', '*:[svg]:text-destructive');
+    expect(alert).toHaveAttribute('data-surface', 'soft');
+    expect(alert).toHaveClass('rounded-lg', 'border-0', 'bg-muted/70', 'dark:bg-muted/85', '*:[svg]:text-destructive');
     expect(alert).not.toHaveClass('bg-card', 'border-border');
+  });
+
+  it('uses comfortable horizontal padding on compact soft notices while staying compact vertically', () => {
+    render(
+      <Alert variant="warning" surface="soft" size="sm">
+        <InfoIcon aria-hidden="true" />
+        <AlertDescription>紧凑提示</AlertDescription>
+      </Alert>,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('data-surface', 'soft');
+    expect(alert).toHaveAttribute('data-size', 'sm');
+    expect(alert).toHaveClass('px-2.5', 'py-1.5', 'border-0', 'bg-muted/70');
   });
 
   it.each(['default', 'sm', 'xs'] as const)('uses a 4px icon gap at size %s', size => {

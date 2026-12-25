@@ -103,7 +103,7 @@ describe('menu text alignment', () => {
     const menus = await screen.findAllByRole('menu');
     expect(menus).toHaveLength(2);
     for (const menu of menus) {
-      expect(menu).toHaveClass('transition-none', 'duration-100', 'outline-none');
+      expect(menu).toHaveClass('transition-none', 'duration-100', 'outline-none', 'data-closed:fill-mode-forwards');
     }
   });
 
