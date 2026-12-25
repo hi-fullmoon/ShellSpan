@@ -64,6 +64,8 @@ export interface TerminalSession {
   color?: string;
   reconnecting?: boolean;
   pendingConnection?: boolean;
+  /** Ephemeral marker for a workspace-restored session awaiting its first connection in this process. */
+  restoredFromWorkspace?: true;
   /** Ephemeral marker for a workspace-restored local terminal awaiting first visible start. */
   pendingLocalRestore?: true;
   /** Ephemeral predecessor used to keep split layout stable while a connection id changes. */
@@ -458,6 +460,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           pinned: session.pinned,
           color: session.color,
           readOnly: session.readOnly,
+          restoredFromWorkspace: true as const,
           pendingLocalRestore: isLocal ? true as const : undefined,
           status: 'disconnected' as const,
           closed: {

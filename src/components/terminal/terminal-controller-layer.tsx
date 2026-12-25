@@ -28,6 +28,7 @@ function isEligibleForResumeReconnect(session: TerminalSession | undefined): ses
   return Boolean(
     session
     && !session.pendingConnection
+    && !session.restoredFromWorkspace
     && !session.pendingLocalRestore
     && !session.reconnecting
     && !session.readOnly

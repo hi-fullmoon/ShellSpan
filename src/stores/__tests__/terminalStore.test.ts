@@ -476,8 +476,18 @@ describe('terminalStore', () => {
       status: 'disconnected',
       profileId: 'profile-1',
       readOnly: true,
+      restoredFromWorkspace: true,
       closed: { retryable: true },
     });
+
+    useTerminalStore.getState().reconnectSession('saved-1', {
+      sessionId: 'live-1',
+      title: 'Saved',
+      host: 'example.com',
+      port: 22,
+      username: 'tester',
+    }, 'profile-1');
+    expect(useTerminalStore.getState().sessions[0]?.restoredFromWorkspace).toBeUndefined();
   });
 
   it('never restores ephemeral broker identity from workspace-shaped input', () => {

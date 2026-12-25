@@ -1634,4 +1634,37 @@ describe('TerminalControllerLayer', () => {
     expect(mockReconnectSession).toHaveBeenCalledWith('s-bg-drop', true);
   });
 
+  it('keeps workspace-restored remote tabs disconnected even when terminalAutoReconnect is enabled', () => {
+    useAppStore.setState({ terminalAutoReconnect: true });
+    act(() => {
+      useTerminalStore.getState().addRestoredSessions([
+        {
+          sessionId: 'restored-remote-1',
+          title: 'Prod 1',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          profileId: 'profile-1',
+        },
+        {
+          sessionId: 'restored-remote-2',
+          title: 'Prod 2',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          profileId: 'profile-2',
+        },
+      ]);
+    });
+    render(<TerminalControllerLayer />);
+
+    act(() => {
+      useTerminalStore.getState().setActiveSession('restored-remote-2');
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(mockReconnectSession).not.toHaveBeenCalled();
+  });
+
 });
