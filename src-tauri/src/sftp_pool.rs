@@ -16,9 +16,10 @@ const SFTP_POOL_HEALTH_CHECK_IDLE: Duration = Duration::from_secs(30);
 const MAX_SFTP_POOL_ENTRIES: usize = 32;
 pub(crate) const SFTP_POOL_GET_ABORTED_MESSAGE: &str = "sftp pool lookup aborted";
 const SFTP_CONNECT_WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// Backstop for followers waiting on a leader's handshake; the leader guard
-/// normally resolves the slot much earlier, this only catches stuck slots.
-const SFTP_CONNECT_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Backstop for followers waiting on a leader's handshake; aligned with
+/// `interactive_auth::CONNECTION_TIMEOUT` (120s) so 2FA prompts do not cause
+/// followers to release the in-flight slot prematurely.
+const SFTP_CONNECT_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_CONCURRENT_SFTP_TRANSFERS: usize = 8;
 const MAX_CONCURRENT_SFTP_TRANSFERS_PER_HOST: usize = 3;
 const MAX_CONCURRENT_SFTP_INTERACTIVE_OPS: usize = 4;
@@ -467,13 +468,34 @@ impl SftpPool {
 
     pub(crate) fn invalidate(&self, request: &RemoteConnectionRequest) {
         let key = connection_key(request);
+        // Lock `in_flight` before `sessions` (same order as `finish_connect`)
+        // so an in-progress handshake cannot publish a stale connection back
+        // into the pool after explicit invalidation/disconnect.
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cancelled_in_flight = in_flight.remove(&key).is_some();
         let removed = self.lock_sessions().remove(&key);
-        if removed.is_some() {
+        drop(in_flight);
+        if removed.is_some() || cancelled_in_flight {
             debug!("SFTP pool connection invalidated {}", key.label());
         }
         // Disconnect and drop in the background outside the pool lock so a slow
         // or stalled session never blocks the invalidating caller.
         disconnect_entries_in_background(removed.into_iter().collect());
+    }
+
+    /// Invalidates a pooled session only if it is still the exact instance
+    /// observed by the failing caller, preventing a stale error from evicting a
+    /// freshly established healthy replacement connection.
+    pub(crate) fn invalidate_if_same(
+        &self,
+        request: &RemoteConnectionRequest,
+        used: &Arc<Mutex<ConnectedSftp>>,
+    ) {
+        let key = connection_key(request);
+        self.remove_if_same(&key, used);
     }
 
     /// Claim the right to establish a connection for `key`. Concurrent callers

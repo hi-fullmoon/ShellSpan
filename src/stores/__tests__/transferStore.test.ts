@@ -756,4 +756,49 @@ describe('transferStore', () => {
     useTransferStore.getState().markOperationRunning('replace-dir');
     expect(useTransferStore.getState().operations[0]?.phase).toBeUndefined();
   });
+
+  it('routes progress and cancel by activeAttemptId on retries while ignoring stale attempt events', async () => {
+    const cancelAttempt1 = vi.fn().mockResolvedValue(undefined);
+    const cancelAttempt2 = vi.fn().mockResolvedValue(undefined);
+    useTransferStore.getState().addOperation({
+      ...operation,
+      operationId: 'op-retry-1',
+      activeAttemptId: 'op-retry-1',
+      status: 'running',
+      cancel: cancelAttempt1,
+    });
+
+    // Switch to retry attempt 2 with a fresh backend attempt ID.
+    useTransferStore.getState().setOperationAttempt(
+      'op-retry-1',
+      'op-retry-1:attempt-2',
+      cancelAttempt2,
+    );
+
+    // Stale event from attempt 1 must be ignored.
+    useTransferStore.getState().updateUpload({
+      operationId: 'op-retry-1',
+      currentPath: '/local/old.bin',
+      totalBytes: 100,
+      uploadedBytes: 90,
+      totalSteps: 1,
+      completedSteps: 0,
+    });
+    expect(useTransferStore.getState().operations[0]?.processedBytes).toBe(0);
+
+    // Event from attempt 2 updates the row.
+    useTransferStore.getState().updateUpload({
+      operationId: 'op-retry-1:attempt-2',
+      currentPath: '/local/new.bin',
+      totalBytes: 100,
+      uploadedBytes: 40,
+      totalSteps: 1,
+      completedSteps: 0,
+    });
+    expect(useTransferStore.getState().operations[0]?.processedBytes).toBe(40);
+
+    await useTransferStore.getState().cancelOperation('op-retry-1');
+    expect(cancelAttempt1).not.toHaveBeenCalled();
+    expect(cancelAttempt2).toHaveBeenCalledTimes(1);
+  });
 });

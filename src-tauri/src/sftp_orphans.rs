@@ -200,6 +200,17 @@ impl SftpOrphanContext {
     }
 
     pub(crate) fn track(&self, remote_path: &Path, kind: SftpRemoteOrphanKind) -> SftpOrphanLease {
+        let mut lease = self.track_active_only(remote_path);
+        lease.persist_as_orphan(kind);
+        lease
+    }
+
+    /// Hides `remote_path` in active directory listings without writing it to
+    /// the persistent orphan cleanup journal. Use for rollback backups that
+    /// hold the user's only copy of the previous destination until the swap
+    /// succeeds; call [`SftpOrphanLease::persist_as_orphan`] only after the
+    /// swap completes if removing the obsolete backup fails.
+    pub(crate) fn track_active_only(&self, remote_path: &Path) -> SftpOrphanLease {
         let path_string = normalize_sftp_orphan_path(&remote_path.to_string_lossy());
         if self.host_key.is_empty() || !is_safe_sftp_orphan_path(&path_string) {
             return SftpOrphanLease::noop();
@@ -207,16 +218,12 @@ impl SftpOrphanContext {
         if let Some(registry) = &self.registry {
             registry.mark_active(&self.host_key, &path_string);
         }
-        if let Some(db) = &self.db {
-            if let Err(error) = db.record_sftp_remote_orphan(&self.host_key, &path_string, kind) {
-                warn!("Failed to record SFTP remote orphan {path_string}: {error}");
-            }
-        }
         SftpOrphanLease {
             db: self.db.clone(),
             registry: self.registry.clone(),
             host_key: self.host_key.clone(),
             remote_path: path_string,
+            persisted: false,
             resolved: false,
         }
     }
@@ -227,6 +234,7 @@ pub(crate) struct SftpOrphanLease {
     registry: Option<SftpOrphanRegistry>,
     host_key: String,
     remote_path: String,
+    persisted: bool,
     resolved: bool,
 }
 
@@ -237,7 +245,32 @@ impl SftpOrphanLease {
             registry: None,
             host_key: String::new(),
             remote_path: String::new(),
+            persisted: false,
             resolved: true,
+        }
+    }
+
+    /// Records this tracked path in the persistent orphan journal so a future
+    /// reconnect sweep can remove it if immediate cleanup fails.
+    pub(crate) fn persist_as_orphan(&mut self, kind: SftpRemoteOrphanKind) {
+        if self.resolved
+            || self.persisted
+            || self.host_key.is_empty()
+            || self.remote_path.is_empty()
+        {
+            return;
+        }
+        if let Some(db) = &self.db {
+            if let Err(error) =
+                db.record_sftp_remote_orphan(&self.host_key, &self.remote_path, kind)
+            {
+                warn!(
+                    "Failed to record SFTP remote orphan {}: {error}",
+                    self.remote_path
+                );
+            } else {
+                self.persisted = true;
+            }
         }
     }
 
@@ -245,12 +278,15 @@ impl SftpOrphanLease {
     /// or confirmed deleted from the server, removing it from the orphan journal.
     pub(crate) fn mark_resolved(mut self) {
         self.resolved = true;
-        if let Some(db) = &self.db {
-            if let Err(error) = db.remove_sftp_remote_orphan(&self.host_key, &self.remote_path) {
-                warn!(
-                    "Failed to remove resolved SFTP orphan {}: {error}",
-                    self.remote_path
-                );
+        if self.persisted {
+            if let Some(db) = &self.db {
+                if let Err(error) = db.remove_sftp_remote_orphan(&self.host_key, &self.remote_path)
+                {
+                    warn!(
+                        "Failed to remove resolved SFTP orphan {}: {error}",
+                        self.remote_path
+                    );
+                }
             }
         }
     }
@@ -603,6 +639,46 @@ mod tests {
         assert_eq!(
             registry.active_paths_for_host("host-b:22:alice"),
             HashSet::from(["/srv/app/.shellspan-copy-backup-2".to_string()])
+        );
+    }
+
+    #[test]
+    fn track_active_only_does_not_persist_backup_until_swap_succeeds() {
+        let db = test_db();
+        let registry = SftpOrphanRegistry::default();
+        let ctx = SftpOrphanContext {
+            db: Some(db.clone()),
+            registry: Some(registry.clone()),
+            host_key: "host-a:22:alice".to_string(),
+        };
+        let backup = Path::new("/srv/app/.shellspan-upload-backup-1234");
+
+        // Active-only lease hides backup in listings without writing to DB.
+        let lease = ctx.track_active_only(backup);
+        assert!(registry.is_active("host-a:22:alice", "/srv/app/.shellspan-upload-backup-1234"));
+        assert!(db
+            .list_sftp_remote_orphans("host-a:22:alice", 3)
+            .unwrap()
+            .is_empty());
+
+        // Dropping without persisting (e.g. crash/disconnect mid-swap) leaves
+        // no DB orphan record, so reconnect sweep will never delete user's sole backup.
+        drop(lease);
+        assert!(!registry.is_active("host-a:22:alice", "/srv/app/.shellspan-upload-backup-1234"));
+        assert!(db
+            .list_sftp_remote_orphans("host-a:22:alice", 3)
+            .unwrap()
+            .is_empty());
+
+        // Persisting explicitly (only after swap succeeds and cleanup fails) records it.
+        let mut lease2 = ctx.track_active_only(backup);
+        lease2.persist_as_orphan(SftpRemoteOrphanKind::Backup);
+        drop(lease2);
+        let persisted = db.list_sftp_remote_orphans("host-a:22:alice", 3).unwrap();
+        assert_eq!(persisted.len(), 1);
+        assert_eq!(
+            persisted[0].remote_path,
+            "/srv/app/.shellspan-upload-backup-1234"
         );
     }
 }

@@ -19,7 +19,7 @@ import {
   invokeWriteLocalFile,
 } from '@/lib/ipc/tauri';
 import { useLocalDirectory } from '@/hooks/useLocalDirectory';
-import { parentPortablePath, parentPosixPath } from '@/lib/path-utils';
+import { parentPortablePath, parentPosixPath, portableBaseName } from '@/lib/path-utils';
 import { useSftpConnection } from '@/hooks/useSftpConnection';
 import { useToast } from '@/hooks/useToast';
 import { useI18n } from '@/hooks/useI18n';
@@ -143,10 +143,10 @@ export interface UseSftpPaneActionsResult {
   onRevealInFileManager?: (targetPath?: string) => Promise<void>;
   onPreview: (entry?: FileEntry) => Promise<void>;
   onDownload: (entry?: FileEntry) => Promise<void>;
-  onBatchDownload: () => Promise<void>;
+  onBatchDownload: (entries?: FileEntry[]) => Promise<void>;
   uploadWithPolicies: (localPaths: string[], destinationDirectory: string, policies: UploadConflictPolicy[], operationId?: string) => Promise<void>;
   copyWithPolicies: (sourcePaths: string[], destinationDirectory: string, policies: UploadConflictPolicy[], operationId?: string) => Promise<void>;
-  onCopy: (entry?: FileEntry) => boolean;
+  onCopy: (entry?: FileEntry | FileEntry[]) => boolean;
   onPaste: () => Promise<void>;
   onRename: (entry?: FileEntry) => void;
   onDelete: (entries?: FileEntry[]) => Promise<void>;
@@ -178,8 +178,7 @@ export function parentDirectoryPath(path: string, isLocal = true): string {
 }
 
 function remoteDestinationPath(directory: string, sourcePath: string): string {
-  const normalizedSource = sourcePath.replace(/\\/g, '/').replace(/\/+$/, '');
-  const name = normalizedSource.split('/').filter(Boolean).pop() ?? sourcePath;
+  const name = portableBaseName(sourcePath);
   const base = directory === '/' ? '' : directory.replace(/\/+$/, '');
   return `${base}/${name}`;
 }
@@ -654,9 +653,10 @@ export function useSftpPaneActions(
   );
 
   const onBatchDownload = useCallback(
-    async () => {
-      if (isLocal || !selectedEntries.length) return;
-      const selectedRemotePaths = selectedEntries.map((entry) => entry.path);
+    async (entriesToDownload?: FileEntry[]) => {
+      const targets = entriesToDownload?.length ? entriesToDownload : selectedEntries;
+      if (isLocal || !targets.length) return;
+      const selectedRemotePaths = targets.map((entry) => entry.path);
       const selectedScopes = [{ connectionId: remoteConnectionKey, paths: selectedRemotePaths }];
       try {
         const configuredDirectory = useAppStore.getState().sftpDownloadDirectory;
@@ -674,14 +674,14 @@ export function useSftpPaneActions(
   );
 
   const onCopy = useCallback(
-    (entry?: FileEntry) => {
+    (entry?: FileEntry | FileEntry[]) => {
       if (isLocal) {
-        const targets = entry ? [entry] : selectedEntries;
+        const targets = Array.isArray(entry) ? entry : entry ? [entry] : selectedEntries;
         if (!targets.length) return false;
         setLocalClipboard(targets);
         return true;
       }
-      const target = entry ?? selectedEntries[0];
+      const target = Array.isArray(entry) ? entry[0] : (entry ?? selectedEntries[0]);
       if (!target) return false;
       setRemoteClipboard(connection.id, {
         sourcePath: target.path,
@@ -734,10 +734,35 @@ export function useSftpPaneActions(
             conflictPolicies: ['fail'] as UploadConflictPolicy[],
             operationId,
           };
+          let pasteCopyAttempt = 0;
           const runRemoteCopy = async (): Promise<void> => {
+            pasteCopyAttempt += 1;
+            const attemptId = pasteCopyAttempt === 1 ? operationId : `${operationId}:attempt-${pasteCopyAttempt}`;
+            request.operationId = attemptId;
             markOperationRunning(operationId);
+            useTransferStore.getState().setOperationAttempt(
+              operationId,
+              attemptId,
+              () => invokeCancelRemoteCopy(attemptId),
+            );
             try {
+              if (
+                useTransferStore.getState().operations.find(
+                  (item) => item.operationId === operationId,
+                )?.status === 'cancelling'
+              ) {
+                markOperationCancelled(operationId);
+                return;
+              }
               await copyRemoteTransferBatch(request);
+              if (
+                useTransferStore.getState().operations.find(
+                  (item) => item.operationId === operationId,
+                )?.status === 'cancelling'
+              ) {
+                markOperationCancelled(operationId);
+                return;
+              }
               markOperationCompleted(operationId);
               void reloadAfterTransfer();
             } catch (copyError) {
@@ -887,7 +912,7 @@ export function useSftpPaneActions(
       try {
         if (isLocal) {
           await invokeRenameLocalPath(renameTarget.path, newName);
-          await reload();
+          await reloadAfterTransfer();
         } else {
           await runAfterPathsIdle(
             [{ connectionId: remoteConnectionKey, paths: [renameTarget.path] }],
@@ -902,7 +927,7 @@ export function useSftpPaneActions(
         setRenameTarget(undefined);
       }
     },
-    [clearSelection, isLocal, runAfterPathsIdle, remoteConnectionKey, renameRemotePath, renameTarget, reload, error],
+    [clearSelection, isLocal, runAfterPathsIdle, remoteConnectionKey, renameRemotePath, renameTarget, reloadAfterTransfer, error],
   );
 
   const onDelete = useCallback(
@@ -912,7 +937,7 @@ export function useSftpPaneActions(
       if (isLocal) {
         try {
           await invokeTrashLocalPaths(targets.map((entry) => entry.path));
-          await reload();
+          await reloadAfterTransfer();
           clearSelection();
         } catch (err) {
           logger.warn('Failed to trash local paths', err);
@@ -932,7 +957,7 @@ export function useSftpPaneActions(
         error(getToastErrorMessage(err));
       }
     },
-    [clearSelection, deleteRemotePaths, isLocal, runAfterPathsIdle, remoteConnectionKey, selectedEntries, error],
+    [clearSelection, deleteRemotePaths, isLocal, reloadAfterTransfer, runAfterPathsIdle, remoteConnectionKey, selectedEntries, error],
   );
 
   const onUploadFiles = useCallback(async () => {
@@ -1041,6 +1066,7 @@ export function useSftpPaneActions(
         completedSteps: 0,
         status: 'running',
         retry: runCopy,
+        cancel: undefined,
       });
       try {
         await runCopy();

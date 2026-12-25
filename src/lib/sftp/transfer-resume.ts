@@ -197,7 +197,15 @@ export async function hydrateTransferResumeCandidates(): Promise<void> {
       && candidate.sourceRouteKey === sshRouteKey(sourceProfile)
       && candidate.destinationRouteKey === sshRouteKey(destinationProfile);
 
+    let resumeAttempt = 0;
     const retry = !routeMatches ? undefined : async (): Promise<void> => {
+      resumeAttempt += 1;
+      const attemptId = resumeAttempt === 1 ? candidate.operationId : `${candidate.operationId}:resume-${resumeAttempt}`;
+      useTransferStore.getState().setOperationAttempt(
+        candidate.operationId,
+        attemptId,
+        () => invokeCancelRemoteCopy(attemptId),
+      );
       const profiles = useProfileStore.getState();
       const currentSource = profiles.getProfile(candidate.sourceProfileId);
       const currentDestination = profiles.getProfile(candidate.destinationProfileId);
@@ -212,19 +220,37 @@ export async function hydrateTransferResumeCandidates(): Promise<void> {
         profiles.ensurePassword(currentSource),
         profiles.ensurePassword(currentDestination),
       ]);
+      if (
+        useTransferStore.getState().operations.find(
+          (operation) => operation.operationId === candidate.operationId,
+        )?.status === 'cancelling'
+      ) {
+        useTransferStore.getState().markOperationCancelled(candidate.operationId);
+        await removeTransferResumeCandidate(candidate.operationId);
+        return;
+      }
       const request: CopyRemoteToRemoteRequest = {
         sourceConnection: buildRemoteConnectionRequest(source),
         destinationConnection: buildRemoteConnectionRequest(destination),
         sourcePaths: pending.sourcePaths,
         destinationDirectory: candidate.destinationDirectory,
         conflictPolicies: pending.conflictPolicies,
-        operationId: candidate.operationId,
+        operationId: attemptId,
       };
       try {
         await copyRemoteTransferBatch(request, async () => {
           pending = { ...pending, sourcePaths: request.sourcePaths, conflictPolicies: request.conflictPolicies };
           await upsertTransferResumeCandidate(pending);
         });
+        if (
+          useTransferStore.getState().operations.find(
+            (operation) => operation.operationId === candidate.operationId,
+          )?.status === 'cancelling'
+        ) {
+          useTransferStore.getState().markOperationCancelled(candidate.operationId);
+          await removeTransferResumeCandidate(candidate.operationId);
+          return;
+        }
         useTransferStore.getState().markOperationCompleted(candidate.operationId);
         await removeTransferResumeCandidate(candidate.operationId).catch((error: unknown) =>
           logger.warn('Failed to remove the completed transfer recovery entry', error),

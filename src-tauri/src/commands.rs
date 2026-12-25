@@ -2641,17 +2641,26 @@ pub(crate) async fn list_remote_directory(
     let pool = pool.inner().clone();
     let cache = cache.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
+    let prompt_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
         let cleanup_connection = request.connection.clone();
-        let listing = list_remote_directory_blocking(
-            request,
-            Some(&pool),
-            Some(&cache),
-            Some(&known_hosts),
-            Some(&orphans),
-            &superseded,
+        let prompt_superseded = superseded.clone();
+        let listing = crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-list-{}", uuid::Uuid::new_v4()),
+            move || prompt_superseded.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                list_remote_directory_blocking(
+                    request,
+                    Some(&pool),
+                    Some(&cache),
+                    Some(&known_hosts),
+                    Some(&orphans),
+                    &superseded,
+                )
+            },
         )?;
         schedule_orphan_cleanup(
             db,
@@ -2716,15 +2725,24 @@ pub(crate) async fn resolve_remote_entry_owners(
     let pool = pool.inner().clone();
     let cache = cache.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
+    let prompt_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        resolve_remote_entry_owners_blocking(
-            request,
-            Some(&pool),
-            Some(&cache),
-            Some(&known_hosts),
-            &superseded,
+        let prompt_superseded = superseded.clone();
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-owners-{}", uuid::Uuid::new_v4()),
+            move || prompt_superseded.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                resolve_remote_entry_owners_blocking(
+                    request,
+                    Some(&pool),
+                    Some(&cache),
+                    Some(&known_hosts),
+                    &superseded,
+                )
+            },
         )
     })
     .await
@@ -2791,10 +2809,16 @@ pub(crate) async fn create_remote_entry(
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
+    let prompt_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        create_remote_entry_blocking(request, Some(&pool), Some(&known_hosts))
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-create-{}", uuid::Uuid::new_v4()),
+            || false,
+            || create_remote_entry_blocking(request, Some(&pool), Some(&known_hosts)),
+        )
     })
     .await
     .map_err(|error| RemoteFsError::Other {
@@ -2824,10 +2848,16 @@ pub(crate) async fn rename_remote_path(
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
+    let prompt_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        rename_remote_path_blocking(request, Some(&pool), Some(&known_hosts))
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-rename-{}", uuid::Uuid::new_v4()),
+            || false,
+            || rename_remote_path_blocking(request, Some(&pool), Some(&known_hosts)),
+        )
     })
     .await
     .map_err(|error| RemoteFsError::Other {
@@ -2874,11 +2904,18 @@ pub(crate) async fn delete_remote_path(
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let task_cancel_flag = cancel_flag.clone();
+    let prompt_app = app.clone();
+    let prompt_cancel_flag = cancel_flag.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        delete_remote_path_blocking(app, request, task_cancel_flag, Some(&pool))
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-delete-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || delete_remote_path_blocking(app, request, task_cancel_flag, Some(&pool)),
+        )
     })
     .await;
     // Remove the registry entry before propagating a JoinError so the
@@ -2996,12 +3033,21 @@ pub(crate) async fn copy_remote_path(
             crate::petdex::types::ActivityKind::Copy,
         );
         activity.details(|details| details.file(&request.source_path));
-        let result = crate::remote_fs::copy_remote_path_blocking_with_orphans(
-            request,
-            task_cancel_flag,
-            Some(&pool),
-            Some(&known_hosts),
-            &orphan_context,
+        let prompt_app = app.clone();
+        let prompt_cancel_flag = task_cancel_flag.clone();
+        let result = crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-copy-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                crate::remote_fs::copy_remote_path_blocking_with_orphans(
+                    request,
+                    task_cancel_flag,
+                    Some(&pool),
+                    Some(&known_hosts),
+                    &orphan_context,
+                )
+            },
         );
         activity.transition(petdex_sftp_result(&result));
         result
@@ -3073,13 +3119,22 @@ pub(crate) async fn copy_remote_to_remote(
                 details.file(&request.source_paths[0]);
             }
         });
-        let result = crate::remote_fs::copy_remote_to_remote_blocking_with_orphans(
-            worker_app,
-            request,
-            task_cancel_flag,
-            Some(&pool),
-            Some(&known_hosts),
-            &orphan_context,
+        let prompt_app = app.clone();
+        let prompt_cancel_flag = task_cancel_flag.clone();
+        let result = crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-cross-copy-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                crate::remote_fs::copy_remote_to_remote_blocking_with_orphans(
+                    worker_app,
+                    request,
+                    task_cancel_flag,
+                    Some(&pool),
+                    Some(&known_hosts),
+                    &orphan_context,
+                )
+            },
         );
         activity.transition(petdex_sftp_batch_result(&result));
         result
@@ -3169,12 +3224,21 @@ pub(crate) async fn upload_local_paths(
                 details.file(&request.local_paths[0]);
             }
         });
-        let result = crate::remote_fs::upload_local_paths_blocking_with_orphans(
-            worker_app,
-            request,
-            task_cancel_flag,
-            Some(&pool),
-            &orphan_context,
+        let prompt_app = app.clone();
+        let prompt_cancel_flag = task_cancel_flag.clone();
+        let result = crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-upload-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                crate::remote_fs::upload_local_paths_blocking_with_orphans(
+                    worker_app,
+                    request,
+                    task_cancel_flag,
+                    Some(&pool),
+                    &orphan_context,
+                )
+            },
         );
         activity.transition(petdex_sftp_batch_result(&result));
         result
@@ -3352,8 +3416,14 @@ pub(crate) async fn download_remote_paths(
                 details.file(&request.remote_paths[0]);
             }
         });
-        let result =
-            download_remote_paths_blocking(worker_app, request, task_cancel_flag, Some(&pool));
+        let prompt_app = app.clone();
+        let prompt_cancel_flag = task_cancel_flag.clone();
+        let result = crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-download-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || download_remote_paths_blocking(worker_app, request, task_cancel_flag, Some(&pool)),
+        );
         activity.transition(petdex_sftp_batch_result(&result));
         result
     })
@@ -3660,16 +3730,25 @@ pub(crate) async fn open_remote_file(
         }
     };
     let task_cancel_flag = cancel_flag.clone();
+    let prompt_app = app.clone();
+    let prompt_cancel_flag = cancel_flag.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        open_remote_file_blocking(
-            request,
-            Some(&pool),
-            Some(&known_hosts),
-            &open_root,
-            task_cancel_flag,
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-open-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                open_remote_file_blocking(
+                    request,
+                    Some(&pool),
+                    Some(&known_hosts),
+                    &open_root,
+                    task_cancel_flag,
+                )
+            },
         )
     })
     .await;
@@ -3804,15 +3883,24 @@ pub(crate) async fn read_remote_file_for_edit(
         }
     };
     let task_cancel_flag = cancel_flag.clone();
+    let prompt_app = app.clone();
+    let prompt_cancel_flag = cancel_flag.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        read_remote_file_for_edit_blocking(
-            request,
-            Some(&pool),
-            Some(&known_hosts),
-            task_cancel_flag,
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-edit-read-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                read_remote_file_for_edit_blocking(
+                    request,
+                    Some(&pool),
+                    Some(&known_hosts),
+                    task_cancel_flag,
+                )
+            },
         )
     })
     .await;
@@ -3867,11 +3955,25 @@ pub(crate) async fn write_remote_file(
         }
     };
     let task_cancel_flag = cancel_flag.clone();
+    let prompt_app = app.clone();
+    let prompt_cancel_flag = cancel_flag.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        write_remote_file_blocking(request, Some(&pool), Some(&known_hosts), task_cancel_flag)
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-edit-write-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                write_remote_file_blocking(
+                    request,
+                    Some(&pool),
+                    Some(&known_hosts),
+                    task_cancel_flag,
+                )
+            },
+        )
     })
     .await;
     let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
@@ -3932,11 +4034,25 @@ pub(crate) async fn preview_remote_file(
         }
     };
     let task_cancel_flag = cancel_flag.clone();
+    let prompt_app = app.clone();
+    let prompt_cancel_flag = cancel_flag.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        read_remote_file_blocking(request, Some(&pool), Some(&known_hosts), task_cancel_flag)
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-preview-{}", uuid::Uuid::new_v4()),
+            move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
+            || {
+                read_remote_file_blocking(
+                    request,
+                    Some(&pool),
+                    Some(&known_hosts),
+                    task_cancel_flag,
+                )
+            },
+        )
     })
     .await;
     let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
@@ -3989,10 +4105,16 @@ pub(crate) async fn update_remote_permissions(
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
+    let prompt_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        update_remote_permissions_blocking(request, Some(&pool), Some(&known_hosts))
+        crate::connection::interactive_auth::with_prompt_scope(
+            prompt_app,
+            format!("sftp-chmod-{}", uuid::Uuid::new_v4()),
+            || false,
+            || update_remote_permissions_blocking(request, Some(&pool), Some(&known_hosts)),
+        )
     })
     .await
     .map_err(|error| RemoteFsError::Other {

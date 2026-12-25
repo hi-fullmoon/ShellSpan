@@ -706,7 +706,13 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
               <span>{t('editor.conflict.description')}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {onReloadEditFromDisk && (
-                  <Button type="button" variant="soft" size="sm" onClick={onReloadEditFromDisk}>
+                  <Button
+                    type="button"
+                    variant="soft"
+                    size="sm"
+                    disabled={activeEdit.saving}
+                    onClick={onReloadEditFromDisk}
+                  >
                     {t('editor.conflict.reload')}
                   </Button>
                 )}
@@ -975,10 +981,14 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const editSessionRef = useRef<SftpEditSession | null>(editSession);
   editSessionRef.current = editSession;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const editLoadRequestIdRef = useRef(0);
   const saveShortcut = platform === 'macos' ? '⌘S' : 'Ctrl+S';
 
   useEffect(() => {
     if (!open) {
+      editLoadRequestIdRef.current += 1;
       setWrap(false);
       setShowLineNumbers(true);
       setMaximized(false);
@@ -989,12 +999,18 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   }, [open]);
 
   const livePath = target?.path ?? content?.path;
+  const livePathRef = useRef(livePath);
+  livePathRef.current = livePath;
   useEffect(() => {
+    editLoadRequestIdRef.current += 1;
     setEditSession((current) => (current && current.path === livePath ? current : null));
     setLoadingEdit(false);
   }, [livePath]);
 
   const guardDirtyAction = useCallback((action: () => void) => {
+    if (editSessionRef.current?.saving) {
+      return;
+    }
     if (editSessionRef.current?.dirty) {
       setPendingAction(() => action);
       return;
@@ -1004,9 +1020,15 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
 
   const handleEnterEditMode = useCallback(async (targetPath: string) => {
     if (!editActions || loadingEdit) return;
+    const requestId = ++editLoadRequestIdRef.current;
+    const isCurrentEditLoad = (): boolean =>
+      openRef.current
+      && editLoadRequestIdRef.current === requestId
+      && livePathRef.current === targetPath;
     setLoadingEdit(true);
     try {
       const loaded: ReadEditableFileResponse = await editActions.readForEdit(targetPath);
+      if (!isCurrentEditLoad()) return;
       if (!loaded.editable) {
         toast.info(t(sftpReadOnlyReasonKey(loaded.readOnlyReason)));
         return;
@@ -1027,10 +1049,13 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         revision: (previous?.revision ?? 0) + 1,
       }));
     } catch (reason: unknown) {
+      if (!isCurrentEditLoad()) return;
       const message = reason instanceof Error ? reason.message : String(reason);
       toast.error(message);
     } finally {
-      setLoadingEdit(false);
+      if (editLoadRequestIdRef.current === requestId) {
+        setLoadingEdit(false);
+      }
     }
   }, [editActions, loadingEdit, t]);
 
@@ -1039,8 +1064,10 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
     if (!editActions || !current || current.saving) return false;
     if (!current.dirty && !force && !current.conflict) return true;
 
+    const isSameSession = (prev: SftpEditSession | null): prev is SftpEditSession =>
+      prev !== null && prev.path === current.path && prev.revision === current.revision;
     const contentToSave = current.draftContent;
-    setEditSession((prev) => (prev ? { ...prev, saving: true } : prev));
+    setEditSession((prev) => (isSameSession(prev) ? { ...prev, saving: true } : prev));
     try {
       const response = await editActions.saveFile({
         path: current.path,
@@ -1051,7 +1078,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         hasBom: current.hasBom,
       });
       if (response.status === 'conflict') {
-        setEditSession((prev) => (prev ? {
+        setEditSession((prev) => (isSameSession(prev) ? {
           ...prev,
           saving: false,
           conflict: {
@@ -1061,7 +1088,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         } : prev));
         return false;
       }
-      setEditSession((prev) => (prev ? {
+      setEditSession((prev) => (isSameSession(prev) ? {
         ...prev,
         baseContent: contentToSave,
         baseSha256: response.sha256,
@@ -1075,7 +1102,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
       toast.success(t('editor.saved'));
       return true;
     } catch (reason: unknown) {
-      setEditSession((prev) => (prev ? { ...prev, saving: false } : prev));
+      setEditSession((prev) => (isSameSession(prev) ? { ...prev, saving: false } : prev));
       const message = reason instanceof Error ? reason.message : String(reason);
       toast.error(t('editor.saveFailed', { error: message }));
       return false;
@@ -1192,6 +1219,20 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
     [showLineNumbers, wrap],
   );
 
+  const guardedFileActions = useMemo<SftpPreviewFileActions | undefined>(() => {
+    if (!fileActions) return undefined;
+    if (!fileActions.isRemote || !fileActions.reveal) return fileActions;
+    const originalReveal = fileActions.reveal;
+    return {
+      ...fileActions,
+      reveal: async (revealTarget) => {
+        guardDirtyAction(() => {
+          void originalReveal(revealTarget);
+        });
+      },
+    };
+  }, [fileActions, guardDirtyAction]);
+
   if (!displayTarget || (!loading && error === undefined && (!resolvedContent || !descriptor))) return null;
   const matchingContent = resolvedContent?.path === displayTarget.path ? resolvedContent : undefined;
   const headerDescriptor = matchingContent ? descriptor : undefined;
@@ -1205,8 +1246,8 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const isPartial = Boolean(matchingContent?.truncated && matchingContent.contentEncoding !== 'none');
   const icon = defaultApplicationIcon?.path === displayTarget.path && defaultApplicationIcon.name === displayTarget.name
     && defaultApplicationIcon.lookup === lookupDefaultIcon ? defaultApplicationIcon.icon : undefined;
-  const fileActionControls = fileActions && (
-    <SftpPreviewOpenControls key={displayTarget.path} target={displayTarget} actions={fileActions} defaultIcon={icon} />
+  const fileActionControls = guardedFileActions && (
+    <SftpPreviewOpenControls key={displayTarget.path} target={displayTarget} actions={guardedFileActions} defaultIcon={icon} />
   );
 
   const noticeActions = fileActions ? (

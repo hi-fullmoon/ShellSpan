@@ -20,6 +20,8 @@ export interface TransferOperation {
     destination: { host?: string; path: string };
   };
   operationId: string;
+  /** Backend cancellation/progress ID for the current retry attempt. */
+  activeAttemptId?: string;
   kind: TransferOperationKind;
   ownerId?: string;
   connectionId?: string;
@@ -55,6 +57,11 @@ interface TransferState {
   updateRemoteCopy: (event: RemoteCopyProgressEvent) => void;
   removeOperation: (operationId: string) => void;
   markOperationRunning: (operationId: string) => void;
+  setOperationAttempt: (
+    operationId: string,
+    attemptId: string,
+    cancel?: () => Promise<void>,
+  ) => void;
   markOperationFailed: (operationId: string, error: string) => void;
   markOperationCompleted: (operationId: string) => void;
   markOperationCancelled: (operationId: string) => void;
@@ -83,7 +90,7 @@ function updateOperationProgress(
   progress: TransferProgressUpdate,
 ): TransferProgressResult {
   const index = operations.findIndex(
-    (operation) => operation.operationId === operationId,
+    (operation) => (operation.activeAttemptId ?? operation.operationId) === operationId,
   );
   const operation = operations[index];
   if (!operation || isStaleProgressEvent(operation)) {
@@ -229,6 +236,18 @@ export const useTransferStore = create<TransferState>()((set) => ({
           : operation,
       ),
       pathOccupancyRevision: state.pathOccupancyRevision + 1,
+    })),
+  setOperationAttempt: (operationId, attemptId, cancel) =>
+    set((state) => ({
+      operations: state.operations.map((operation) =>
+        operation.operationId === operationId
+          ? {
+              ...operation,
+              activeAttemptId: attemptId,
+              ...(cancel !== undefined ? { cancel } : {}),
+            }
+          : operation,
+      ),
     })),
   markOperationFailed: (operationId, error) => {
     logger.error(`Transfer failed: ${operationId}`, error);

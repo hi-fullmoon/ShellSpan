@@ -513,6 +513,12 @@ export const useSftpStore = create<SftpState>()((set) => ({
       const side: SftpSide = target.connectionAttemptIds?.local === attemptId
         ? 'local'
         : 'remote';
+      const detachedCandidate = !target.pendingConnection && getSftpPaneSource(target, side) === 'remote'
+        ? {
+            key: getSftpPaneConnectionKey(target, side),
+            request: getSftpPaneConnection(target, side),
+          }
+        : undefined;
       const reconnectingRestored = isReconnectingRestoredRemotePane(
         target,
         side,
@@ -523,8 +529,7 @@ export const useSftpStore = create<SftpState>()((set) => ({
       const directory = typeof initialDirectory === 'string' ? initialDirectory : locationRequest?.path;
       resolvedConnectionId = target.id;
       nextDirectoryListRequestId(`${target.id}:${side}`);
-      return {
-        connections: updateConnection(state, target.id, (current) => ({
+      const connections = updateConnection(state, target.id, (current) => ({
           ...current,
           ...(side === 'local'
             ? {
@@ -561,7 +566,12 @@ export const useSftpStore = create<SftpState>()((set) => ({
             current.remoteClipboard?.sourceSide === side
               ? undefined
               : current.remoteClipboard,
-        })),
+        }));
+      if (detachedCandidate) {
+        disconnectUnusedRemoteConnections([detachedCandidate], connections);
+      }
+      return {
+        connections,
         activeConnectionId: target.id,
       };
     });
@@ -717,6 +727,9 @@ export const useSftpStore = create<SftpState>()((set) => ({
             }
           : {
               rightSource: 'local' as const,
+              sessionId: undefined,
+              profileId: undefined,
+              connection: { host: '', port: 22, username: '', authMethod: 'password' as const },
               // Keep the left pane's remote title when it is the only remote
               // pane left, so the tab does not lose the host name.
               title: current.leftTitle ?? 'Local',

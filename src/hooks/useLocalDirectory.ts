@@ -8,7 +8,13 @@ import {
 } from '@/lib/ipc/tauri';
 import { getLocalizedErrorMessage } from '@/lib/error';
 import { createLogger } from '@/lib/logger';
-import { useSftpStore, type SftpConnection, type SftpSide } from '@/stores/sftpStore';
+import {
+  getSftpPaneSource,
+  useSftpStore,
+  type SftpConnection,
+  type SftpSide,
+} from '@/stores/sftpStore';
+import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
 import {
   getBackendDirectoryListRequestKey,
   isLatestDirectoryListRequest,
@@ -51,7 +57,11 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
     ): Promise<DirectoryLoadResult> => {
       const isCurrentLocalPane = (): boolean => {
         const current = useSftpStore.getState().connections.find(({ id }) => id === connection.id);
-        return current !== undefined && current.connectionAttemptIds?.[side] === undefined;
+        return (
+          current !== undefined
+          && getSftpPaneSource(current, side) === 'local'
+          && current.connectionAttemptIds?.[side] === undefined
+        );
       };
       if (!canApply() || !isCurrentLocalPane()) return { status: 'ignored' };
       const preserveCurrentOnError = options?.preserveCurrentOnError === true;
@@ -103,9 +113,14 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
   const createLocalEntry = useCallback(
     async (directory: string, name: string, kind: 'file' | 'directory') => {
       await invokeCreateLocalEntry(directory, name, kind);
-      await loadLocalDirectory(directory);
+      await loadLocalDirectory(directory, () => isTransferTargetCurrent(
+        connection,
+        useSftpStore.getState().connections.find((item) => item.id === connection.id),
+        side,
+        directory,
+      ));
     },
-    [loadLocalDirectory],
+    [connection, loadLocalDirectory, side],
   );
 
   const openLocalPath = useCallback(async (path: string) => {

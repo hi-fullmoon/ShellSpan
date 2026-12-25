@@ -38,7 +38,8 @@ import { invokeCancelRemoteCopy, invokeListLocalDirectory, invokeListRemoteDirec
 import { sshRouteKey } from '@/lib/connections/ssh-route';
 import { consumePendingSftpConnectRequest } from '@/lib/host/host-navigation';
 import { getLocalizedErrorMessage } from '@/lib/error';
-import { normalizePortablePath, parentPortablePath } from '@/lib/path-utils';
+import { getPlatform } from '@/lib/platform';
+import { normalizePortablePath, parentPortablePath, portableBaseName, posixBaseName } from '@/lib/path-utils';
 import {
   cancelQueuedPathOperation,
   registerPathOwnerCancellation,
@@ -47,7 +48,11 @@ import {
 } from '@/stores/transferStore';
 import type { ConnectionProfile, RemoteConnectionRequest, RemoteFileKind, UploadConflictPolicy } from '@/types';
 import { serializeSftpWorkspace } from '@/lib/sftp/sftp-workspace';
-import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
+import {
+  isPaneReadyForDrop,
+  isTransferTargetCurrent,
+  isTransferTargetEntriesReady,
+} from '@/lib/sftp/transfer-target';
 import {
   clearSftpWorkspace,
   flushSftpWorkspace,
@@ -260,6 +265,8 @@ interface UploadQueue {
   // Set when the user cancels the batch while it is still queued (pending);
   // the chain task skips it once its turn comes.
   cancelled?: boolean;
+  // Guards against duplicate resolution clicks during exit animation or async work.
+  awaitingConflict?: boolean;
 }
 
 export const SftpContent: React.FC<SftpContentProps> = ({
@@ -396,6 +403,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
   const releaseUploadBatch = useCallback((): void => {
     if (uploadQueueRef.current) {
       uploadQueueRef.current.cancelled = true;
+      uploadQueueRef.current.awaitingConflict = false;
     }
     uploadQueueRef.current = null;
     if (uploadQueueMountedRef.current) setUploadConflict(undefined);
@@ -416,13 +424,12 @@ export const SftpContent: React.FC<SftpContentProps> = ({
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
 
-  const localPathName = (path: string): string => {
-    const normalized = path.replace(/\\/g, '/');
-    return normalized.split('/').filter(Boolean).pop() ?? path;
-  };
+  const sourceBaseName = (path: string, sourceLocal: boolean): string =>
+    (sourceLocal ? portableBaseName(path) : posixBaseName(path));
 
   const normalizeComparableLocalPath = (value: string): string => {
-    let normalized = normalizePortablePath(value);
+    const isPosixAbsolute = value.startsWith('/') && !value.startsWith('//');
+    let normalized = isPosixAbsolute ? value : normalizePortablePath(value);
     while (normalized.length > 1 && normalized.endsWith('/')) {
       normalized = normalized.slice(0, -1);
     }
@@ -443,9 +450,9 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     );
   };
 
-  const remoteDestinationPath = (directory: string, sourcePath: string): string => {
+  const remoteDestinationPath = (directory: string, sourcePath: string, sourceLocal: boolean): string => {
     const base = directory === '/' ? '' : directory.replace(/\/+$/, '');
-    return `${base}/${localPathName(sourcePath)}`;
+    return `${base}/${sourceBaseName(sourcePath, sourceLocal)}`;
   };
 
   const processUploadQueue = React.useCallback(async () => {
@@ -472,9 +479,9 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         .getState()
         .connections.find((candidate) => candidate.id === connection.id);
       const originalSource = getSftpPaneSource(connection, queue.side);
-      // A pane may now show another host/directory. Never use that listing to
-      // decide whether an original destination entry can be overwritten.
-      const latestEntries = isTransferTargetCurrent(connection, latestConnection, queue.side, queue.destination)
+      // A pane may now show another host/directory, or still be loading/errored.
+      // Never use an unready listing to decide whether an entry can be overwritten.
+      const latestEntries = isTransferTargetEntriesReady(connection, latestConnection, queue.side, queue.destination)
         ? (queue.side === 'local' ? latestConnection.localEntries : latestConnection.remoteEntries)
         : (detachedListing ??= originalSource === 'local'
           ? await invokeListLocalDirectory(queue.destination)
@@ -484,21 +491,26 @@ export const SftpContent: React.FC<SftpContentProps> = ({
             requestId: nextDirectoryListRequestId(`${connection.id}:conflict:${queue.operationId}`),
           })).entries;
       if (queue.cancelled) return;
-      const existingByName = new Map(latestEntries.map((entry) => [entry.name, entry]));
+      const targetLocal = queue.side === 'local' ? leftIsLocal : rightIsLocal;
+      const platform = getPlatform();
+      const caseInsensitiveTarget = targetLocal && (platform === 'macos' || platform === 'windows');
+      const conflictKey = (entryName: string): string =>
+        (caseInsensitiveTarget ? entryName.toLowerCase() : entryName);
+      const existingByName = new Map(latestEntries.map((entry) => [conflictKey(entry.name), entry]));
       // Names claimed earlier in this batch are not in the listing yet, but
       // they will be once the upload runs. Count them as conflicts too,
       // otherwise a second same-name file would be dispatched with a 'fail'
       // policy and silently never arrive.
       for (const acceptedPath of queue.accepted) {
-        const acceptedName = localPathName(acceptedPath);
-        if (!existingByName.has(acceptedName)) {
-          existingByName.set(acceptedName, { path: acceptedPath, name: acceptedName, kind: 'file' });
+        const acceptedName = sourceBaseName(acceptedPath, queue.sourceLocal);
+        const acceptedKey = conflictKey(acceptedName);
+        if (!existingByName.has(acceptedKey)) {
+          existingByName.set(acceptedKey, { path: acceptedPath, name: acceptedName, kind: 'file' });
         }
       }
 
       const path = queue.paths[queue.index];
-      const name = localPathName(path);
-      const targetLocal = queue.side === 'local' ? leftIsLocal : rightIsLocal;
+      const name = sourceBaseName(path, queue.sourceLocal);
 
       // Finder/Explorer can report a system drop back onto the directory the
       // item already belongs to. Ignore it before presenting a false conflict.
@@ -512,7 +524,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         continue;
       }
 
-      const existing = existingByName.get(name);
+      const existing = existingByName.get(conflictKey(name));
 
       if (!existing) {
         queue.accepted.push(path);
@@ -547,7 +559,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         .slice(queue.index + 1)
         .reduce(
           (count, remainingPath) =>
-            count + (existingByName.has(localPathName(remainingPath)) ? 1 : 0),
+            count + (existingByName.has(conflictKey(sourceBaseName(remainingPath, queue.sourceLocal))) ? 1 : 0),
           0,
         );
 
@@ -586,6 +598,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         }
       }
 
+      queue.awaitingConflict = true;
       setUploadConflict({
         localPath: path,
         targetName: name,
@@ -676,12 +689,21 @@ export const SftpContent: React.FC<SftpContentProps> = ({
             {
               connectionId: destinationConnectionKey,
               paths: queue.accepted.map((path) =>
-                remoteDestinationPath(queue.destination, path),
+                remoteDestinationPath(queue.destination, path, queue.sourceLocal),
               ),
             },
           ];
+          let remoteCopyAttempt = 0;
           const runRemoteCopy = async (): Promise<void> => {
+            remoteCopyAttempt += 1;
+            const attemptId = remoteCopyAttempt === 1 ? operationId : `${operationId}:attempt-${remoteCopyAttempt}`;
+            request.operationId = attemptId;
             markTransferRunning(operationId);
+            useTransferStore.getState().setOperationAttempt(
+              operationId,
+              attemptId,
+              () => invokeCancelRemoteCopy(attemptId),
+            );
             try {
               const savePending = resumeCandidate && (() => upsertTransferResumeCandidate({
                 ...resumeCandidate,
@@ -689,7 +711,29 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                 conflictPolicies: request.conflictPolicies,
               }));
               await savePending?.();
+              if (
+                useTransferStore.getState().operations.find(
+                  (item) => item.operationId === operationId,
+                )?.status === 'cancelling'
+              ) {
+                markTransferCancelled(operationId);
+                if (resumeCandidate) {
+                  await removeTransferResumeCandidate(operationId);
+                }
+                return;
+              }
               await copyRemoteTransferBatch(request, savePending);
+              if (
+                useTransferStore.getState().operations.find(
+                  (item) => item.operationId === operationId,
+                )?.status === 'cancelling'
+              ) {
+                markTransferCancelled(operationId);
+                if (resumeCandidate) {
+                  await removeTransferResumeCandidate(operationId);
+                }
+                return;
+              }
               markTransferCompleted(operationId);
               if (resumeCandidate) {
                 await removeTransferResumeCandidate(operationId).catch((cleanupError: unknown) =>
@@ -927,7 +971,8 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     applyToRemaining: boolean,
   ): Promise<void> => {
     const queue = uploadQueueRef.current;
-    if (!queue) return;
+    if (!queue || !queue.awaitingConflict) return;
+    queue.awaitingConflict = false;
 
     if (action === 'cancel') {
       releaseUploadBatch();
@@ -939,8 +984,11 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     }
 
     if (action === 'overwrite' || action === 'replace') {
-      queue.accepted.push(queue.paths[queue.index]);
-      queue.policies.push(action);
+      const currentPath = queue.paths[queue.index];
+      if (currentPath !== undefined) {
+        queue.accepted.push(currentPath);
+        queue.policies.push(action);
+      }
     }
 
     queue.index += 1;
@@ -960,6 +1008,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     targetPath?: string,
   ): void => {
     if (payload.side === targetSide) return;
+    if (!isPaneReadyForDrop(connection, targetSide)) return;
     const destination = targetPath ?? (targetSide === 'local' ? connection.localPath : connection.remotePath);
     if (!destination) return;
     const paths = payload.entries.map((entry) => entry.path);
@@ -985,12 +1034,10 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     setPaneState(connection.id, payload.side, { selectedPaths: [] });
   };
 
-  const canSystemDrop = useCallback((side: 'local' | 'remote') => {
-    const isLocal = side === 'local';
-    const loading = isLocal ? connection.localLoading : connection.remoteLoading;
-    const panePath = isLocal ? connection.localPath : connection.remotePath;
-    return !loading && Boolean(panePath);
-  }, [connection.localLoading, connection.localPath, connection.remoteLoading, connection.remotePath]);
+  const canSystemDrop = useCallback(
+    (side: 'local' | 'remote') => isPaneReadyForDrop(connection, side),
+    [connection],
+  );
 
   const handleSystemDrop = useCallback(
     (paths: string[], side: 'local' | 'remote') => {

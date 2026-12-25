@@ -159,6 +159,55 @@ describe('useLocalDirectory', () => {
     expect(state.localLoading).toBe(false);
   });
 
+  it('ignores local directory results after the pane switches to a remote source', async () => {
+    let resolveLocal!: (listing: { path: string; entries: unknown[] }) => void;
+    tauri.invokeListLocalDirectory.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveLocal = resolve; }),
+    );
+
+    const connection = createConnection();
+    connection.leftSource = 'local';
+    connection.localPath = '/Users/a';
+    useSftpStore.setState({
+      connections: [connection],
+      activeConnectionId: connection.id,
+    });
+
+    const { result } = renderHook(() => useLocalDirectory(connection, 'local'));
+    let pendingLoad!: Promise<DirectoryLoadResult>;
+    act(() => {
+      pendingLoad = result.current.loadLocalDirectory('/Users/a');
+    });
+    await vi.waitFor(() => {
+      expect(tauri.invokeListLocalDirectory).toHaveBeenCalledTimes(1);
+    });
+
+    // Pane finishes switching to a remote server while local listing is in flight.
+    useSftpStore.setState((state) => ({
+      connections: state.connections.map((item) =>
+        item.id === connection.id
+          ? {
+              ...item,
+              leftSource: 'remote' as const,
+              localPath: '/srv/remote',
+              localEntries: [],
+              connectionAttemptIds: undefined,
+            }
+          : item,
+      ),
+    }));
+
+    let outcome!: DirectoryLoadResult;
+    await act(async () => {
+      resolveLocal({ path: '/Users/a', entries: [file] });
+      outcome = await pendingLoad;
+    });
+
+    expect(outcome.status).toBe('ignored');
+    expect(useSftpStore.getState().connections[0]?.localPath).toBe('/srv/remote');
+    expect(useSftpStore.getState().connections[0]?.localEntries).toEqual([]);
+  });
+
   it('ignores a late local listing if the connection is removed while loading', async () => {
     let resolveListing!: (listing: { path: string; entries: unknown[] }) => void;
     tauri.invokeListLocalDirectory.mockImplementationOnce(

@@ -990,4 +990,56 @@ describe('sftpStore', () => {
     );
     expect(useSftpStore.getState().connections[0]?.remoteLoading).toBe(false);
   });
+
+  it('clears profileId, sessionId, and connection host when switching right pane to local', () => {
+    useSftpStore.getState().addConnection(
+      {
+        sessionId: 's1',
+        title: 'Server A',
+        host: 'a.example.com',
+        port: 22,
+        username: 'alice',
+      },
+      { ...baseConnection.connection, host: 'a.example.com' },
+      'profile-a',
+    );
+    const id = useSftpStore.getState().connections[0]!.id;
+
+    useSftpStore.getState().setPaneLocal(id, 'remote');
+    const updated = useSftpStore.getState().connections[0]!;
+    expect(updated.rightSource).toBe('local');
+    expect(updated.profileId).toBeUndefined();
+    expect(updated.sessionId).toBeUndefined();
+    expect(updated.connection.host).toBe('');
+  });
+
+  it('disconnects the replaced remote host when resolveConnectionAttempt switches servers', () => {
+    const oldRemote = { host: 'old-attempt.example', port: 22, username: 'u', authMethod: 'password' as const };
+    const newRemote = { host: 'new-attempt.example', port: 22, username: 'u', authMethod: 'password' as const };
+    useSftpStore.getState().addConnection(
+      { sessionId: 'c1', title: 'Old', host: oldRemote.host, port: 22, username: 'u' },
+      oldRemote,
+      'profile-old',
+    );
+    const id = useSftpStore.getState().connections[0]!.id;
+
+    const attemptId = useSftpStore.getState().beginConnectionAttempt({
+      title: 'New',
+      host: newRemote.host,
+      port: 22,
+      username: 'u',
+      profileId: 'profile-new',
+      connection: newRemote,
+    }, id, 'remote', 'attempt-switch');
+
+    useSftpStore.getState().resolveConnectionAttempt(
+      attemptId,
+      { sessionId: 'c2', title: 'New', host: newRemote.host, port: 22, username: 'u' },
+      newRemote,
+      'profile-new',
+    );
+
+    expect(invokeDisconnectSftp).toHaveBeenCalledTimes(1);
+    expect(invokeDisconnectSftp).toHaveBeenCalledWith(oldRemote);
+  });
 });

@@ -56,7 +56,8 @@ export function normalizePortablePath(path: string): string {
 }
 
 export function parsePortablePath(path: string): ParsedPath {
-  const normalized = normalizePortablePath(path);
+  const isPosixAbsolute = path.startsWith('/') && !path.startsWith('//');
+  const normalized = isPosixAbsolute ? path : normalizePortablePath(path);
   const driveMatch = normalized.match(/^([A-Za-z]:)(?:\/|$)/);
   const uncMatch = normalized.match(/^\/\/([^/]+)\/([^/]+)(?:\/|$)/);
 
@@ -81,6 +82,23 @@ export function parsePortablePath(path: string): ParsedPath {
   }));
 
   return { normalized, rootLabel, rootPath, segments };
+}
+
+export function posixBaseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, '');
+  if (!trimmed) return path;
+  const lastSlash = trimmed.lastIndexOf('/');
+  return lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
+}
+
+export function portableBaseName(path: string): string {
+  if (path.startsWith('/') && !path.startsWith('//')) {
+    return posixBaseName(path);
+  }
+  const normalized = normalizePortablePath(path).replace(/\/+$/, '');
+  if (!normalized) return path;
+  const lastSlash = normalized.lastIndexOf('/');
+  return lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
 }
 
 /**

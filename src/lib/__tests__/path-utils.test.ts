@@ -8,6 +8,8 @@ import {
   parentPortablePath,
   parsePosixPath,
   parsePortablePath,
+  portableBaseName,
+  posixBaseName,
   stripWindowsVerbatimPath,
 } from '../path-utils';
 
@@ -93,5 +95,21 @@ describe('portable path utilities', () => {
     expect(stripWindowsVerbatimPath('/srv/app/weird\\name.txt')).toBe(
       '/srv/app/weird\\name.txt',
     );
+  });
+
+  it('preserves literal backslashes in POSIX local paths and extracts base names safely', () => {
+    expect(parsePortablePath('/Users/alice/a\\b')).toMatchObject({
+      rootPath: '/',
+      segments: [
+        { name: 'Users', path: '/Users' },
+        { name: 'alice', path: '/Users/alice' },
+        { name: 'a\\b', path: '/Users/alice/a\\b' },
+      ],
+    });
+    expect(parentPortablePath('/Users/alice/a\\b')).toBe('/Users/alice');
+    expect(posixBaseName('/data/foo\\bar.txt')).toBe('foo\\bar.txt');
+    expect(posixBaseName('/data/dir/')).toBe('dir');
+    expect(portableBaseName('/Users/alice/foo\\bar.txt')).toBe('foo\\bar.txt');
+    expect(portableBaseName('C:\\Users\\alice\\bar.txt')).toBe('bar.txt');
   });
 });

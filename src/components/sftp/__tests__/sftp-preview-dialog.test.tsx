@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
@@ -1146,5 +1146,83 @@ describe('SftpPreviewDialog', () => {
       expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'editor.save' })).toBeDisabled();
+  });
+
+  it('ignores stale readForEdit completion after navigating to another file', async () => {
+    let resolveFirstEdit!: (value: {
+      path: string;
+      name: string;
+      content: string;
+      size: number;
+      isText: boolean;
+      contentEncoding: 'utf8';
+      truncated: boolean;
+      editable: boolean;
+      largeFileMode: boolean;
+      readOnlyReason: null;
+      lineEnding: 'lf';
+      hasBom: boolean;
+      sha256: string;
+      modifiedMs: number;
+    }) => void;
+    const readForEdit = vi.fn().mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFirstEdit = resolve; }),
+    );
+    const saveFile = vi.fn();
+
+    const { rerender } = render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/a.conf', name: 'a.conf', content: 'A\n', size: 2 })}
+        onClose={vi.fn()}
+        editActions={{
+          isRemote: false,
+          maxEditBytes: 5 * 1024 * 1024,
+          readForEdit,
+          saveFile,
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'editor.edit' }));
+    await waitFor(() => expect(readForEdit).toHaveBeenCalledWith('/srv/a.conf'));
+
+    // Navigate to file B before A's readForEdit settles.
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/b.conf', name: 'b.conf', content: 'B\n', size: 2 })}
+        onClose={vi.fn()}
+        editActions={{
+          isRemote: false,
+          maxEditBytes: 5 * 1024 * 1024,
+          readForEdit,
+          saveFile,
+        }}
+      />,
+    );
+
+    await act(async () => {
+      resolveFirstEdit({
+        path: '/srv/a.conf',
+        name: 'a.conf',
+        content: 'A\n',
+        size: 2,
+        isText: true,
+        contentEncoding: 'utf8',
+        truncated: false,
+        editable: true,
+        largeFileMode: false,
+        readOnlyReason: null,
+        lineEnding: 'lf',
+        hasBom: false,
+        sha256: 'hash-a',
+        modifiedMs: 1_000,
+      });
+      await Promise.resolve();
+    });
+
+    // File B must stay in read-only preview and not adopt stale editSession for A.
+    expect(document.querySelector('[data-slot="code-editor"]')).not.toBeInTheDocument();
   });
 });

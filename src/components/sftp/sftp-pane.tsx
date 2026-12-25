@@ -31,6 +31,7 @@ import { type UseSftpPaneActionsResult } from '@/hooks/useSftpPaneActions';
 import type { FileEntry } from './utils';
 import type { SftpDndPayload } from './sftp-dnd-context';
 import { isPortableRootPath, isPosixRootPath, parentPortablePath, parentPosixPath } from '@/lib/path-utils';
+import { isPaneReadyForDrop } from '@/lib/sftp/transfer-target';
 import { hasActivePathOperation, useTransferStore } from '@/stores/transferStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { eventMatchesShortcut } from '@/lib/shortcuts';
@@ -58,7 +59,7 @@ interface HistoryState {
   index: number;
 }
 
-type NavigationHistoryMode = 'push' | { moveIndex: number };
+type NavigationHistoryMode = 'push' | { moveIndex: number; navId: number };
 
 function formatNavigationErrorToast(
   error: unknown,
@@ -120,10 +121,12 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const findShortcut = useAppStore((state) => state.shortcuts.findSftp ?? DEFAULT_SHORTCUTS.findSftp);
     const paneRef = useRef<HTMLDivElement | null>(null);
     const defaultShowHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
+    const canAcceptDrop = isPaneReadyForDrop(connection, side);
     const { active: activeDnd, over: overDnd } = useDndContext();
     const { setNodeRef, isOver } = useDroppable({
       id: `sftp-pane-${side}-${connection.id}`,
       data: { side },
+      disabled: !canAcceptDrop,
     });
 
     const mergedRef = useCallback(
@@ -143,7 +146,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const activeDrag = activeDnd?.data.current as SftpDndPayload | undefined;
     const overDropData = overDnd?.data.current as { side?: SftpSide; targetPath?: string } | undefined;
     const isTargetingSubdirectory = overDropData?.side === side && Boolean(overDropData?.targetPath);
-    const canAcceptActiveDrag = !!activeDrag && activeDrag.side !== side && !isTargetingSubdirectory;
+    const canAcceptActiveDrag = canAcceptDrop && !!activeDrag && activeDrag.side !== side && !isTargetingSubdirectory;
     const path = side === 'local' ? connection.localPath : connection.remotePath;
     const entries = side === 'local' ? connection.localEntries : connection.remoteEntries;
     const pane = side === 'local' ? connection.localPane : connection.remotePane;
@@ -203,6 +206,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const initialPathSyncedRef = useRef(false);
     const failedTargetPathRef = useRef<string | undefined>(undefined);
     const pendingHistoryIndexRef = useRef<number | undefined>(undefined);
+    const historyNavigationIdRef = useRef(0);
     const paneSourceKey = isLocal
       ? 'local'
       : `remote:${getSftpPaneConnectionKey(connection, side)}`;
@@ -215,6 +219,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       previousPaneSourceKeyRef.current = paneSourceKey;
       initialPathSyncedRef.current = Boolean(path);
       failedTargetPathRef.current = undefined;
+      historyNavigationIdRef.current += 1;
       pendingHistoryIndexRef.current = undefined;
       refreshRunIdRef.current += 1;
       setRefreshing(false);
@@ -305,6 +310,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     }, [connecting, isLocal, loadLocalDirectory, loadRemoteDirectory, restorePending]);
 
     const triggerRefresh = useCallback((): void => {
+      historyNavigationIdRef.current += 1;
+      pendingHistoryIndexRef.current = undefined;
       const runId = ++refreshRunIdRef.current;
       const startSourceKey = paneSourceKeyRef.current;
       const finish = (): void => {
@@ -351,6 +358,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           onSelectedPathsChange(new Set());
         }
         if (historyMode === 'push') {
+          historyNavigationIdRef.current += 1;
           pendingHistoryIndexRef.current = undefined;
         }
         refreshRunIdRef.current += 1;
@@ -377,8 +385,17 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             : loadRemoteDirectory(target, isCurrentNavigationContext, undefined, { preserveCurrentOnError });
 
         void loadPromise.then((result) => {
-          if (!result || result.status === 'ignored' || !isCurrentNavigationContext()) return;
-          pendingHistoryIndexRef.current = undefined;
+          const isCurrentHistoryMove =
+            historyMode !== 'push' && historyNavigationIdRef.current === historyMode.navId;
+          if (!result || result.status === 'ignored' || !isCurrentNavigationContext()) {
+            if (isCurrentHistoryMove) {
+              pendingHistoryIndexRef.current = undefined;
+            }
+            return;
+          }
+          if (historyMode === 'push' || isCurrentHistoryMove) {
+            pendingHistoryIndexRef.current = undefined;
+          }
           if (result.status === 'preserved-error') {
             toastError(formatNavigationErrorToast(result.error, target, tRef.current));
             return;
@@ -449,8 +466,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       const baseIndex = pendingHistoryIndexRef.current ?? current.index;
       if (baseIndex <= 0) return;
       const nextIndex = baseIndex - 1;
+      const navId = ++historyNavigationIdRef.current;
       pendingHistoryIndexRef.current = nextIndex;
-      navigateTo(current.stack[nextIndex], { moveIndex: nextIndex });
+      navigateTo(current.stack[nextIndex], { moveIndex: nextIndex, navId });
     }, [navigateTo]);
 
     const goForward = useCallback((): void => {
@@ -458,8 +476,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       const baseIndex = pendingHistoryIndexRef.current ?? current.index;
       if (baseIndex >= current.stack.length - 1) return;
       const nextIndex = baseIndex + 1;
+      const navId = ++historyNavigationIdRef.current;
       pendingHistoryIndexRef.current = nextIndex;
-      navigateTo(current.stack[nextIndex], { moveIndex: nextIndex });
+      navigateTo(current.stack[nextIndex], { moveIndex: nextIndex, navId });
     }, [navigateTo]);
 
     const handleParentDirectory = useCallback((): void => {
@@ -567,7 +586,15 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       </>
     );
 
-    const selectedEntries = useMemo(() => visibleEntries.filter((entry) => selectedPaths.has(entry.path)), [visibleEntries, selectedPaths]);
+    const normalizedFilterQuery = searchQuery.trim().toLowerCase();
+    const filteredVisibleEntries = useMemo(() => {
+      if (!normalizedFilterQuery) return visibleEntries;
+      return visibleEntries.filter((entry) => entry.name.toLowerCase().includes(normalizedFilterQuery));
+    }, [normalizedFilterQuery, visibleEntries]);
+    const selectedEntries = useMemo(
+      () => filteredVisibleEntries.filter((entry) => selectedPaths.has(entry.path)),
+      [filteredVisibleEntries, selectedPaths],
+    );
     const selectedEntryPaths = useMemo(() => selectedEntries.map((entry) => entry.path), [selectedEntries]);
     const pathOccupancyRevision = useTransferStore((state) => state.pathOccupancyRevision);
     const selectionBusy = useMemo(
@@ -595,8 +622,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     );
 
     const handleSelectAll = useCallback((): void => {
-      onSelectedPathsChange(new Set(visibleEntries.map((entry) => entry.path)));
-    }, [visibleEntries, onSelectedPathsChange]);
+      onSelectedPathsChange(new Set(filteredVisibleEntries.map((entry) => entry.path)));
+    }, [filteredVisibleEntries, onSelectedPathsChange]);
 
     const handleExitBatchMode = useCallback((): void => {
       actions.onToggleBatchMode();
@@ -641,7 +668,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             break;
           case 'download':
             if (selectedEntries.length > 1) {
-              void actions.onBatchDownload();
+              void actions.onBatchDownload(selectedEntries);
             } else {
               void actions.onDownload(singleSelection);
             }
@@ -746,11 +773,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const canGoBack = history.index > 0;
     const canGoForward = history.index < history.stack.length - 1;
     const canGoParent = Boolean(path) && !(isLocal ? isPortableRootPath(path) : isPosixRootPath(path));
-    const normalizedFilterQuery = searchQuery.trim().toLowerCase();
-    const filteredMatchCount = useMemo(() => {
-      if (!normalizedFilterQuery) return visibleEntries.length;
-      return visibleEntries.filter((entry) => entry.name.toLowerCase().includes(normalizedFilterQuery)).length;
-    }, [normalizedFilterQuery, visibleEntries]);
+    const filteredMatchCount = filteredVisibleEntries.length;
     const handleClearFilter = useCallback((): void => {
       setSearchQuery('');
       searchInputRef.current?.focus();
@@ -1184,7 +1207,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   <Button
                     variant="secondary"
                     size="xs"
-                    onClick={() => actions.onCopy()}
+                    onClick={() => actions.onCopy(selectedEntries)}
                     disabled={selectedEntries.length === 0}
                   >
                     {t('sftp.contextMenu.copy')}
@@ -1203,7 +1226,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   <Button
                     variant="default"
                     size="xs"
-                    onClick={() => void actions.onBatchDownload()}
+                    onClick={() => void actions.onBatchDownload(selectedEntries)}
                     disabled={selectedEntries.length === 0 || selectionBusy}
                   >
                     {t('common.download')}

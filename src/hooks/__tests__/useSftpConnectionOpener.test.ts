@@ -13,6 +13,7 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokeCheckHostKey: vi.fn(),
   invokeTrustHost: vi.fn(),
   invokeWarmRemoteConnection: vi.fn().mockResolvedValue(undefined),
+  invokeDisconnectSftp: vi.fn().mockResolvedValue(undefined),
   parseRemoteFsError: vi.fn((error: unknown) => {
     if (typeof error !== 'object' || error === null || !('type' in error)) return null;
     const type = (error as { type?: string }).type;

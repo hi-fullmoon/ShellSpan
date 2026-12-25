@@ -1645,4 +1645,42 @@ describe('SftpPane', () => {
     });
     expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
   });
+
+  it('limits batch Select All and bulk actions to entries matching the active search filter', () => {
+    const connection = createConnection();
+    connection.localPath = '/Users/dev';
+    connection.localEntries = [
+      { path: '/Users/dev/important.db', name: 'important.db', kind: 'file', size: 100 },
+      { path: '/Users/dev/tmp-1.log', name: 'tmp-1.log', kind: 'file', size: 10 },
+      { path: '/Users/dev/tmp-2.log', name: 'tmp-2.log', kind: 'file', size: 20 },
+    ];
+    connection.localPane.batchMode = true;
+    const onSelectedPathsChange = vi.fn();
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="local"
+        active
+        actions={createMockActions()}
+        selectedPaths={new Set(['/Users/dev/important.db', '/Users/dev/tmp-1.log'])}
+        onSelectedPathsChange={onSelectedPathsChange}
+      />,
+    );
+
+    // Open search and filter down to `tmp`.
+    act(() => {
+      document.dispatchEvent(new Event('shellspan:find-sftp'));
+    });
+    const searchInput = screen.getByPlaceholderText('sftp.filter');
+    fireEvent.change(searchInput, { target: { value: 'tmp' } });
+
+    // Only the 1 visible selected entry (`tmp-1.log`) should count, not hidden `important.db`.
+    expect(screen.getByText('sftp.selection.selectedCount')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.selection.selectAll' }));
+    expect(onSelectedPathsChange).toHaveBeenCalledWith(
+      new Set(['/Users/dev/tmp-1.log', '/Users/dev/tmp-2.log']),
+    );
+  });
 });

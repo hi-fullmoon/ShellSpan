@@ -925,3 +925,26 @@
             drop(bulk_permits);
         });
     }
+
+    #[test]
+    fn invalidate_removes_in_flight_handshake_generation() {
+        let pool = SftpPool::default();
+        let request = sample_request();
+        let key = connection_key(&request);
+
+        let leader = begin_leader(&pool, &key);
+        assert!(pool
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(&key));
+
+        pool.invalidate(&request);
+
+        let in_flight = pool
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(!connect_generation_is_current(&in_flight, &leader));
+        assert!(!in_flight.contains_key(&key));
+    }

@@ -39,7 +39,7 @@ import { createLogger } from '@/lib/logger';
 import { classifyError, getErrorMessage, getLocalizedErrorMessage } from '@/lib/error';
 import { promptForMissingKeychainKey } from '@/lib/connections/keychain-key-prompt';
 import { sshRouteKey } from '@/lib/connections/ssh-route';
-import { normalizePortablePath } from '@/lib/path-utils';
+import { normalizePortablePath, portableBaseName, posixBaseName } from '@/lib/path-utils';
 import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
 import { notifyTransferCleanupWarnings } from '@/lib/sftp/transfer-resume';
 import { useAppStore } from '@/stores/appStore';
@@ -89,8 +89,7 @@ function createOperationId(connectionId: string, kind: string): string {
 }
 
 function pathBaseName(path: string): string {
-  const normalized = normalizePortablePath(path).replace(/\/+$/, '');
-  return normalized.split('/').filter(Boolean).pop() ?? path;
+  return portableBaseName(path);
 }
 
 function remoteJoin(directory: string, name: string): string {
@@ -548,7 +547,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
           throw copyError;
         }
       };
-      const sourceName = sourcePath.replace(/\\/g, '/').split('/').pop() ?? sourcePath;
+      const sourceName = posixBaseName(sourcePath);
       const destinationBase = destinationDirectory === '/' ? '' : destinationDirectory.replace(/\/+$/, '');
       const destinationPath = `${destinationBase}/${sourceName}`;
       addOperation({
@@ -661,6 +660,8 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
     async (localPaths: string[], destinationDirectory: string, operationId = createOperationId(connection.id, 'upload'), conflictPolicies: UploadConflictPolicy[] = []) => {
       let currentLocalPaths = localPaths;
       let currentConflictPolicies = conflictPolicies;
+      let attemptNumber = 0;
+      let activeAttemptId = operationId;
       let runUpload: () => Promise<void>;
       const setUploadOperationRunning = () => {
         const currentTargetPaths = currentLocalPaths.map((path) =>
@@ -668,6 +669,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
         );
         addOperation({
           operationId,
+          activeAttemptId,
           kind: 'upload',
           route: {
             source: { path: localPaths.join('\n') },
@@ -683,21 +685,30 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
           completedSteps: 0,
           status: 'running',
           retry: runUpload,
-          cancel: () => invokeCancelUpload(operationId),
+          cancel: () => invokeCancelUpload(activeAttemptId),
         });
       };
       runUpload = async (): Promise<void> => {
         markOperationRunning(operationId);
         try {
-          setUploadOperationRunning();
           await runWithConfiguredRetries(
             async () => {
+              attemptNumber += 1;
+              activeAttemptId = attemptNumber === 1 ? operationId : `${operationId}:attempt-${attemptNumber}`;
+              setUploadOperationRunning();
+              if (
+                useTransferStore.getState().operations.find(
+                  (item) => item.operationId === operationId,
+                )?.status === 'cancelling'
+              ) {
+                throw new Error('upload cancelled');
+              }
               const batchResult = await invokeUploadLocalPaths({
                 ...remoteConnection,
                 destinationDirectory,
                 localPaths: currentLocalPaths,
                 conflictPolicies: currentConflictPolicies,
-                operationId,
+                operationId: activeAttemptId,
               });
               notifyTransferCleanupWarnings(batchResult.items);
               const failureMessage = summarizeFailedItems('upload', batchResult);
@@ -773,10 +784,13 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
     async (remotePaths: string[], destinationDirectory: string, operationId = createOperationId(connection.id, 'download'), conflictPolicies: UploadConflictPolicy[] = [], saveDestination?: SaveFileDestination) => {
       let currentRemotePaths = remotePaths;
       let currentConflictPolicies = conflictPolicies;
+      let attemptNumber = 0;
+      let activeAttemptId = operationId;
       let runDownload: () => Promise<void>;
       const setDownloadOperationRunning = () => {
         addOperation({
           operationId,
+          activeAttemptId,
           kind: 'download',
           route: {
             source: { host: `${remoteConnection.username}@${remoteConnection.host}:${remoteConnection.port}`, path: remotePaths.join('\n') },
@@ -792,21 +806,30 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
           completedSteps: 0,
           status: 'running',
           retry: runDownload,
-          cancel: () => invokeCancelDownload(operationId),
+          cancel: () => invokeCancelDownload(activeAttemptId),
         });
       };
       runDownload = async (): Promise<void> => {
         try {
-          setDownloadOperationRunning();
           await runWithConfiguredRetries(
             async () => {
+              attemptNumber += 1;
+              activeAttemptId = attemptNumber === 1 ? operationId : `${operationId}:attempt-${attemptNumber}`;
+              setDownloadOperationRunning();
+              if (
+                useTransferStore.getState().operations.find(
+                  (item) => item.operationId === operationId,
+                )?.status === 'cancelling'
+              ) {
+                throw new Error('download cancelled');
+              }
               const batchResult = await invokeDownloadRemotePaths({
                 ...remoteConnection,
                 remotePaths: currentRemotePaths,
                 destinationDirectory,
                 saveDestination,
                 conflictPolicies: currentConflictPolicies,
-                operationId,
+                operationId: activeAttemptId,
               });
               const failureMessage = summarizeFailedItems('download', batchResult);
               if (failureMessage) {

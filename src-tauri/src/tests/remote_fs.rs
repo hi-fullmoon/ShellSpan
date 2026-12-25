@@ -2581,3 +2581,63 @@
             ]
         );
     }
+
+    #[test]
+    fn unique_remote_hidden_path_uses_posix_slashes_only() {
+        let nested = unique_remote_hidden_path(Path::new("/srv/app/report.txt"), "upload");
+        let nested_str = path_to_string(&nested);
+        assert!(nested_str.starts_with("/srv/app/.shellspan-upload-"));
+        assert!(!nested_str.contains('\\'));
+
+        let root_file = unique_remote_hidden_path(Path::new("/report.txt"), "upload-backup");
+        let root_str = path_to_string(&root_file);
+        assert!(root_str.starts_with("/.shellspan-upload-backup-"));
+        assert!(!root_str.contains('\\'));
+    }
+
+    #[test]
+    fn is_connection_error_matches_libssh2_session_disconnect_and_timeout_codes() {
+        for message in [
+            "failed to inspect remote path: [Session(-7)] Unable to send SYMLINK/READLINK command",
+            "failed to rename remote path: [Session(-13)] Error waiting for status message",
+            "failed to read directory: [Session(-9)] Error waiting for FXP STATUS",
+            "failed to stat path: [Session(-43)] Error waiting for FXP STATUS",
+            "failed to write: [Session(-30)] socket timeout",
+        ] {
+            assert!(
+                is_connection_error(&RemoteFsError::Other {
+                    message: message.to_string(),
+                }),
+                "expected connection error for: {message}"
+            );
+        }
+
+        for non_connection in [
+            "failed to open remote file: [SFTP(2)] No such file",
+            "failed to rename remote path: [Session(-31)] SFTP protocol error",
+            "rename target already exists: /srv/app/a.txt",
+        ] {
+            assert!(
+                !is_connection_error(&RemoteFsError::Other {
+                    message: non_connection.to_string(),
+                }),
+                "did not expect connection error for: {non_connection}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_remote_path_rejects_unsafe_paths_and_strips_trailing_slash() {
+        assert_eq!(
+            validate_remote_path("/srv/current/", false).unwrap(),
+            "/srv/current"
+        );
+        assert_eq!(validate_remote_path("/", true).unwrap(), "/");
+        assert!(validate_remote_path("/", false).is_err());
+        assert!(validate_remote_path("///", false).is_err());
+        assert!(validate_remote_path("", false).is_err());
+        assert!(validate_remote_path("relative/path", false).is_err());
+        assert!(validate_remote_path("/srv/../etc", false).is_err());
+        assert!(validate_remote_path("/srv/./app", false).is_err());
+        assert!(validate_remote_path("/srv/app\0evil", false).is_err());
+    }

@@ -181,4 +181,52 @@ describe('SftpUploadConflictDialog', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('shows Replace instead of Overwrite when source and target kinds mismatch (directory vs file)', () => {
+    const onResolve = vi.fn();
+    render(
+      <SftpUploadConflictDialog
+        open
+        conflict={{
+          localPath: '/tmp/app',
+          targetName: 'app',
+          sourceKind: 'directory',
+          existingKind: 'file',
+          remainingConflicts: 0,
+        }}
+        onClose={vi.fn()}
+        onResolve={onResolve}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'sftp.conflict.overwrite' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'sftp.conflict.mergeOverwrite' })).not.toBeInTheDocument();
+    const replaceButton = screen.getByRole('button', { name: 'sftp.conflict.replace' });
+    fireEvent.click(replaceButton);
+    // Double-click must not re-invoke onResolve for the same conflict snapshot.
+    fireEvent.click(replaceButton);
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    expect(onResolve).toHaveBeenCalledWith('replace', false);
+  });
+
+  it('hides Merge & Overwrite when a file conflicts with an existing directory', () => {
+    render(
+      <SftpUploadConflictDialog
+        open
+        conflict={{
+          localPath: '/tmp/app',
+          targetName: 'app',
+          sourceKind: 'file',
+          existingKind: 'directory',
+          remainingConflicts: 0,
+        }}
+        onClose={vi.fn()}
+        onResolve={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'sftp.conflict.mergeOverwrite' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'sftp.conflict.replace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'sftp.conflict.skip' })).toBeInTheDocument();
+  });
 });

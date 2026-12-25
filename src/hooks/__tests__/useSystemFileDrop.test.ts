@@ -162,4 +162,30 @@ describe('useSystemFileDrop', () => {
     expect(leftElement.getBoundingClientRect).toHaveBeenCalledTimes(1);
     expect(rightElement.getBoundingClientRect).toHaveBeenCalledTimes(1);
   });
+
+  it('scales physical drop coordinates by devicePixelRatio on HiDPI displays', async () => {
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
+    try {
+      const leftRef = { current: createElement({ left: 0, right: 400, top: 0, bottom: 600 }) };
+      const rightRef = { current: createElement({ left: 400, right: 800, top: 0, bottom: 600 }) };
+      const { result } = renderHook(() =>
+        useSystemFileDrop({
+          leftPaneRef: leftRef as RefObject<HTMLElement>,
+          rightPaneRef: rightRef as RefObject<HTMLElement>,
+          onDrop: mockOnDrop,
+        }),
+      );
+
+      // Physical (600, 200) at 2x DPR = logical (300, 100) -> left pane, not right.
+      handlers[0]!({ payload: { type: 'over', position: { x: 600, y: 200 }, paths: [] } });
+      await waitFor(() => expect(result.current.hoveredSide).toBe('local'));
+
+      // Physical (1000, 200) at 2x DPR = logical (500, 100) -> right pane.
+      handlers[0]!({ payload: { type: 'drop', position: { x: 1000, y: 200 }, paths: ['/a/file.txt'] } });
+      await waitFor(() => expect(mockOnDrop).toHaveBeenCalledWith(['/a/file.txt'], 'remote'));
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr });
+    }
+  });
 });

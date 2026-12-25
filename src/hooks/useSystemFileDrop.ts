@@ -47,6 +47,11 @@ export function useSystemFileDrop(options: UseSystemFileDropOptions): UseSystemF
       return cachedRects;
     };
 
+    const toLogicalPosition = (position: { x: number; y: number }): { x: number; y: number } => {
+      const scale = window.devicePixelRatio || 1;
+      return { x: position.x / scale, y: position.y / scale };
+    };
+
     const unlistenPromise = getCurrentWindow().onDragDropEvent((event: TauriEvent<DragDropEvent>) => {
       if (cancelled) return;
       const { payload } = event;
@@ -54,13 +59,13 @@ export function useSystemFileDrop(options: UseSystemFileDropOptions): UseSystemF
         case 'enter': {
           setDragActive(true);
           const rects = getPaneRects(true);
-          setHoveredSide(resolveSideFromRects(payload.position, rects.left, rects.right));
+          setHoveredSide(resolveSideFromRects(toLogicalPosition(payload.position), rects.left, rects.right));
           break;
         }
         case 'over': {
           setDragActive(true);
           const rects = getPaneRects(false);
-          setHoveredSide(resolveSideFromRects(payload.position, rects.left, rects.right));
+          setHoveredSide(resolveSideFromRects(toLogicalPosition(payload.position), rects.left, rects.right));
           break;
         }
         case 'leave': {
@@ -74,7 +79,7 @@ export function useSystemFileDrop(options: UseSystemFileDropOptions): UseSystemF
           cachedRects = null;
           setDragActive(false);
           setHoveredSide(null);
-          const side = resolveSideFromRects(payload.position, rects.left, rects.right);
+          const side = resolveSideFromRects(toLogicalPosition(payload.position), rects.left, rects.right);
           if (side) {
             if (!optionsRef.current.canDrop || optionsRef.current.canDrop(side)) {
               optionsRef.current.onDrop(payload.paths, side);

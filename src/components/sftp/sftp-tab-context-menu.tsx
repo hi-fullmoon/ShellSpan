@@ -8,7 +8,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
 import { getShortcutKeys } from '@/lib/shortcuts';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
+import { getSftpPaneSource, useSftpStore, type SftpConnection } from '@/stores/sftpStore';
 import { PromptDialog } from './sftp-dialogs';
 import type { ConnectionProfile } from '@/types';
 import { useProfileStore } from '@/stores/profileStore';
@@ -187,8 +187,12 @@ export const SftpTabContextMenu: React.FC<SftpTabContextMenuProps> = ({
     onClose();
   };
 
+  const canDuplicate = Boolean(
+    target.profileId && getSftpPaneSource(target, 'remote') === 'remote',
+  );
+
   const handleDuplicate = (): void => {
-    if (!target.profileId) {
+    if (!canDuplicate || !target.profileId) {
       onClose();
       return;
     }
@@ -242,7 +246,7 @@ export const SftpTabContextMenu: React.FC<SftpTabContextMenuProps> = ({
         >
           {t('common.rename')}
         </MenuItem>
-        <MenuItem onClick={handleDuplicate} disabled={!target.profileId}>
+        <MenuItem onClick={handleDuplicate} disabled={!canDuplicate}>
           {t('common.duplicate')}
         </MenuItem>
         <Separator className="my-0.5" />

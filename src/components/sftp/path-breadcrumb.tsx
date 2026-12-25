@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import type { LocaleKey } from '@/locales';
 import {
-  normalizePortablePath,
+  formatDisplayLocalPath,
   parsePortablePath,
   parsePosixPath,
   type PathSegment,
@@ -168,7 +168,7 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
       e.preventDefault();
       setIsEditing(false);
       const target = editValue.trim();
-      onNavigate(pathKind === 'local' ? normalizePortablePath(target) : target);
+      onNavigate(pathKind === 'local' ? formatDisplayLocalPath(target) : target);
     } else if (e.key === 'Escape') {
       setIsEditing(false);
       setEditValue(path);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogDescription,
@@ -39,7 +39,12 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
 }) => {
   const { t, locale } = useI18n();
   const [applyToRemaining, setApplyToRemaining] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const displayConflict = useLastValue(conflict);
+
+  useEffect(() => {
+    setSubmitted(false);
+  }, [open, conflict]);
 
   // Only guard the initial mount: once a payload has been seen, the snapshot
   // keeps it alive during the exit animation so the fade-out isn't cut off.
@@ -54,6 +59,11 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
     ? formatModified(displayConflict.existingModifiedAt, locale)
     : undefined;
   const sourceIsDirectory = displayConflict.sourceKind === 'directory';
+  const hasKnownKindMismatch =
+    displayConflict.sourceKind !== undefined
+    && sourceIsDirectory !== isDirectory;
+  const showOverwriteAction = !hasKnownKindMismatch;
+  const showReplaceAction = isDirectory || hasKnownKindMismatch;
   const sourceSizeText =
     !sourceIsDirectory && displayConflict.sourceSize !== undefined
       ? formatSize(displayConflict.sourceSize)
@@ -83,6 +93,8 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
       : undefined;
 
   const handleAction = (action: UploadConflictAction): void => {
+    if (!open || submitted) return;
+    setSubmitted(true);
     // Do not call onClose here: onResolve may synchronously queue the next
     // conflict, and onClose dismisses the whole batch. The parent closes the
     // dialog by clearing the conflict state once the resolution is handled.
@@ -235,6 +247,7 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
             type="button"
             variant="outline"
             size="sm"
+            disabled={!open || submitted}
             onClick={() => handleAction('cancel')}
           >
             {t('sftp.conflict.cancel')}
@@ -244,23 +257,28 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
               type="button"
               variant="secondary"
               size="sm"
+              disabled={!open || submitted}
               onClick={() => handleAction('skip')}
             >
               {t('sftp.conflict.skip')}
             </Button>
-            <Button
-              type="button"
-              variant={isDirectory ? 'secondary' : 'destructive'}
-              size="sm"
-              onClick={() => handleAction('overwrite')}
-            >
-              {t(isDirectory ? 'sftp.conflict.mergeOverwrite' : 'sftp.conflict.overwrite')}
-            </Button>
-            {isDirectory && (
+            {showOverwriteAction && (
+              <Button
+                type="button"
+                variant={isDirectory ? 'secondary' : 'destructive'}
+                size="sm"
+                disabled={!open || submitted}
+                onClick={() => handleAction('overwrite')}
+              >
+                {t(isDirectory ? 'sftp.conflict.mergeOverwrite' : 'sftp.conflict.overwrite')}
+              </Button>
+            )}
+            {showReplaceAction && (
               <Button
                 type="button"
                 variant="destructive"
                 size="sm"
+                disabled={!open || submitted}
                 onClick={() => handleAction('replace')}
               >
                 {t('sftp.conflict.replace')}

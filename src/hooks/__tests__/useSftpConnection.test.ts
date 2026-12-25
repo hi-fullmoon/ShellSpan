@@ -24,6 +24,7 @@ const tauri = vi.hoisted(() => ({
   invokeCancelUpload: vi.fn().mockResolvedValue(undefined),
   invokeCreateRemoteEntry: vi.fn().mockResolvedValue(undefined),
   invokeDeleteRemotePath: vi.fn().mockResolvedValue(undefined),
+  invokeDisconnectSftp: vi.fn().mockResolvedValue(undefined),
   invokeDownloadRemotePaths: vi.fn().mockResolvedValue({ items: [] }),
   invokeListRemoteDirectory: vi.fn().mockResolvedValue({
     path: '/remote',

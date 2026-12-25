@@ -88,10 +88,14 @@ export function openHostPath(
     if (locationRequest.routeKey !== sshRouteKey(profile)) return false;
   }
   const openConnection = !locationRequest && state.connections.find((connection) => (
-    connection.profileId === profile.id || connection.leftProfileId === profile.id
+    (connection.profileId === profile.id && getSftpPaneSource(connection, 'remote') === 'remote')
+    || (connection.leftProfileId === profile.id && getSftpPaneSource(connection, 'local') === 'remote')
   ));
   if (openConnection) {
-    const openSide = openConnection.profileId === profile.id ? 'remote' : 'local';
+    const openSide = (
+      openConnection.profileId === profile.id
+      && getSftpPaneSource(openConnection, 'remote') === 'remote'
+    ) ? 'remote' : 'local';
     state.setActiveConnection(openConnection.id);
     useAppStore.getState().setActiveSection('sftp');
     if (openConnection.pendingConnection || Boolean(openConnection.connectionAttemptIds?.[openSide])) {
