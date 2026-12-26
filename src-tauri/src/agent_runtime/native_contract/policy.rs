@@ -738,6 +738,34 @@ pub fn validate_tool_arguments_native(
             {
                 return Err("invalid read_file byte limit".into());
             }
+            let has_line_range = value.start_line.is_some() || value.end_line.is_some();
+            if has_line_range && value.offset.is_some() {
+                return Err(
+                    "read_file cannot combine startLine/endLine with byte offset; use one mode"
+                        .into(),
+                );
+            }
+            if (has_line_range || value.line_numbers == Some(true))
+                && value.encoding != super::FileEncodingNative::Utf8
+            {
+                return Err(
+                    "read_file startLine, endLine, and lineNumbers require utf8 encoding".into(),
+                );
+            }
+            if value.start_line.is_some_and(|line| line == 0)
+                || value.end_line.is_some_and(|line| line == 0)
+            {
+                return Err(
+                    "read_file startLine and endLine are 1-indexed positive integers".into(),
+                );
+            }
+            if let (Some(start), Some(end)) = (value.start_line, value.end_line) {
+                if end < start {
+                    return Err(
+                        "read_file endLine must be greater than or equal to startLine".into(),
+                    );
+                }
+            }
             if let Some(digest) = value.expected_sha256 {
                 validate_sha256(&digest)?;
             }
@@ -773,6 +801,7 @@ pub fn validate_tool_arguments_native(
                     .iter()
                     .enumerate()
                     .any(|(index, glob)| value.globs[..index].iter().any(|seen| seen == glob))
+                || value.context_lines.is_some_and(|lines| lines > 5)
                 || value
                     .max_results
                     .map(|limit| limit == 0 || limit > 1_000)
@@ -815,19 +844,32 @@ pub fn validate_tool_arguments_native(
             let value = decode_arguments::<EditFileArgumentsNative>(arguments)?;
             validate_path(&value.path)?;
             validate_sha256(&value.precondition.sha256)?;
-            if value.old_string.is_empty() || value.old_string == value.new_string {
-                return Err("edit_file requires distinct UTF-8 strings up to 32 KiB and a nonempty oldString".into());
+            let edits = value.normalized_edits()?;
+            let mut total_bytes = 0usize;
+            for (index, item) in edits.iter().enumerate() {
+                if item.old_string.is_empty() || item.old_string == item.new_string {
+                    return Err(format!(
+                        "edit_file requires distinct UTF-8 strings up to 32 KiB and a nonempty oldString (edit #{})",
+                        index + 1
+                    ));
+                }
+                for (field, text) in [
+                    ("oldString", &item.old_string),
+                    ("newString", &item.new_string),
+                ] {
+                    validate_file_text_native(
+                        "edit_file",
+                        field,
+                        text,
+                        super::MAX_EDIT_FILE_CONTENT_BYTES,
+                    )?;
+                    total_bytes = total_bytes.saturating_add(text.len());
+                }
             }
-            for (field, text) in [
-                ("oldString", &value.old_string),
-                ("newString", &value.new_string),
-            ] {
-                validate_file_text_native(
-                    "edit_file",
-                    field,
-                    text,
-                    super::MAX_EDIT_FILE_CONTENT_BYTES,
-                )?;
+            if total_bytes > super::MAX_EDIT_FILE_CONTENT_BYTES * 2 {
+                return Err(
+                    "edit_file total replacement payload exceeds the 64 KiB batch limit".into(),
+                );
             }
         }
         "apply_patch" => {

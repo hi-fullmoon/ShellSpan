@@ -45,15 +45,10 @@ fn asynchronous_stdin(stdin: std::process::ChildStdin) -> std::io::Result<LocalC
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ProcessLifecycleNative {
-    #[serde(alias = "Running")]
     Running,
-    #[serde(alias = "Exited")]
     Exited,
-    #[serde(alias = "Cancelled")]
     Cancelled,
-    #[serde(alias = "TimedOut")]
     TimedOut,
-    #[serde(alias = "Failed")]
     Failed,
 }
 
@@ -3109,23 +3104,19 @@ mod tests {
     }
 
     #[test]
-    fn process_lifecycle_serializes_camel_case_and_deserializes_legacy_pascal_case() {
+    fn process_lifecycle_serializes_and_deserializes_camel_case() {
         let cases = [
-            (ProcessLifecycleNative::Running, "running", "Running"),
-            (ProcessLifecycleNative::Exited, "exited", "Exited"),
-            (ProcessLifecycleNative::Cancelled, "cancelled", "Cancelled"),
-            (ProcessLifecycleNative::TimedOut, "timedOut", "TimedOut"),
-            (ProcessLifecycleNative::Failed, "failed", "Failed"),
+            (ProcessLifecycleNative::Running, "running"),
+            (ProcessLifecycleNative::Exited, "exited"),
+            (ProcessLifecycleNative::Cancelled, "cancelled"),
+            (ProcessLifecycleNative::TimedOut, "timedOut"),
+            (ProcessLifecycleNative::Failed, "failed"),
         ];
-        for (variant, canonical, legacy) in cases {
+        for (variant, canonical) in cases {
             assert_eq!(serde_json::to_value(variant).unwrap(), canonical);
             assert_eq!(
                 serde_json::from_str::<ProcessLifecycleNative>(&format!("\"{canonical}\""))
                     .unwrap(),
-                variant
-            );
-            assert_eq!(
-                serde_json::from_str::<ProcessLifecycleNative>(&format!("\"{legacy}\"")).unwrap(),
                 variant
             );
         }

@@ -323,6 +323,9 @@
         "encoding": { "enum": ["utf8", "base64", "metadataOnly"] },
         "offset": { "type": "integer", "minimum": 0 },
         "maxBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+        "startLine": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 },
+        "lineNumbers": { "type": "boolean" },
         "expectedSha256": { "$ref": "#/$defs/sha256" }
       }
     },
@@ -347,6 +350,8 @@
         "query": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "mode": { "enum": ["content", "fileName", "both"] },
         "caseSensitive": { "type": "boolean" },
+        "regex": { "type": "boolean" },
+        "contextLines": { "type": "integer", "minimum": 0, "maximum": 5 },
         "globs": {
           "type": "array",
           "maxItems": 64,
@@ -389,16 +394,46 @@
         "precondition": { "$ref": "#/$defs/writeFilePrecondition" }
       }
     },
-    "editFileArguments": {
+    "editFileReplacement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "oldString", "newString", "precondition"],
+      "required": ["oldString", "newString"],
       "properties": {
-        "path": { "$ref": "#/$defs/path" },
         "oldString": { "type": "string", "minLength": 1, "maxLength": 32768 },
         "newString": { "type": "string", "maxLength": 32768 },
-        "precondition": { "$ref": "#/$defs/writeFileDigestPrecondition" }
+        "replaceAll": { "type": "boolean" }
       }
+    },
+    "editFileArguments": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "oldString", "newString", "precondition"],
+          "properties": {
+            "path": { "$ref": "#/$defs/path" },
+            "oldString": { "type": "string", "minLength": 1, "maxLength": 32768 },
+            "newString": { "type": "string", "maxLength": 32768 },
+            "replaceAll": { "type": "boolean" },
+            "precondition": { "$ref": "#/$defs/writeFileDigestPrecondition" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "edits", "precondition"],
+          "properties": {
+            "path": { "$ref": "#/$defs/path" },
+            "edits": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "#/$defs/editFileReplacement" }
+            },
+            "precondition": { "$ref": "#/$defs/writeFileDigestPrecondition" }
+          }
+        }
+      ]
     },
     "patchPrecondition": {
       "type": "object",
@@ -981,6 +1016,10 @@
         "offset": { "type": "integer", "minimum": 0 },
         "readBytes": { "type": "integer", "minimum": 0 },
         "nextOffset": { "type": "integer", "minimum": 0 },
+        "startLine": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 0 },
+        "totalLines": { "type": "integer", "minimum": 0 },
+        "hasMoreLines": { "type": "boolean" },
         "truncated": { "type": "boolean" },
         "isBinary": { "type": "boolean" },
         "sensitive": { "type": "boolean" },
@@ -1022,6 +1061,16 @@
         "line": { "type": "integer", "minimum": 1 },
         "column": { "type": "integer", "minimum": 1 },
         "preview": { "type": "string", "maxLength": 4096 },
+        "beforeLines": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "type": "string", "maxLength": 4096 }
+        },
+        "afterLines": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "type": "string", "maxLength": 4096 }
+        },
         "sensitive": { "type": "boolean" }
       }
     },
@@ -1050,7 +1099,8 @@
         "beforeSha256": { "$ref": "#/$defs/sha256" },
         "afterSha256": { "$ref": "#/$defs/sha256" },
         "checkpointId": { "$ref": "#/$defs/identifier" },
-        "verified": { "type": "boolean" }
+        "verified": { "type": "boolean" },
+        "syntaxWarning": { "type": "string", "maxLength": 512 }
       }
     },
     "patchedFile": {
@@ -1072,6 +1122,7 @@
         "diff": { "type": "string", "minLength": 1, "maxLength": 1048576 },
         "checkpointId": { "$ref": "#/$defs/identifier" },
         "verified": { "type": "boolean" },
+        "syntaxWarning": { "type": "string", "maxLength": 512 },
         "files": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/patchedFile" } }
       }
     },
@@ -1086,7 +1137,8 @@
         "bytesTransferred": { "type": "integer", "minimum": 0 },
         "sha256": { "$ref": "#/$defs/sha256" },
         "checkpointId": { "$ref": "#/$defs/identifier" },
-        "verified": { "type": "boolean" }
+        "verified": { "type": "boolean" },
+        "syntaxWarning": { "type": "string", "maxLength": 512 }
       }
     },
     "toolResultBase": {

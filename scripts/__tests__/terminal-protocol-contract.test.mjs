@@ -559,9 +559,21 @@ describe('terminal execution protocol contract', () => {
       precondition: { sha256: '0'.repeat(64) },
     };
     expect(validate({ ...base, arguments: argumentsValue }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({ ...base, arguments: { ...argumentsValue, replaceAll: true } }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({
+      ...base,
+      arguments: {
+        path: 'app.js',
+        edits: [{ oldString: 'const a', newString: 'const b' }],
+        precondition: { sha256: '0'.repeat(64) },
+      },
+    }), validator.errorsText(validate.errors)).toBe(true);
     for (const changes of [
-      { oldString: '' }, { precondition: { mustNotExist: true } },
-      { replaceAll: true }, { newString: 'x'.repeat(32769) },
+      { oldString: '' },
+      { precondition: { mustNotExist: true } },
+      { unknownFlag: true },
+      { edits: [{ oldString: 'a', newString: 'b' }] },
+      { newString: 'x'.repeat(32769) },
     ]) {
       expect(validate({ ...base, arguments: { ...argumentsValue, ...changes } })).toBe(false);
     }

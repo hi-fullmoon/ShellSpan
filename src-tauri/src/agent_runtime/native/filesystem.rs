@@ -493,7 +493,8 @@ fn execute_read_file(
         ));
     }
     let requested_offset = arguments.offset.unwrap_or(0);
-    if requested_offset > bytes.len() as u64 {
+    let has_line_range = arguments.start_line.is_some() || arguments.end_line.is_some();
+    if !has_line_range && requested_offset > bytes.len() as u64 {
         return Err("read_file offset is beyond the file".into());
     }
     if limit == 0 {
@@ -504,6 +505,11 @@ fn execute_read_file(
         .saturating_add(limit)
         .min(bytes.len() as u64) as usize;
     let is_binary = detect_binary(&bytes);
+    let mut total_lines: Option<u64> = None;
+    let mut observed_start_line: Option<u64> = None;
+    let mut observed_end_line: Option<u64> = None;
+    let mut has_more_lines: Option<bool> = None;
+    let mut truncated = end < bytes.len();
     let content = match arguments.encoding {
         FileEncodingNative::Utf8 => {
             if is_binary {
@@ -511,19 +517,64 @@ fn execute_read_file(
             }
             let text = std::str::from_utf8(&bytes)
                 .map_err(|_| "read_file content is not valid UTF-8".to_string())?;
-            offset = text.floor_char_boundary(offset);
-            end = text.floor_char_boundary(
-                (offset as u64).saturating_add(limit).min(text.len() as u64) as usize,
-            );
-            if end == offset && end < text.len() {
-                return Err("read_file maxBytes is too small for the next UTF-8 character; increase maxBytes or omit it to use the default page size".into());
+            let line_count = count_text_lines(text);
+            total_lines = Some(line_count);
+            if has_line_range {
+                let start_line = arguments.start_line.unwrap_or(1);
+                let requested_end = arguments.end_line.unwrap_or(line_count.max(start_line));
+                if line_count == 0 {
+                    offset = 0;
+                    end = 0;
+                    observed_start_line = Some(1);
+                    observed_end_line = Some(0);
+                    has_more_lines = Some(false);
+                    truncated = false;
+                    Some(String::new())
+                } else if start_line > line_count {
+                    return Err(format!(
+                        "read_file startLine {start_line} is beyond the file (totalLines={line_count})"
+                    ));
+                } else {
+                    let include_numbers = arguments.line_numbers.unwrap_or(true);
+                    let target_end = requested_end.min(line_count);
+                    let (rendered, slice_start, slice_end, actual_end_line, hit_byte_limit) =
+                        slice_utf8_lines(
+                            text,
+                            start_line,
+                            target_end,
+                            limit as usize,
+                            include_numbers,
+                        )?;
+                    offset = slice_start;
+                    end = slice_end;
+                    observed_start_line = Some(start_line);
+                    observed_end_line = Some(actual_end_line);
+                    let more = actual_end_line < line_count;
+                    has_more_lines = Some(more);
+                    truncated = hit_byte_limit || more;
+                    Some(rendered)
+                }
+            } else {
+                offset = text.floor_char_boundary(offset);
+                end = text.floor_char_boundary(
+                    (offset as u64).saturating_add(limit).min(text.len() as u64) as usize,
+                );
+                if end == offset && end < text.len() {
+                    return Err("read_file maxBytes is too small for the next UTF-8 character; increase maxBytes or omit it to use the default page size".into());
+                }
+                truncated = end < bytes.len();
+                let raw_slice = &text[offset..end];
+                if arguments.line_numbers == Some(true) {
+                    let base_line = count_newlines(&text[..offset]) + 1;
+                    Some(format_slice_with_line_numbers(raw_slice, base_line))
+                } else {
+                    Some(raw_slice.to_string())
+                }
             }
-            Some(text[offset..end].to_string())
         }
         FileEncodingNative::Base64 => Some(STANDARD.encode(&bytes[offset..end])),
         FileEncodingNative::MetadataOnly => None,
     };
-    let truncated = end < bytes.len();
     let managed_root = managed_sandbox_root(context.checkpoint_root, &context.call.target);
     let sensitive = path_is_sensitive_in_root(&path, managed_root.as_deref());
     let mut data = json!({
@@ -533,7 +584,7 @@ fn execute_read_file(
         "sha256": digest,
         "content": content,
         "offset": offset as u64,
-        "readBytes": end - offset,
+        "readBytes": end.saturating_sub(offset),
         "nextOffset": end,
         "truncated": truncated,
         "isBinary": is_binary,
@@ -542,7 +593,19 @@ fn execute_read_file(
         "permissions": metadata.permissions,
         "modifiedAtUnixMs": metadata.modified_unix_ms
     });
-    if offset as u64 != requested_offset {
+    if let Some(lines) = total_lines {
+        data["totalLines"] = json!(lines);
+    }
+    if let Some(start) = observed_start_line {
+        data["startLine"] = json!(start);
+    }
+    if let Some(end_line) = observed_end_line {
+        data["endLine"] = json!(end_line);
+    }
+    if let Some(more) = has_more_lines {
+        data["hasMoreLines"] = json!(more);
+    }
+    if !has_line_range && offset as u64 != requested_offset {
         data["alignedFromOffset"] = json!(requested_offset);
     }
     Ok(FileToolOutputNative {
@@ -752,8 +815,17 @@ fn execute_write_file(
     if let (Some(map), Some(checkpoint)) = (data.as_object_mut(), checkpoint) {
         map.insert("checkpointId".into(), json!(checkpoint.checkpoint_id));
     }
+    let syntax_warning = check_structured_syntax_warning(&preview.path, &verified);
+    let summary = if let Some(warning) = &syntax_warning {
+        if let Some(map) = data.as_object_mut() {
+            map.insert("syntaxWarning".into(), json!(warning));
+        }
+        format!("Wrote, re-read, and verified the exact UTF-8 file. Syntax warning: {warning}")
+    } else {
+        "Wrote, re-read, and verified the exact UTF-8 file.".into()
+    };
     Ok(FileToolOutputNative {
-        summary: "Wrote, re-read, and verified the exact UTF-8 file.".into(),
+        summary,
         data,
         truncated: false,
         paths: vec![preview.path],
@@ -852,8 +924,17 @@ fn execute_apply_patch(
     if let (Some(map), Some(checkpoint)) = (data.as_object_mut(), checkpoint) {
         map.insert("checkpointId".into(), json!(checkpoint.checkpoint_id));
     }
+    let syntax_warning = check_structured_syntax_warning(&preview.path, &verified);
+    let summary = if let Some(warning) = &syntax_warning {
+        if let Some(map) = data.as_object_mut() {
+            map.insert("syntaxWarning".into(), json!(warning));
+        }
+        format!("Applied, re-read, and verified the exact native patch. Syntax warning: {warning}")
+    } else {
+        "Applied, re-read, and verified the exact native patch.".into()
+    };
     Ok(FileToolOutputNative {
-        summary: "Applied, re-read, and verified the exact native patch.".into(),
+        summary,
         data,
         truncated: false,
         paths: vec![preview.path],
@@ -1208,20 +1289,42 @@ fn compute_edit_call_preview(
     }
     let text = std::str::from_utf8(&before)
         .map_err(|_| "edit_file only supports UTF-8 text files".to_string())?;
-    let start = text.find(&arguments.old_string)
-        .ok_or_else(|| "edit_file oldString was not found; read the current file and use exact text. No file was changed.".to_string())?;
-    let replace_all = arguments.replace_all.unwrap_or(false);
-    if !replace_all && text.rfind(&arguments.old_string) != Some(start) {
-        return Err("edit_file oldString is not unique; include more surrounding context or pass replaceAll: true. No file was changed.".into());
+    let edits = arguments.normalized_edits()?;
+    let is_batch = arguments.edits.is_some();
+    let mut current = text.to_string();
+    for (index, item) in edits.iter().enumerate() {
+        let prefix = if is_batch {
+            format!("edit_file edits[{index}]")
+        } else {
+            "edit_file".to_string()
+        };
+        let Some(start) = current.find(&item.old_string) else {
+            let hint = find_near_match_hint(&current, &item.old_string);
+            return Err(match hint {
+                Some(snippet) => format!(
+                    "{prefix} oldString was not found; no file was changed. Closest lines in current file:\n{snippet}"
+                ),
+                None => format!(
+                    "{prefix} oldString was not found; read the current file and use exact text. No file was changed."
+                ),
+            });
+        };
+        let replace_all = item.replace_all.unwrap_or(false);
+        if !replace_all && current.rfind(&item.old_string) != Some(start) {
+            return Err(format!(
+                "{prefix} oldString is not unique; include more surrounding context or pass replaceAll: true. No file was changed."
+            ));
+        }
+        current = if replace_all {
+            current.replace(&item.old_string, &item.new_string)
+        } else {
+            current.replacen(&item.old_string, &item.new_string, 1)
+        };
+        if current.len() as u64 > MAX_FILE_BYTES {
+            return Err("edit_file result exceeds the native file size limit".into());
+        }
     }
-    let after = if replace_all {
-        text.replace(&arguments.old_string, &arguments.new_string)
-    } else {
-        text.replacen(&arguments.old_string, &arguments.new_string, 1)
-    };
-    if after.len() as u64 > MAX_FILE_BYTES {
-        return Err("edit_file result exceeds the native file size limit".into());
-    }
+    let after = current;
     let patch = diffy::create_patch(text, &after).to_string();
     if patch.len() > MAX_EXACT_DIFF_BYTES {
         return Err("edit_file exact diff exceeds the native output limit".into());
@@ -2488,6 +2591,10 @@ struct SearchMatchNative {
     column: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "beforeLines")]
+    before_lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "afterLines")]
+    after_lines: Vec<String>,
     sensitive: bool,
 }
 
@@ -2561,6 +2668,8 @@ fn search_target(
                         line: None,
                         column: None,
                         preview: None,
+                        before_lines: Vec::new(),
+                        after_lines: Vec::new(),
                         sensitive: path_is_sensitive_in_root(&display, managed_root),
                     });
                 }
@@ -2639,6 +2748,8 @@ fn search_target(
                         line: None,
                         column: None,
                         preview: None,
+                        before_lines: Vec::new(),
+                        after_lines: Vec::new(),
                         sensitive: path_is_sensitive(&file),
                     });
                 }
@@ -2692,7 +2803,9 @@ fn append_content_matches(
     let lowered_query =
         (compiled_regex.is_none() && !case_sensitive).then(|| arguments.query.to_lowercase());
     let sensitive = path_is_sensitive_in_root(path, managed_root);
-    for (index, line) in text.lines().enumerate() {
+    let context = usize::from(arguments.context_lines.unwrap_or(0).min(5));
+    let lines: Vec<&str> = text.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
         let column = if let Some(re) = compiled_regex {
             re.find(line).map(|matched| matched.start())
         } else if case_sensitive {
@@ -2705,13 +2818,228 @@ fn append_content_matches(
             continue;
         };
         let preview = truncate_utf8(line, MAX_SEARCH_LINE_BYTES);
+        let before_lines = if context > 0 {
+            let start = index.saturating_sub(context);
+            lines[start..index]
+                .iter()
+                .map(|item| truncate_utf8(item, MAX_SEARCH_LINE_BYTES))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let after_lines = if context > 0 {
+            let end = (index + 1 + context).min(lines.len());
+            lines[index + 1..end]
+                .iter()
+                .map(|item| truncate_utf8(item, MAX_SEARCH_LINE_BYTES))
+                .collect()
+        } else {
+            Vec::new()
+        };
         matches.push(SearchMatchNative {
             path: path.to_string(),
             line: Some(index as u64 + 1),
             column: Some(column as u64 + 1),
             preview: Some(preview),
+            before_lines,
+            after_lines,
             sensitive,
         });
+    }
+}
+
+fn count_newlines(text: &str) -> u64 {
+    text.bytes().filter(|byte| *byte == b'\n').count() as u64
+}
+
+fn count_text_lines(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    let newlines = count_newlines(text);
+    if text.ends_with('\n') {
+        newlines
+    } else {
+        newlines + 1
+    }
+}
+
+fn format_slice_with_line_numbers(slice: &str, start_line: u64) -> String {
+    if slice.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(slice.len() + 64);
+    let mut line_no = start_line;
+    for chunk in slice.split_inclusive('\n') {
+        let content = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let content = content.strip_suffix('\r').unwrap_or(content);
+        out.push_str(&format!("{line_no}| {content}"));
+        if chunk.ends_with('\n') {
+            out.push('\n');
+        }
+        line_no += 1;
+    }
+    out
+}
+
+fn slice_utf8_lines(
+    text: &str,
+    start_line: u64,
+    end_line: u64,
+    max_bytes: usize,
+    include_numbers: bool,
+) -> Result<(String, usize, usize, u64, bool), String> {
+    let mut current_line = 1u64;
+    let mut byte_cursor = 0usize;
+    let mut slice_start = 0usize;
+    let mut slice_end = 0usize;
+    let mut actual_end_line = start_line.saturating_sub(1);
+    let mut hit_byte_limit = false;
+    let mut out = String::new();
+
+    for chunk in text.split_inclusive('\n') {
+        let chunk_start = byte_cursor;
+        byte_cursor += chunk.len();
+        if current_line < start_line {
+            current_line += 1;
+            continue;
+        }
+        if current_line > end_line {
+            break;
+        }
+        let line_piece = if include_numbers {
+            let trimmed = chunk
+                .strip_suffix('\n')
+                .unwrap_or(chunk)
+                .strip_suffix('\r')
+                .unwrap_or(chunk.strip_suffix('\n').unwrap_or(chunk));
+            if chunk.ends_with('\n') {
+                format!("{current_line}| {trimmed}\n")
+            } else {
+                format!("{current_line}| {trimmed}")
+            }
+        } else {
+            chunk.to_string()
+        };
+        if !out.is_empty() && out.len().saturating_add(line_piece.len()) > max_bytes {
+            hit_byte_limit = true;
+            break;
+        }
+        if out.is_empty() {
+            slice_start = chunk_start;
+            if line_piece.len() > max_bytes {
+                let bounded = truncate_utf8(&line_piece, max_bytes);
+                if bounded.is_empty() {
+                    return Err(
+                        "read_file maxBytes is too small for the requested line; increase maxBytes"
+                            .into(),
+                    );
+                }
+                out.push_str(&bounded);
+                slice_end = chunk_start + chunk.len().min(max_bytes);
+                actual_end_line = current_line;
+                hit_byte_limit = true;
+                break;
+            }
+        }
+        out.push_str(&line_piece);
+        slice_end = byte_cursor;
+        actual_end_line = current_line;
+        current_line += 1;
+    }
+
+    Ok((out, slice_start, slice_end, actual_end_line, hit_byte_limit))
+}
+
+fn check_structured_syntax_warning(path: &str, bytes: &[u8]) -> Option<String> {
+    const MAX_SYNTAX_CHECK_BYTES: usize = 512 * 1024;
+    const MAX_WARNING_BYTES: usize = 256;
+    if bytes.is_empty() || bytes.len() > MAX_SYNTAX_CHECK_BYTES {
+        return None;
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())?;
+    let raw_error = match ext.as_str() {
+        "json" => serde_json::from_slice::<Value>(bytes)
+            .err()
+            .map(|error| format!("invalid JSON: {error}")),
+        "yaml" | "yml" => serde_yaml::from_slice::<serde_yaml::Value>(bytes)
+            .err()
+            .map(|error| format!("invalid YAML: {error}")),
+        _ => None,
+    }?;
+    let redacted = crate::redaction::redact_sensitive_text(&raw_error);
+    Some(truncate_utf8(&redacted, MAX_WARNING_BYTES))
+}
+
+fn find_near_match_hint(content: &str, needle: &str) -> Option<String> {
+    const MAX_HINT_BYTES: usize = 2048;
+    const MAX_HINT_LINES: usize = 8;
+
+    let needle_lines: Vec<&str> = needle
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if needle_lines.is_empty() {
+        return None;
+    }
+    let file_lines: Vec<&str> = content.lines().collect();
+    if file_lines.is_empty() {
+        return None;
+    }
+    let anchor = needle_lines[0];
+    if needle_lines.len() == 1 && anchor.len() < 4 {
+        return None;
+    }
+    let mut best_index: Option<usize> = None;
+    let mut best_score: usize = 0;
+
+    for (idx, line) in file_lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let anchor_match = trimmed == anchor
+            || (anchor.len() >= 6 && (trimmed.contains(anchor) || anchor.contains(trimmed)));
+        if !anchor_match {
+            continue;
+        }
+        let mut score = if trimmed == anchor { 2 } else { 1 };
+        let window_end = (idx + needle_lines.len() + 2).min(file_lines.len());
+        for candidate in needle_lines.iter().skip(1) {
+            if file_lines[idx + 1..window_end]
+                .iter()
+                .any(|fline| fline.trim() == *candidate)
+            {
+                score += 2;
+            }
+        }
+        if score > best_score {
+            best_score = score;
+            best_index = Some(idx);
+        }
+    }
+
+    let match_idx = best_index?;
+    let start = match_idx.saturating_sub(1);
+    let end = (start + MAX_HINT_LINES).min(file_lines.len());
+    let mut snippet = String::new();
+    for (offset, line) in file_lines[start..end].iter().enumerate() {
+        let line_no = start + offset + 1;
+        let formatted = format!("{line_no}| {line}\n");
+        if snippet.len() + formatted.len() > MAX_HINT_BYTES {
+            break;
+        }
+        snippet.push_str(&formatted);
+    }
+    let redacted = crate::redaction::redact_sensitive_text(snippet.trim_end());
+    if redacted.is_empty() {
+        None
+    } else {
+        Some(truncate_utf8(&redacted, MAX_HINT_BYTES))
     }
 }
 
@@ -3840,15 +4168,13 @@ fn managed_sandbox_root(checkpoint_root: &Path, target: &AgentToolTargetNative) 
     }
     #[cfg(windows)]
     {
-        for win_root in [sandboxes, layout.legacy_windows_sandboxes_dir()] {
-            if canonical_root.parent() == Some(win_root.as_path())
-                && canonical_root
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(is_hex32)
-            {
-                return Some(canonical_root);
-            }
+        if canonical_root.parent() == Some(sandboxes.as_path())
+            && canonical_root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_hex32)
+        {
+            return Some(canonical_root);
         }
     }
     None
@@ -6280,10 +6606,8 @@ mod tests {
         let layout = crate::storage_layout::StorageLayout::new(data.path());
         let anchor = layout.sandboxes_dir().join(hex32);
         let mac_workspace = anchor.join("workspace");
-        let legacy_win = layout.legacy_windows_sandboxes_dir().join(hex32);
         let unrelated = data.path().join("other").join(hex32);
         fs::create_dir_all(&mac_workspace).unwrap();
-        fs::create_dir_all(&legacy_win).unwrap();
         fs::create_dir_all(&unrelated).unwrap();
 
         let local_target = |cwd: &Path| AgentToolTargetNative::Local {
@@ -6300,10 +6624,6 @@ mod tests {
                 managed_sandbox_root(data.path(), &local_target(&anchor)),
                 Some(fs::canonicalize(&anchor).unwrap())
             );
-            assert_eq!(
-                managed_sandbox_root(data.path(), &local_target(&legacy_win)),
-                Some(fs::canonicalize(&legacy_win).unwrap())
-            );
             assert!(managed_sandbox_root(data.path(), &local_target(&mac_workspace)).is_none());
         }
 
@@ -6314,7 +6634,6 @@ mod tests {
                 Some(fs::canonicalize(&mac_workspace).unwrap())
             );
             assert!(managed_sandbox_root(data.path(), &local_target(&anchor)).is_none());
-            assert!(managed_sandbox_root(data.path(), &local_target(&legacy_win)).is_none());
         }
     }
 
@@ -6983,5 +7302,296 @@ mod tests {
         let escape_err =
             resolve_local_search_path(&root, outside_dir.to_str().unwrap()).unwrap_err();
         assert_eq!(escape_err, "Local path escapes the frozen root");
+    }
+
+    #[test]
+    fn read_file_supports_line_ranges_with_default_line_numbers_and_preserves_raw_byte_mode() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        fs::write(
+            workspace.path().join("sample.ts"),
+            "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\n",
+        )
+        .unwrap();
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-1".into(),
+            session_id: "term-1".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        // Raw byte mode remains unnumbered for backward compatibility.
+        let raw_call = AgentToolCallNative {
+            request_id: "req-1".into(),
+            call_id: "call-raw".into(),
+            tool_name: "read_file".into(),
+            arguments: json!({ "path": "sample.ts" }),
+            target: target.clone(),
+            capability_id: "cap-1".into(),
+        };
+        let raw_out = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-1",
+            call: &raw_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(
+            raw_out.data["content"],
+            "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\n"
+        );
+        assert_eq!(raw_out.data["totalLines"], 4);
+
+        // Line range defaults to numbered output.
+        let line_call = AgentToolCallNative {
+            call_id: "call-lines".into(),
+            arguments: json!({ "path": "sample.ts", "startLine": 2, "endLine": 3 }),
+            ..raw_call.clone()
+        };
+        let line_out = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-1",
+            call: &line_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(
+            line_out.data["content"],
+            "2| const b = 2;\n3| const c = 3;\n"
+        );
+        assert_eq!(line_out.data["startLine"], 2);
+        assert_eq!(line_out.data["endLine"], 3);
+        assert_eq!(line_out.data["totalLines"], 4);
+        assert_eq!(line_out.data["hasMoreLines"], true);
+
+        // Out-of-bounds startLine reports actual totalLines.
+        let oob_call = AgentToolCallNative {
+            call_id: "call-oob".into(),
+            arguments: json!({ "path": "sample.ts", "startLine": 10 }),
+            ..raw_call
+        };
+        let oob_err = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-1",
+            call: &oob_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .err()
+        .expect("out-of-bounds startLine must fail");
+        assert!(oob_err.contains("totalLines=4"), "unexpected: {oob_err}");
+    }
+
+    #[test]
+    fn search_text_returns_context_lines_when_requested() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        fs::write(
+            workspace.path().join("notes.txt"),
+            "alpha\nbeta\ntarget_needle\ngamma\ndelta\n",
+        )
+        .unwrap();
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-1".into(),
+            session_id: "term-1".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        let call = AgentToolCallNative {
+            request_id: "req-search".into(),
+            call_id: "call-search".into(),
+            tool_name: "search_text".into(),
+            arguments: json!({ "path": ".", "query": "target_needle", "contextLines": 2 }),
+            target,
+            capability_id: "cap-search".into(),
+        };
+        let out = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-1",
+            call: &call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        let first = &out.data["matches"][0];
+        assert_eq!(first["line"], 3);
+        assert_eq!(first["beforeLines"], json!(["alpha", "beta"]));
+        assert_eq!(first["afterLines"], json!(["gamma", "delta"]));
+    }
+
+    #[test]
+    fn edit_file_supports_atomic_batch_edits_and_redacted_near_match_hints() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let file = workspace.path().join("config.ts");
+        let original = "const host = 'a';\nconst port = 8080;\nconst token = 'sk-123456789012345678901234567890';\n";
+        fs::write(&file, original).unwrap();
+        let digest = sha256_hex(original.as_bytes());
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-1".into(),
+            session_id: "term-1".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        // Failing second edit leaves file untouched and provides redacted near-match snippet.
+        let failing_call = AgentToolCallNative {
+            request_id: "req-fail".into(),
+            call_id: "call-fail".into(),
+            tool_name: "edit_file".into(),
+            arguments: json!({
+                "path": "config.ts",
+                "edits": [
+                    { "oldString": "const host = 'a';", "newString": "const host = 'b';" },
+                    { "oldString": "const port = 8080;\nconst token = 'wrong';", "newString": "const port = 9090;" }
+                ],
+                "precondition": { "sha256": digest }
+            }),
+            target: target.clone(),
+            capability_id: "cap-fail".into(),
+        };
+        let err = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-1",
+            call: &failing_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .err()
+        .expect("second failing edit must abort atomically");
+        assert!(err.contains("edits[1]"), "unexpected error: {err}");
+        assert!(
+            err.contains("Closest lines"),
+            "expected near-match hint: {err}"
+        );
+        assert!(
+            !err.contains("sk-123456789012345678901234567890"),
+            "near-match hint must redact secrets: {err}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+
+        // Valid batch applies sequentially in one atomic write.
+        let ok_call = AgentToolCallNative {
+            call_id: "call-ok".into(),
+            arguments: json!({
+                "path": "config.ts",
+                "edits": [
+                    { "oldString": "const host = 'a';", "newString": "const host = 'b';" },
+                    { "oldString": "const port = 8080;", "newString": "const port = 9090;" }
+                ],
+                "precondition": { "sha256": digest }
+            }),
+            ..failing_call
+        };
+        execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-1",
+            call: &ok_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        let updated = fs::read_to_string(&file).unwrap();
+        assert!(updated.contains("const host = 'b';"));
+        assert!(updated.contains("const port = 9090;"));
+    }
+
+    #[test]
+    fn write_and_edit_report_in_memory_syntax_warnings_for_invalid_json_and_yaml() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-1".into(),
+            session_id: "term-1".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        let bad_json_call = AgentToolCallNative {
+            request_id: "req-json".into(),
+            call_id: "call-json".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "settings.json",
+                "content": "{ \"port\": 8080, }",
+                "precondition": { "mustNotExist": true }
+            }),
+            target: target.clone(),
+            capability_id: "cap-json".into(),
+        };
+        let bad_out = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-syntax",
+            call: &bad_json_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert!(bad_out.summary.contains("Syntax warning"));
+        assert!(bad_out.data["syntaxWarning"]
+            .as_str()
+            .is_some_and(|w| w.contains("invalid JSON")));
+
+        let good_yaml_call = AgentToolCallNative {
+            call_id: "call-yaml".into(),
+            arguments: json!({
+                "path": "service.yml",
+                "content": "name: api\nport: 8080\n",
+                "precondition": { "mustNotExist": true }
+            }),
+            ..bad_json_call
+        };
+        let good_out = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-syntax",
+            call: &good_yaml_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert!(good_out.data.get("syntaxWarning").is_none());
     }
 }

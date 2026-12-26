@@ -616,7 +616,25 @@ impl NativeToolRuntime for NativeToolAdapter {
                         .or_else(|| request.model_call.arguments.get("newString"))
                         .or_else(|| request.model_call.arguments.get("patch"))
                         .and_then(Value::as_str)
-                        .map_or(0, |s| s.len() as u64),
+                        .map(|s| s.len() as u64)
+                        .unwrap_or_else(|| {
+                            request
+                                .model_call
+                                .arguments
+                                .get("edits")
+                                .and_then(Value::as_array)
+                                .map(|items| {
+                                    items
+                                        .iter()
+                                        .filter_map(|item| {
+                                            item.get("newString")
+                                                .and_then(Value::as_str)
+                                                .map(|s| s.len() as u64)
+                                        })
+                                        .sum()
+                                })
+                                .unwrap_or(0)
+                        }),
                 )
             } else {
                 None

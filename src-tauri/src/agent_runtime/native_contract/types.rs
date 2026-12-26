@@ -373,6 +373,12 @@ pub struct ReadFileArgumentsNative {
     #[serde(default)]
     pub max_bytes: Option<u64>,
     #[serde(default)]
+    pub start_line: Option<u64>,
+    #[serde(default)]
+    pub end_line: Option<u64>,
+    #[serde(default)]
+    pub line_numbers: Option<bool>,
+    #[serde(default)]
     pub expected_sha256: Option<String>,
 }
 
@@ -408,6 +414,8 @@ pub struct SearchTextArgumentsNative {
     pub case_sensitive: Option<bool>,
     #[serde(default)]
     pub regex: Option<bool>,
+    #[serde(default)]
+    pub context_lines: Option<u8>,
     #[serde(default)]
     pub globs: Vec<String>,
     #[serde(default)]
@@ -452,13 +460,57 @@ pub struct WriteFileArgumentsNative {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EditFileArgumentsNative {
-    pub path: String,
+pub struct EditFileReplacementNative {
     pub old_string: String,
     pub new_string: String,
     #[serde(default)]
     pub replace_all: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditFileArgumentsNative {
+    pub path: String,
+    #[serde(default)]
+    pub old_string: Option<String>,
+    #[serde(default)]
+    pub new_string: Option<String>,
+    #[serde(default)]
+    pub replace_all: Option<bool>,
+    #[serde(default)]
+    pub edits: Option<Vec<EditFileReplacementNative>>,
     pub precondition: WriteFileDigestPreconditionNative,
+}
+
+impl EditFileArgumentsNative {
+    pub fn normalized_edits(&self) -> Result<Vec<EditFileReplacementNative>, String> {
+        let has_single =
+            self.old_string.is_some() || self.new_string.is_some() || self.replace_all.is_some();
+        match (&self.edits, has_single) {
+            (Some(_), true) => {
+                Err("edit_file accepts either oldString/newString or edits[], not both".into())
+            }
+            (Some(edits), false) => {
+                if edits.is_empty() || edits.len() > 16 {
+                    return Err("edit_file edits must contain between 1 and 16 replacements".into());
+                }
+                Ok(edits.clone())
+            }
+            (None, _) => {
+                let old_string = self.old_string.clone().ok_or_else(|| {
+                    "edit_file requires oldString and newString (or edits[])".to_string()
+                })?;
+                let new_string = self.new_string.clone().ok_or_else(|| {
+                    "edit_file requires oldString and newString (or edits[])".to_string()
+                })?;
+                Ok(vec![EditFileReplacementNative {
+                    old_string,
+                    new_string,
+                    replace_all: self.replace_all,
+                }])
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
