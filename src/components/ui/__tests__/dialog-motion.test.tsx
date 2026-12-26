@@ -94,7 +94,7 @@ describe('Dialog footer spacing', () => {
     expect(document.querySelector('[data-slot="alert-dialog-footer"]')).not.toHaveClass('pt-2');
   });
 
-  it('tightens CompactDialog body-to-footer gap to 12px while preserving footerless body padding', () => {
+  it('sets CompactDialog footer top padding to 12px while preserving footerless body padding', () => {
     render(
       <Dialog open>
         <CompactDialogContent showCloseButton={false}>
@@ -108,7 +108,7 @@ describe('Dialog footer spacing', () => {
     const body = document.querySelector('[data-slot="compact-dialog-body"]');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
     expect(body).toHaveClass('px-4', 'py-3', 'has-[+[data-slot=dialog-footer]]:pb-1');
-    expect(footer).toHaveClass('px-4', 'pb-4', 'pt-2');
+    expect(footer).toHaveClass('px-4', 'pb-4', 'pt-3');
   });
 });
 

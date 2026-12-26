@@ -234,7 +234,7 @@ export function AiSessionRewindDialog({
           </ScrollArea>
         </div>
 
-        <DialogFooter className="shrink-0 justify-end gap-2 px-5 pt-2 pb-5">
+        <DialogFooter className="shrink-0 justify-end gap-2 px-5 pt-3 pb-5">
           <Button
             type="button"
             variant="outline"

@@ -51,7 +51,7 @@ describe('ConfirmationDialog', () => {
       '[&_[data-slot=scroll-area-viewport]]:max-h-[inherit]',
       'has-[+[data-slot=alert-dialog-footer]]:[&_[data-slot=compact-alert-dialog-body]]:pb-1',
     );
-    expect(dialog.querySelector('[data-slot="alert-dialog-footer"]')).toHaveClass('px-4', 'pb-4', 'pt-2');
+    expect(dialog.querySelector('[data-slot="alert-dialog-footer"]')).toHaveClass('px-4', 'pb-4', 'pt-3');
     expect(screen.getByRole('heading', { name: 'Confirm action' })).toHaveClass(
       'flex-1',
       'text-sm',
