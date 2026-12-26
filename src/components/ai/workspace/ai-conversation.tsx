@@ -13,7 +13,7 @@ import { useConversationHistory } from './use-conversation-history';
 import { AiNoticeAction } from './ai-notice-action';
 import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-status';
 import { MessageScroller, type MessageScrollerHandle, type MessageScrollerVisibleNode } from '../chat-primitives';
-import { conversationItemId, extractConversationTurns, type AiConversationTurnSummary } from '@/lib/ai/conversation-turns';
+import { conversationItemId, createConversationTurnExtractor, type AiConversationTurnSummary } from '@/lib/ai/conversation-turns';
 import { AiConversationTurnNav } from './ai-conversation-turn-nav';
 import { AiConversationNodeSeat, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
 import { AiTurnFileBaselinesContext, useStableConversationTurnBaselines } from './ai-turn-changes-summary';
@@ -392,20 +392,30 @@ export const AiConversation = memo(function AiConversation({
   const optimisticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [visiblePosition, setVisiblePosition] = useState<MessageScrollerVisibleNode | null>(null);
   const [optimisticTurnIndex, setOptimisticTurnIndex] = useState<number | null>(null);
+  const [turnExtractor] = useState(createConversationTurnExtractor);
   const turnProjection = useMemo(
-    () => (showTurnNavigation ? extractConversationTurns(allNodes) : null),
-    [allNodes, showTurnNavigation],
+    () => (showTurnNavigation ? turnExtractor.extract(allNodes) : null),
+    [allNodes, showTurnNavigation, turnExtractor],
   );
+  const turnProjectionRef = useRef(turnProjection);
+  const hasNewerRef = useRef(hasNewer);
+  const jumpToNodeRef = useRef(jumpToNode);
+  useLayoutEffect(() => {
+    turnProjectionRef.current = turnProjection;
+    hasNewerRef.current = hasNewer;
+    jumpToNodeRef.current = jumpToNode;
+  }, [hasNewer, jumpToNode, turnProjection]);
   useEffect(() => () => {
     if (optimisticTimerRef.current !== null) clearTimeout(optimisticTimerRef.current);
   }, []);
   const handleVisibleNodeChange = useCallback((next: MessageScrollerVisibleNode) => {
     setVisiblePosition(next);
     setOptimisticTurnIndex((current) => {
-      if (current === null || !turnProjection) return current;
-      const resolved = next.atBottom && !hasNewer
-        ? turnProjection.turns.length - 1
-        : turnProjection.nodeKeyToTurnIndex.get(next.nodeKey);
+      const projection = turnProjectionRef.current;
+      if (current === null || !projection) return current;
+      const resolved = next.atBottom && !hasNewerRef.current
+        ? projection.turns.length - 1
+        : projection.nodeKeyToTurnIndex.get(next.nodeKey);
       if (resolved === current) {
         if (optimisticTimerRef.current !== null) {
           clearTimeout(optimisticTimerRef.current);
@@ -415,7 +425,7 @@ export const AiConversation = memo(function AiConversation({
       }
       return current;
     });
-  }, [hasNewer, turnProjection]);
+  }, []);
   const handleSelectTurn = useCallback((turn: AiConversationTurnSummary) => {
     if (optimisticTimerRef.current !== null) clearTimeout(optimisticTimerRef.current);
     setOptimisticTurnIndex(turn.index);
@@ -423,7 +433,7 @@ export const AiConversation = memo(function AiConversation({
       optimisticTimerRef.current = null;
       setOptimisticTurnIndex(null);
     }, 450);
-    const shiftedWindow = jumpToNode(turn.nodeKey);
+    const shiftedWindow = jumpToNodeRef.current(turn.nodeKey);
     if (!shiftedWindow) {
       const scrolled = scrollerRef.current?.scrollToItem(turn.itemId, { behavior: 'smooth' });
       if (scrolled) {
@@ -432,7 +442,7 @@ export const AiConversation = memo(function AiConversation({
       }
     }
     pendingJumpRef.current = { itemId: turn.itemId, behavior: 'instant' };
-  }, [jumpToNode]);
+  }, []);
   useLayoutEffect(() => {
     const pendingJump = pendingJumpRef.current;
     if (!pendingJump) return;

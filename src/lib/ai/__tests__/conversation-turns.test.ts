@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   conversationItemId,
+  createConversationTurnExtractor,
   extractConversationTurns,
   stripMarkdownForPreview,
 } from '../conversation-turns';
@@ -183,5 +184,171 @@ describe('extractConversationTurns', () => {
       imageCount: 1,
       status: 'pending',
     });
+  });
+
+  it('extracts bounded previews from large single- and multi-block assistant messages', () => {
+    const leading = '**Important** ' + 'word '.repeat(300);
+    const hugeBody = `${leading}${'x'.repeat(100_000)}`;
+    const nodes: AiConversationNode[] = [
+      makeUserNode(0, 'Large single block'),
+      makeAssistantNode(0, `   \n\n${hugeBody}`),
+      makeUserNode(1, 'Large multi block'),
+      makeAssistantNode(1, '', {
+        blocks: [
+          { type: 'text', text: '   ' },
+          { type: 'text', text: 'First block summary.' },
+          { type: 'text', text: 'Second block ' + 'y'.repeat(100_000) },
+          { type: 'text', text: 'Third block should never be concatenated.' },
+        ],
+      }),
+    ];
+
+    const projection = extractConversationTurns(nodes);
+    expect(projection.turns[0].replyPreview).toBe(stripMarkdownForPreview(hugeBody.slice(0, 1280)));
+    expect(projection.turns[0].replyPreview.length).toBeLessThanOrEqual(321);
+    expect(projection.turns[0].replyPreview.endsWith('…')).toBe(true);
+
+    const expectedMulti = stripMarkdownForPreview(`First block summary.\n\nSecond block ${'y'.repeat(1280)}`);
+    expect(projection.turns[1].replyPreview).toBe(expectedMulti);
+    expect(projection.turns[1].replyPreview.length).toBeLessThanOrEqual(321);
+  });
+});
+
+describe('createConversationTurnExtractor', () => {
+  it('reuses completed turn summaries and key map when only the streaming turn updates', () => {
+    const extractor = createConversationTurnExtractor();
+    const u0 = makeUserNode(0, 'First prompt');
+    const a0 = makeAssistantNode(0, 'First reply');
+    const u1 = makeUserNode(1, 'Second prompt');
+    const a1 = makeAssistantNode(1, 'Second reply');
+    const u2 = makeUserNode(2, 'Third prompt');
+    const a2Initial = makeAssistantNode(2, 'Partial', { state: 'streaming' });
+
+    const nodes1: AiConversationNode[] = [u0, a0, u1, a1, u2, a2Initial];
+    const p1 = extractor.extract(nodes1);
+    expect(p1).toEqual(extractConversationTurns(nodes1));
+
+    const a2Next = makeAssistantNode(2, 'Partial streaming answer', { state: 'streaming', lastSeq: 25 });
+    const nodes2: AiConversationNode[] = [u0, a0, u1, a1, u2, a2Next];
+    const p2 = extractor.extract(nodes2);
+
+    expect(p2).toEqual(extractConversationTurns(nodes2));
+    expect(p2.turns[0]).toBe(p1.turns[0]);
+    expect(p2.turns[1]).toBe(p1.turns[1]);
+    expect(p2.turns[2]).not.toBe(p1.turns[2]);
+    expect(p2.turns[2].replyPreview).toBe('Partial streaming answer');
+    expect(p2.nodeKeyToTurnIndex).toBe(p1.nodeKeyToTurnIndex);
+  });
+
+  it('reuses the turns array and projection when inputs are identical or streaming past preview window', () => {
+    const extractor = createConversationTurnExtractor();
+    const u0 = makeUserNode(0, 'First');
+    const a0 = makeAssistantNode(0, 'Done');
+    const u1 = makeUserNode(1, 'Second');
+    const longPrefix = 'token '.repeat(260); // > 1280 chars
+    const a1Chunk1 = makeAssistantNode(1, longPrefix, { state: 'streaming', lastSeq: 15 });
+
+    const nodes1: AiConversationNode[] = [u0, a0, u1, a1Chunk1];
+    const p1 = extractor.extract(nodes1);
+
+    // Exact same array reference returns the same projection directly
+    expect(extractor.extract(nodes1)).toBe(p1);
+
+    // Appending beyond the 1280-char markdown scan window keeps summary and projection identical
+    const a1Chunk2 = makeAssistantNode(1, `${longPrefix} extra trailing tokens`, { state: 'streaming', lastSeq: 16 });
+    const nodes2: AiConversationNode[] = [u0, a0, u1, a1Chunk2];
+    const p2 = extractor.extract(nodes2);
+
+    expect(p2.turns).toBe(p1.turns);
+    expect(p2.nodeKeyToTurnIndex).toBe(p1.nodeKeyToTurnIndex);
+    expect(p2).toBe(p1);
+    expect(p2).toEqual(extractConversationTurns(nodes2));
+  });
+
+  it('appends new turns cleanly and updates nodeKeyToTurnIndex for nested process children', () => {
+    const extractor = createConversationTurnExtractor();
+    const u0 = makeUserNode(0, 'First');
+    const a0 = makeAssistantNode(0, 'Reply 0');
+    const u1 = makeUserNode(1, 'Second');
+    const a1 = makeAssistantNode(1, 'Reply 1');
+
+    const p1 = extractor.extract([u0, a0, u1, a1]);
+
+    const u2 = makeUserNode(2, 'Third');
+    const process2: AiConversationNode = {
+      kind: 'turnProcess',
+      key: 'process:turn-2',
+      sourceKind: 'agent',
+      sessionId: 'sess-1',
+      turnId: 'turn-2',
+      stepId: null,
+      firstSeq: 21,
+      lastSeq: 22,
+      timestamp: '2026-12-25T11:42:10.000Z',
+      status: 'running',
+      answerGeneration: 'req-2',
+      hasStartBoundary: true,
+      hasEndBoundary: false,
+      childKeys: ['process-msg:2'],
+      children: [makeAssistantNode(2, 'Inspecting files…', { key: 'process-msg:2', state: 'streaming' })],
+    };
+
+    const nodes2: AiConversationNode[] = [u0, a0, u1, a1, u2, process2];
+    const p2 = extractor.extract(nodes2);
+
+    expect(p2).toEqual(extractConversationTurns(nodes2));
+    expect(p2.turns).toHaveLength(3);
+    expect(p2.turns[0]).toBe(p1.turns[0]);
+    expect(p2.turns[1]).toBe(p1.turns[1]);
+    expect(p2.nodeKeyToTurnIndex.get('user:turn-2')).toBe(2);
+    expect(p2.nodeKeyToTurnIndex.get('process:turn-2')).toBe(2);
+    expect(p2.nodeKeyToTurnIndex.get('process-msg:2')).toBe(2);
+  });
+
+  it('matches extractConversationTurns across incremental multi-turn growth with errors and images', () => {
+    const extractor = createConversationTurnExtractor();
+    const encodedDoc = encodeDocumentMessage('', [
+      { id: 'doc-1', name: 'spec.md', size: 120, text: '# Spec' },
+    ]);
+    const fullNodes: AiConversationNode[] = [
+      makeUserNode(0, 'Step 0', { clientSubmissionId: 'client-0' }),
+      makeUserNode(0, 'Steer 0', { key: 'user:steer-0', messageId: 'steer-0', inputKind: 'steer', firstSeq: 1, lastSeq: 1 }),
+      makeAssistantNode(0, 'Completed step 0'),
+      makeUserNode(1, encodedDoc),
+      {
+        kind: 'error',
+        key: 'error:turn-1',
+        sourceKind: 'agent',
+        sessionId: 'sess-1',
+        turnId: 'turn-1',
+        stepId: null,
+        firstSeq: 12,
+        lastSeq: 12,
+        timestamp: '2026-12-25T11:41:15.000Z',
+        scope: 'request',
+        message: 'Timeout',
+        code: 'timeout',
+        state: 'failed',
+      },
+      makeUserNode(2, '', {
+        images: [
+          {
+            version: 1,
+            sha256: 'a'.repeat(64),
+            mediaType: 'image/png',
+            bytes: 512,
+            width: 640,
+            height: 480,
+            name: 'img.png',
+          },
+        ],
+      }),
+      makeAssistantNode(2, 'Done with image'),
+    ];
+
+    for (let length = 0; length <= fullNodes.length; length += 1) {
+      const slice = fullNodes.slice(0, length);
+      expect(extractor.extract(slice)).toEqual(extractConversationTurns(slice));
+    }
   });
 });

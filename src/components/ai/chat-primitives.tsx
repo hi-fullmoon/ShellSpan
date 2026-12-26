@@ -716,6 +716,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   }, [children, followKey, commitMessageLayout, setScrollMode, turnAnchorKey]);
 
   const lastVisibleNodeRef = useRef<MessageScrollerVisibleNode | null>(null);
+  const visibleNodeFrameRef = useRef<number | null>(null);
   const reportVisibleNode = useCallback(() => {
     if (!onVisibleNodeChange) return;
     const scrollport = viewportRef.current;
@@ -752,6 +753,35 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     onVisibleNodeChange(next);
   }, [onVisibleNodeChange]);
 
+  const reportVisibleNodeRef = useRef(reportVisibleNode);
+  useLayoutEffect(() => {
+    reportVisibleNodeRef.current = reportVisibleNode;
+  }, [reportVisibleNode]);
+
+  const cancelVisibleNodeReport = useCallback(() => {
+    if (visibleNodeFrameRef.current !== null) {
+      cancelAnimationFrame(visibleNodeFrameRef.current);
+      visibleNodeFrameRef.current = null;
+    }
+  }, []);
+
+  const scheduleVisibleNodeReport = useCallback(() => {
+    if (!onVisibleNodeChange) return;
+    if (visibleNodeFrameRef.current !== null) return;
+    visibleNodeFrameRef.current = requestAnimationFrame(() => {
+      visibleNodeFrameRef.current = null;
+      reportVisibleNodeRef.current();
+    });
+  }, [onVisibleNodeChange]);
+
+  useEffect(() => cancelVisibleNodeReport, [cancelVisibleNodeReport]);
+
+  useEffect(() => {
+    if (!onVisibleNodeChange) {
+      cancelVisibleNodeReport();
+    }
+  }, [cancelVisibleNodeReport, onVisibleNodeChange]);
+
   useImperativeHandle(scrollerRef, () => ({
     scrollToItem(itemId, options) {
       const content = contentRef.current;
@@ -780,7 +810,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   }), [hasTranscriptSelection, interruptRestore, scrollToMessage, setFollowIntent]);
 
   const readAnchor = useCallback(() => {
-    reportVisibleNode();
+    scheduleVisibleNodeReport();
     const scrollport = viewportRef.current;
     if (!scrollport) return;
     const content = contentRef.current;
@@ -800,12 +830,12 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       });
       break;
     }
-  }, [onAnchorChange, reportVisibleNode]);
+  }, [onAnchorChange, scheduleVisibleNodeReport]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!positionReady || !onVisibleNodeChange) return;
-    reportVisibleNode();
-  }, [children, followKey, onVisibleNodeChange, positionReady, reportVisibleNode]);
+    scheduleVisibleNodeReport();
+  }, [children, followKey, onVisibleNodeChange, positionReady, scheduleVisibleNodeReport]);
 
   useLayoutEffect(() => {
     const scrollport = viewportRef.current;
