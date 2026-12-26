@@ -476,12 +476,9 @@ export const useAiSettingsStore = create<AiSettingsState>()(
     )),
     setContextLines: (contextLines) => set({ contextLines }),
     setAgentPermissionMode: (agentPermissionMode) => {
-      const normalized: AgentPermissionMode = agentPermissionMode === 'requestApproval'
-        ? 'autoApproveReadOnly'
-        : agentPermissionMode;
       set({
-        agentPermissionMode: normalized,
-        agentPermissionFullAccessConfirmed: normalized === 'fullAccess',
+        agentPermissionMode,
+        agentPermissionFullAccessConfirmed: agentPermissionMode === 'fullAccess',
       });
     },
     setAgentExecutionSurface: (agentExecutionSurface) => set({ agentExecutionSurface }),

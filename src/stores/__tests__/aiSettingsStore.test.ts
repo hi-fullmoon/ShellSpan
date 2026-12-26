@@ -108,9 +108,6 @@ describe('aiSettingsStore', () => {
       ['ai.agentExecutionSurface', '"boundTerminal"'],
       ['ai.agentBusyPreference', '"steer"'],
     ]));
-
-    useAiSettingsStore.getState().setAgentPermissionMode('requestApproval');
-    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('autoApproveReadOnly');
   });
 
   it('adds a preset and exposes it as the selected request config', () => {
