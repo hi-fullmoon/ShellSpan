@@ -1933,7 +1933,7 @@ describe('AgentWorkspaceSidebar', () => {
     expect(leadingSlot?.querySelector('[data-slot="agent-workspace-group-chevron"]')).toBeNull();
   });
 
-  it('shows a right-side hover preview bubble on sidebar nodes instead of tooltips', async () => {
+  it('shows a right-side hover preview bubble on session nodes only, not on parent group nodes', async () => {
     const user = userEvent.setup();
     useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/ShellSpan');
     const session = makeSummary({
@@ -1963,22 +1963,19 @@ describe('AgentWorkspaceSidebar', () => {
     });
     expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
 
-    const projectTrigger = document.querySelector('[data-project-path="/Users/dev/ShellSpan"] button') as HTMLButtonElement;
-    await user.hover(projectTrigger);
-    await waitFor(() => {
-      const preview = document.querySelector('[data-slot="agent-workspace-node-preview"]');
-      expect(preview).not.toBeNull();
-      expect(preview).toHaveTextContent('ShellSpan');
-      expect(preview).toHaveTextContent('/Users/dev/ShellSpan');
-    });
-    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
-
     // Scrolling the actual ScrollArea viewport closes the hover preview bubble.
     const viewport = document.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar"] [data-slot="scroll-area-viewport"]')!;
     fireEvent.scroll(viewport);
     await waitFor(() => {
       expect(document.querySelector('[data-slot="agent-workspace-node-preview"]')).toBeNull();
     });
+
+    // Hovering parent group rows does not open a preview bubble.
+    const projectTrigger = document.querySelector('[data-project-path="/Users/dev/ShellSpan"] button') as HTMLButtonElement;
+    await user.hover(projectTrigger);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(document.querySelector('[data-slot="agent-workspace-node-preview"]')).toBeNull();
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
   });
 
   it('allows collapsing groups while status filter is active without mutating persisted collapse state, and guards search Escape during IME composition', async () => {

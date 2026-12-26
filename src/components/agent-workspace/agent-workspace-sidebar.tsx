@@ -165,19 +165,6 @@ function latestTimestampMs(sessions: readonly AiSessionSummary[], fallbackMs = 0
   return max;
 }
 
-function latestSessionUpdatedAt(sessions: readonly AiSessionSummary[]): string | undefined {
-  let best: string | undefined;
-  let max = -Infinity;
-  for (const session of sessions) {
-    const parsed = Date.parse(session.updatedAt);
-    if (Number.isFinite(parsed) && parsed > max) {
-      max = parsed;
-      best = session.updatedAt;
-    }
-  }
-  return best;
-}
-
 function formatPreviewTime(timestamp: string, locale: string): string {
   const thenMs = Date.parse(timestamp);
   if (!Number.isFinite(thenMs)) return timestamp;
@@ -677,7 +664,6 @@ interface SortableProjectGroupProps {
   readonly draggable: boolean;
   readonly hasHiddenActiveSession: boolean;
   readonly showPinIndicator?: boolean;
-  readonly previewHandle: SidebarPreviewHandle;
   readonly onClosePreview: () => void;
   readonly onToggle: () => void;
   readonly onTogglePin: () => void;
@@ -693,7 +679,6 @@ function SortableProjectGroup({
   draggable,
   hasHiddenActiveSession,
   showPinIndicator = false,
-  previewHandle,
   onClosePreview,
   onToggle,
   onTogglePin,
@@ -724,38 +709,24 @@ function SortableProjectGroup({
   const expanded = !group.collapsed;
   const iconToneClass = 'text-muted-foreground';
   const showActiveDot = hasHiddenActiveSession && group.waitingCount === 0 && group.runningCount === 0;
-  const previewPayload = useMemo<SidebarNodePreviewPayload>(() => ({
-    title: group.name,
-    locationKind: 'project',
-    location: group.path,
-    updatedAt: latestSessionUpdatedAt(group.sessions),
-  }), [group.name, group.path, group.sessions]);
 
   const folderRow = (
     <div
       className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:bg-accent has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
     >
-      <PreviewCard.Trigger
-        handle={previewHandle}
-        payload={previewPayload}
-        delay={300}
-        closeDelay={0}
-        render={(
-          <button
-            ref={setActivatorNodeRef}
-            type="button"
-            aria-expanded={expanded}
-            {...(draggable ? { ...attributes, ...listeners } : {})}
-            onClick={() => {
-              onClosePreview();
-              onToggle();
-            }}
-            className={cn(
-              'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
-              draggable && 'touch-none select-none',
-              isDragging && 'cursor-grabbing',
-            )}
-          />
+      <button
+        ref={setActivatorNodeRef}
+        type="button"
+        aria-expanded={expanded}
+        {...(draggable ? { ...attributes, ...listeners } : {})}
+        onClick={() => {
+          onClosePreview();
+          onToggle();
+        }}
+        className={cn(
+          'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
+          draggable && 'touch-none select-none',
+          isDragging && 'cursor-grabbing',
         )}
       >
         <GroupLeadingIcon
@@ -767,7 +738,7 @@ function SortableProjectGroup({
         {group.pinned && showPinIndicator && (
           <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
         )}
-      </PreviewCard.Trigger>
+      </button>
 
       {group.collapsed && (
         <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
@@ -945,7 +916,6 @@ interface SortableTerminalGroupProps {
   readonly hasHiddenActiveSession: boolean;
   readonly isRecovering: boolean;
   readonly recoverLabel: string;
-  readonly previewHandle: SidebarPreviewHandle;
   readonly onClosePreview: () => void;
   readonly onToggle: () => void;
   readonly onNewSession?: () => void;
@@ -963,7 +933,6 @@ function SortableTerminalGroup({
   hasHiddenActiveSession,
   isRecovering,
   recoverLabel,
-  previewHandle,
   onClosePreview,
   onToggle,
   onNewSession,
@@ -995,12 +964,6 @@ function SortableTerminalGroup({
   const iconTone = isOffline ? 'text-muted-foreground/60' : 'text-muted-foreground';
   const showActiveDot = hasHiddenActiveSession && group.waitingCount === 0 && group.runningCount === 0;
   const terminalActionsLabel = t('agentWorkspace.sidebar.terminalActions', { name: group.label });
-  const previewPayload = useMemo<SidebarNodePreviewPayload>(() => ({
-    title: group.label,
-    locationKind: 'terminal',
-    location: group.detail,
-    updatedAt: latestSessionUpdatedAt(group.sessions),
-  }), [group.detail, group.label, group.sessions]);
 
   const terminalRow = (
     <div
@@ -1009,27 +972,19 @@ function SortableTerminalGroup({
         isOffline && 'text-muted-foreground/75 hover:text-muted-foreground',
       )}
     >
-      <PreviewCard.Trigger
-        handle={previewHandle}
-        payload={previewPayload}
-        delay={300}
-        closeDelay={0}
-        render={(
-          <button
-            ref={setActivatorNodeRef}
-            type="button"
-            aria-expanded={!collapsed}
-            {...(draggable ? { ...attributes, ...listeners } : {})}
-            onClick={() => {
-              onClosePreview();
-              onToggle();
-            }}
-            className={cn(
-              'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
-              draggable && 'touch-none select-none',
-              isDragging && 'cursor-grabbing',
-            )}
-          />
+      <button
+        ref={setActivatorNodeRef}
+        type="button"
+        aria-expanded={!collapsed}
+        {...(draggable ? { ...attributes, ...listeners } : {})}
+        onClick={() => {
+          onClosePreview();
+          onToggle();
+        }}
+        className={cn(
+          'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
+          draggable && 'touch-none select-none',
+          isDragging && 'cursor-grabbing',
         )}
       >
         <GroupLeadingIcon
@@ -1047,7 +1002,7 @@ function SortableTerminalGroup({
             </Badge>
           </span>
         )}
-      </PreviewCard.Trigger>
+      </button>
 
       {collapsed && (
         <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
@@ -2693,7 +2648,6 @@ export function AgentWorkspaceSidebar({
                               draggable={canDragProjects}
                               hasHiddenActiveSession={hasHiddenActive}
                               showPinIndicator={false}
-                              previewHandle={previewHandle}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
                                 if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
@@ -2788,41 +2742,23 @@ export function AgentWorkspaceSidebar({
                           && projectGroups.general.runningCount === 0;
                         const generalMenuKey = 'general';
                         const generalContextOpen = openContextMenuKey === generalMenuKey;
-                        const generalPreviewPayload: SidebarNodePreviewPayload = {
-                          title: generalGroupLabel,
-                          locationKind: 'general',
-                          location: t('agentWorkspace.sidebar.previewSessionCount', {
-                            count: projectGroups.general.sessions.filter((session) => !pinnedSessionIdSet.has(session.id)).length,
-                          }),
-                          updatedAt: latestSessionUpdatedAt(
-                            projectGroups.general.sessions.filter((session) => !pinnedSessionIdSet.has(session.id)),
-                          ),
-                        };
                         const generalRow = (
                           <div
                             className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:bg-accent has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
                           >
-                            <PreviewCard.Trigger
-                              handle={previewHandle}
-                              payload={generalPreviewPayload}
-                              delay={300}
-                              closeDelay={0}
-                              render={(
-                                <button
-                                  type="button"
-                                  aria-expanded={generalExpanded}
-                                  onClick={() => {
-                                    closeNodePreview();
-                                    if (!effectiveGeneralCollapsed) resetGroupLimit('general');
-                                    if (isFilteringGroups) {
-                                      toggleFilteredGroupCollapse('general');
-                                    } else {
-                                      toggleGeneralCollapsed();
-                                    }
-                                  }}
-                                  className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal"
-                                />
-                              )}
+                            <button
+                              type="button"
+                              aria-expanded={generalExpanded}
+                              onClick={() => {
+                                closeNodePreview();
+                                if (!effectiveGeneralCollapsed) resetGroupLimit('general');
+                                if (isFilteringGroups) {
+                                  toggleFilteredGroupCollapse('general');
+                                } else {
+                                  toggleGeneralCollapsed();
+                                }
+                              }}
+                              className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal"
                             >
                               <GroupLeadingIcon
                                 icon={generalExpanded
@@ -2830,7 +2766,7 @@ export function AgentWorkspaceSidebar({
                                   : <FolderIcon data-slot="agent-workspace-general-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', generalIconTone)} />}
                               />
                               <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{generalGroupLabel}</span>
-                            </PreviewCard.Trigger>
+                            </button>
                             {effectiveGeneralCollapsed && (
                               <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
                                 <GroupActivityIndicator
@@ -2951,7 +2887,6 @@ export function AgentWorkspaceSidebar({
                               group={group}
                               draggable={canDragProjects}
                               hasHiddenActiveSession={hasHiddenActive}
-                              previewHandle={previewHandle}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
                                 if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
@@ -3070,7 +3005,6 @@ export function AgentWorkspaceSidebar({
                               hasHiddenActiveSession={hasHiddenActive}
                               isRecovering={isRecovering}
                               recoverLabel={recoverLabel}
-                              previewHandle={previewHandle}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
                                 if (!collapsed) resetGroupLimit(group.key);
