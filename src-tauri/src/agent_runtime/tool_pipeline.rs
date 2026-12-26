@@ -1817,6 +1817,7 @@ impl AgentToolPipeline {
                 }
             }
         }
+        super::prompt::prune_idle_orchestration_tools(header, assembly, has_children, has_fleet);
         if context_window.is_some_and(super::budget::uses_compact_prompt_profile) {
             super::prompt::apply_compact_context_profile(header, assembly, has_fleet, has_children);
         }
@@ -1859,6 +1860,34 @@ impl AgentToolPipeline {
             ephemeral_terminal_results: Arc::downgrade(&self.ephemeral_terminal_results),
             session_allowlist: Arc::downgrade(&self.session_allowlist),
         }
+    }
+
+    pub(crate) async fn maybe_micro_compact_surface(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        step_id: &str,
+        budget: super::ModelSurfaceBudget,
+        has_read_tool_result: bool,
+    ) -> Result<bool, String> {
+        let sessions = self.sessions.clone();
+        let artifacts = self.artifacts.clone();
+        let session_id = session_id.to_string();
+        let turn_id = turn_id.to_string();
+        let step_id = step_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            super::tool_output::maybe_micro_compact_surface(
+                &sessions,
+                &artifacts,
+                &session_id,
+                &turn_id,
+                &step_id,
+                &budget,
+                has_read_tool_result,
+            )
+        })
+        .await
+        .map_err(|error| format!("Micro-compaction task failed: {error}"))?
     }
 
     pub(crate) async fn bound_request_results(
@@ -2059,20 +2088,59 @@ impl AgentToolPipeline {
         let mut running = futures_util::stream::FuturesUnordered::new();
         let mut draining_barrier = false;
         let mut budget_exhausted = false;
+        let mut steering_interrupted = false;
+        let mut serial_mutation_failed = false;
         let outcome: Result<ToolPipelineSettlement, String> = async {
             loop {
                 while let Some((request, preparation, result)) = ready.remove(&committed) {
-                    self.finish_native(&request, &preparation, result)?;
+                    let status = self.finish_native(&request, &preparation, result)?;
+                    if !preparation.parallel
+                        && is_serial_fail_fast_tool(&request.model_call.name)
+                        && matches!(
+                            status,
+                            AgentToolResultStatus::Failed
+                                | AgentToolResultStatus::Rejected
+                                | AgentToolResultStatus::TimedOut
+                        )
+                    {
+                        serial_mutation_failed = true;
+                    }
                     committed += 1;
                 }
                 let cancelled = !entry.is_admitting() || entry.cancellation().is_cancelled();
+                if !cancelled && !steering_interrupted && next < calls.len() {
+                    steering_interrupted = self
+                        .sessions
+                        .driver_control(&entry.session_id)
+                        .ok()
+                        .is_some_and(|(_, inbox)| {
+                            inbox.next_step.iter().any(|message| {
+                                message.source.kind == super::AgentMessageSourceKind::User
+                                    && !inbox.paused_ids.contains(&message.message_id)
+                            })
+                        });
+                }
                 if !cancelled
+                    && !steering_interrupted
                     && !budget_exhausted
                     && !draining_barrier
                     && next < calls.len()
                     && running.len() < limit
                 {
                     let call = &calls[next];
+                    if serial_mutation_failed && is_serial_fail_fast_tool(&call.name) {
+                        if !running.is_empty() {
+                            draining_barrier = true;
+                            continue;
+                        }
+                        self.commit_not_started(
+                            &request_for(call.clone()),
+                            "skippedAfterPriorToolFailure",
+                        )?;
+                        next += 1;
+                        committed += 1;
+                        continue;
+                    }
                     let interaction_check = self.sessions.read_events(&entry.session_id, |events| {
                         super::user_questions::check_target(events, turn_id, &target)
                             .and_then(|()| super::user_questions::check_queue(events, step_id, call))
@@ -2237,7 +2305,12 @@ impl AgentToolPipeline {
                             committed += 1;
                             continue;
                         }
-                        if call.name == "spawn_one_shot_agent" && limit > 1 {
+                        if matches!(
+                            call.name.as_str(),
+                            "spawn_one_shot_agent" | "spawn_continuable_agent"
+                        ) && limit > 1
+                        {
+                            let spawn_tool_name = call.name.as_str();
                             let mut batch = vec![call.clone()];
                             let max_batch = limit.min(calls.len() - next);
                             let mut used_budget = if let Some(subagent) = &entry.subagent {
@@ -2258,7 +2331,7 @@ impl AgentToolPipeline {
                             };
                             while batch.len() < max_batch {
                                 let candidate = &calls[next + batch.len()];
-                                if candidate.name != "spawn_one_shot_agent" {
+                                if candidate.name != spawn_tool_name {
                                     break;
                                 }
                                 if self
@@ -2378,10 +2451,13 @@ impl AgentToolPipeline {
                             while let Some((request, preparation, result)) =
                                 ready.remove(&committed)
                             {
-                                self.finish_native(&request, &preparation, result)?;
+                                let _ = self.finish_native(&request, &preparation, result)?;
                                 committed += 1;
                             }
                             self.commit_prepare_failure(&request, &error)?;
+                            if is_serial_fail_fast_tool(&request.model_call.name) {
+                                serial_mutation_failed = true;
+                            }
                             next += 1;
                             committed += 1;
                             continue;
@@ -2404,10 +2480,13 @@ impl AgentToolPipeline {
                             ready.insert(index, (request, preparation, result));
                         }
                         while let Some((request, preparation, result)) = ready.remove(&committed) {
-                            self.finish_native(&request, &preparation, result)?;
+                            let _ = self.finish_native(&request, &preparation, result)?;
                             committed += 1;
                         }
                         self.commit_prepare_failure(&request, &error)?;
+                        if is_serial_fail_fast_tool(&request.model_call.name) {
+                            serial_mutation_failed = true;
+                        }
                         next += 1;
                         committed += 1;
                         continue;
@@ -2544,9 +2623,11 @@ impl AgentToolPipeline {
                     }
                     continue;
                 }
-                if cancelled || budget_exhausted {
+                if cancelled || steering_interrupted || budget_exhausted {
                     let reason = if cancelled {
                         "cancelled"
+                    } else if steering_interrupted {
+                        "supersededByUserSteering"
                     } else {
                         "subagentToolBudgetExceeded"
                     };
@@ -2557,6 +2638,9 @@ impl AgentToolPipeline {
                         return Err(
                             "subagentToolBudgetExceeded: no remaining tool admissions".into()
                         );
+                    }
+                    if steering_interrupted && !cancelled {
+                        return Ok(ToolPipelineSettlement::Completed);
                     }
                     return Ok(ToolPipelineSettlement::Cancelled);
                 }
@@ -2834,6 +2918,7 @@ impl AgentToolPipeline {
                 artifacts: vec![],
             })),
         )
+        .map(|_| ())
     }
 
     async fn process_skill_call(
@@ -2967,6 +3052,7 @@ impl AgentToolPipeline {
                 artifacts: Vec::new(),
             })),
         )
+        .map(|_| ())
     }
 
     fn process_session_call(
@@ -3540,7 +3626,10 @@ impl AgentToolPipeline {
         target: AgentSessionTarget,
         calls: Vec<ModelToolCall>,
     ) -> Result<usize, String> {
-        let effect = orchestration_effect("spawn_one_shot_agent");
+        let effect = calls
+            .first()
+            .map(|call| orchestration_effect(&call.name))
+            .unwrap_or_else(|| orchestration_effect("spawn_one_shot_agent"));
         for call in &calls {
             self.ensure_capability(entry, &call.name, effect, &target.target_id)?;
         }
@@ -3756,18 +3845,22 @@ impl AgentToolPipeline {
         {
             return Err(super::recovery::UNKNOWN_EXECUTION_WRITE_BLOCKED.into());
         }
+        let mut effective_request = request.clone();
+        if effective_request.model_call.name == "edit_file" {
+            self.bind_edit_file_precondition(&mut effective_request, approved_call)?;
+        }
         let preparation = match approved_call {
             Some(approved) => self
                 .native
-                .prepare_with_approved_call(request.clone(), Some(approved))?,
-            None => self.native.prepare(request.clone())?,
+                .prepare_with_approved_call(effective_request.clone(), Some(approved))?,
+            None => self.native.prepare(effective_request.clone())?,
         };
-        if let Err(error) = self.validate_preparation(request, &preparation) {
+        if let Err(error) = self.validate_preparation(&effective_request, &preparation) {
             self.native.abandon(&preparation.token);
             return Err(error);
         }
         if let Err(error) = self.ensure_execution_effect(
-            &request.session_id,
+            &effective_request.session_id,
             preparation
                 .call
                 .effect
@@ -3777,6 +3870,223 @@ impl AgentToolPipeline {
             return Err(error);
         }
         Ok(preparation)
+    }
+
+    fn bind_edit_file_precondition(
+        &self,
+        request: &mut NativeToolRequest,
+        approved_call: Option<&RecordedToolCall>,
+    ) -> Result<(), String> {
+        let Some(object) = request.model_call.arguments.as_object_mut() else {
+            return Ok(());
+        };
+        let missing_precondition = match object.get("precondition") {
+            None | Some(Value::Null) => true,
+            Some(_) => false,
+        };
+        if !missing_precondition {
+            return Ok(());
+        }
+        if let Some(approved) = approved_call {
+            // Revalidation after human approval must reuse the frozen digest recorded
+            // at proposal time and never re-scan session events or disk state.
+            if let Some(frozen) = approved.arguments.get("precondition").cloned() {
+                object.insert("precondition".into(), frozen);
+                return Ok(());
+            }
+            return Err("Approved edit_file call is missing its frozen precondition".into());
+        }
+        let Some(path) = object
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Ok(());
+        };
+        let file_scope = object
+            .get("fileScope")
+            .and_then(Value::as_str)
+            .unwrap_or("workspace")
+            .to_string();
+        let digest = self
+            .resolve_observed_file_sha256(
+                &request.session_id,
+                &request.target,
+                &file_scope,
+                &path,
+            )?
+            .ok_or_else(|| {
+                format!(
+                    "edit_file precondition.sha256 was omitted and no prior read_file digest was found for \"{path}\" on this target; call read_file first."
+                )
+            })?;
+        object.insert(
+            "precondition".into(),
+            serde_json::json!({ "sha256": digest }),
+        );
+        Ok(())
+    }
+
+    fn resolve_observed_file_sha256(
+        &self,
+        session_id: &str,
+        target: &AgentSessionTarget,
+        file_scope: &str,
+        requested_path: &str,
+    ) -> Result<Option<String>, String> {
+        let target_root = target
+            .root_path
+            .as_deref()
+            .or(target.cwd.as_deref())
+            .filter(|root| !root.trim().is_empty());
+        let expected_key = normalize_observed_file_key(requested_path, target_root);
+        let mut events_to_scan: Vec<super::AgentSessionEvent> = Vec::new();
+        let snapshot = self.sessions.snapshot(session_id)?;
+        if let (Some(parent_id), Some(subagent)) = (
+            snapshot.header.parent_session_id.as_deref(),
+            snapshot.header.subagent.as_ref(),
+        ) {
+            if let super::AgentSubagentInheritance::SafePrefix {
+                parent_through_seq: Some(boundary),
+            } = subagent.inheritance
+            {
+                if let Ok(parent_events) = self.sessions.all_events(parent_id) {
+                    let parent_mask = super::active_event_mask(&parent_events);
+                    events_to_scan.extend(
+                        parent_events
+                            .into_iter()
+                            .enumerate()
+                            .filter(|(idx, event)| parent_mask[*idx] && event.seq <= boundary)
+                            .map(|(_, event)| event),
+                    );
+                }
+            }
+        }
+        let own_events = self.sessions.all_events(session_id)?;
+        let own_mask = super::active_event_mask(&own_events);
+        events_to_scan.extend(
+            own_events
+                .into_iter()
+                .enumerate()
+                .filter(|(idx, _)| own_mask[*idx])
+                .map(|(_, event)| event),
+        );
+
+        struct CallMeta {
+            target_id: String,
+            file_root: Option<String>,
+            file_scope: String,
+            path: Option<String>,
+        }
+
+        let mut calls: std::collections::HashMap<(Option<String>, String), CallMeta> =
+            std::collections::HashMap::new();
+        let mut latest_digest: Option<String> = None;
+
+        for event in &events_to_scan {
+            match &event.payload {
+                AgentSessionEventPayload::ToolCall { call } => {
+                    if !matches!(
+                        call.name.as_str(),
+                        "read_file" | "write_file" | "edit_file" | "apply_patch"
+                    ) {
+                        continue;
+                    }
+                    let call_target = call.target.as_ref();
+                    let call_target_id = call_target
+                        .map(|t| t.target_id.clone())
+                        .unwrap_or_else(|| target.target_id.clone());
+                    let call_root = call_target.and_then(|t| {
+                        t.root_path
+                            .as_deref()
+                            .or(t.cwd.as_deref())
+                            .map(str::to_string)
+                    });
+                    let call_scope = call
+                        .arguments
+                        .get("fileScope")
+                        .and_then(Value::as_str)
+                        .unwrap_or("workspace")
+                        .to_string();
+                    let call_path = call
+                        .arguments
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    calls.insert(
+                        (event.step_id.clone(), call.call_id.clone()),
+                        CallMeta {
+                            target_id: call_target_id,
+                            file_root: call_root,
+                            file_scope: call_scope,
+                            path: call_path,
+                        },
+                    );
+                }
+                AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    name,
+                    status: AgentToolResultStatus::Completed,
+                    data: Some(data),
+                    ..
+                } if matches!(
+                    name.as_str(),
+                    "read_file" | "write_file" | "edit_file" | "apply_patch"
+                ) =>
+                {
+                    let Some(meta) = calls.get(&(event.step_id.clone(), call_id.clone())) else {
+                        continue;
+                    };
+                    if meta.target_id != target.target_id || meta.file_scope != file_scope {
+                        continue;
+                    }
+                    if meta.file_root.as_deref() != target_root {
+                        continue;
+                    }
+                    let (result_path, digest) = match name.as_str() {
+                        "read_file" => (
+                            data.get("path").and_then(Value::as_str),
+                            data.get("sha256").and_then(Value::as_str),
+                        ),
+                        "write_file" => (
+                            data.get("path").and_then(Value::as_str),
+                            data.get("afterSha256").and_then(Value::as_str),
+                        ),
+                        "edit_file" | "apply_patch" => {
+                            let file_entry = data
+                                .get("files")
+                                .and_then(Value::as_array)
+                                .and_then(|files| files.first());
+                            (
+                                file_entry
+                                    .and_then(|item| item.get("path"))
+                                    .and_then(Value::as_str),
+                                file_entry
+                                    .and_then(|item| item.get("afterSha256"))
+                                    .and_then(Value::as_str),
+                            )
+                        }
+                        _ => (None, None),
+                    };
+                    let Some(digest) = digest.filter(|value| {
+                        value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }) else {
+                        continue;
+                    };
+                    let matches_call_path = meta.path.as_deref().is_some_and(|path| {
+                        normalize_observed_file_key(path, target_root) == expected_key
+                    });
+                    let matches_result_path = result_path.is_some_and(|path| {
+                        normalize_observed_file_key(path, target_root) == expected_key
+                    });
+                    if matches_call_path || matches_result_path {
+                        latest_digest = Some(digest.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(latest_digest)
     }
 
     fn process_prepared(
@@ -4272,7 +4582,7 @@ impl AgentToolPipeline {
         request: &NativeToolRequest,
         preparation: &NativeToolPreparation,
         result: Result<Result<NativeToolResult, String>, String>,
-    ) -> Result<(), String> {
+    ) -> Result<AgentToolResultStatus, String> {
         let result = result?;
         let mut result = result.unwrap_or_else(|error| NativeToolResult {
             call_id: request.model_call.call_id.clone(),
@@ -4441,8 +4751,26 @@ impl AgentToolPipeline {
         if let Some(error) = terminal_call_failure {
             return Err(error);
         }
-        Ok(())
+        Ok(result.status)
     }
+}
+
+fn is_serial_fail_fast_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "run_terminal_command"
+            | "write_file"
+            | "edit_file"
+            | "apply_patch"
+            | "trash_file"
+            | "transfer_file"
+            | "write_terminal_input"
+            | "write_process_input"
+            | "insert_vim_text"
+            | "save_vim_buffer"
+            | "close_vim_editor"
+            | "call_mcp_tool"
+    )
 }
 
 fn orchestration_effect(name: &str) -> AgentSessionEffect {
@@ -4464,6 +4792,36 @@ fn current_unix_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+fn normalize_observed_file_key(path: &str, target_root: Option<&str>) -> String {
+    let normalized = path.trim().replace('\\', "/");
+    let stripped_root = if let Some(root) = target_root {
+        let norm_root = root.trim().replace('\\', "/");
+        let norm_root = norm_root.trim_end_matches('/');
+        if !norm_root.is_empty() {
+            normalized
+                .strip_prefix(norm_root)
+                .map(|rest| rest.trim_start_matches('/').to_string())
+                .unwrap_or_else(|| normalized.clone())
+        } else {
+            normalized
+        }
+    } else {
+        normalized
+    };
+    let mut parts = Vec::new();
+    for segment in stripped_root.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            parts.pop();
+        } else {
+            parts.push(segment);
+        }
+    }
+    parts.join("/")
 }
 
 fn is_observation_only_blocked_tool(name: &str, terminal_recovery_required: bool) -> bool {
@@ -5779,6 +6137,676 @@ mod ephemeral_terminal_result_tests {
             db.list_profile_approval_rules("prof-prod").unwrap().len(),
             0
         );
+    }
+
+    #[test]
+    fn edit_file_auto_binds_session_sha256_by_scope_and_reuses_frozen_digest_on_revalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(dir.path().to_path_buf()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "local",
+            "targetId": "local-1",
+            "sessionId": "term-1",
+            "cwd": "/workspace",
+            "rootPath": "/workspace"
+        }))
+        .unwrap();
+        let session_id = "session-edit-bind".to_string();
+        sessions
+            .create(super::super::CreateAgentSessionRequest {
+                session_id: session_id.clone(),
+                task_id: "task-edit-bind".into(),
+                goal: "edit file".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(target.clone()),
+                permission_mode: Some(super::super::AgentSessionPermissionMode::ScopedAutopilot),
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                success_criteria: Vec::new(),
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+        let pipeline = AgentToolPipeline::new(
+            Default::default(),
+            sessions.clone(),
+            Default::default(),
+            Arc::new(NativeToolRuntimeSlot::default()),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+
+        let digest_v1 = "a".repeat(64);
+        let digest_v2 = "b".repeat(64);
+
+        // No prior read -> auto-bind rejects cleanly.
+        let mut req = NativeToolRequest {
+            session_id: session_id.clone(),
+            task_id: "task-edit-bind".into(),
+            goal: "edit file".into(),
+            success_criteria: Vec::new(),
+            turn_id: "turn-1".into(),
+            step_id: "step-1".into(),
+            request_id: "req-1".into(),
+            model_call: ModelToolCall {
+                call_id: "call-edit-1".into(),
+                provider_call_id: None,
+                name: "edit_file".into(),
+                arguments: serde_json::json!({
+                    "path": "src/app.ts",
+                    "oldString": "old",
+                    "newString": "new"
+                }),
+            },
+            target: target.clone(),
+            scratch_target: target.clone(),
+            permission_mode: super::super::AgentSessionPermissionMode::ScopedAutopilot,
+            execution_surface: super::super::AgentExecutionSurface::Direct,
+        };
+        let err = pipeline
+            .bind_edit_file_precondition(&mut req, None)
+            .unwrap_err();
+        assert!(err.contains("call read_file first"), "unexpected: {err}");
+
+        // Record a read_file on workspace scope -> auto-bind resolves digest_v1.
+        let append_read_result = |step_id: &str, call_id: &str, digest: &str| {
+            sessions
+                .append(
+                    &session_id,
+                    Some("turn-1".into()),
+                    Some(step_id.into()),
+                    AgentSessionEventPayload::ToolCall {
+                        call: RecordedToolCall {
+                            call_id: call_id.into(),
+                            provider_call_id: None,
+                            name: "read_file".into(),
+                            native_name: Some("read_file".into()),
+                            arguments: serde_json::json!({ "path": "src/app.ts" }),
+                            title: None,
+                            effect: Some(AgentSessionEffect::ReadOnly),
+                            target: Some(target.clone()),
+                        },
+                    },
+                )
+                .unwrap();
+            sessions
+                .append(
+                    &session_id,
+                    Some("turn-1".into()),
+                    Some(step_id.into()),
+                    AgentSessionEventPayload::ToolApproval {
+                        request_id: "req-read".into(),
+                        call_id: call_id.into(),
+                        approval_id: None,
+                        status: AgentToolApprovalStatus::Approved,
+                        risk: Some(AgentSessionEffect::ReadOnly),
+                        reason: Some("auto".into()),
+                        expires_at_unix_ms: None,
+                        prompt: None,
+                    },
+                )
+                .unwrap();
+            sessions
+                .append(
+                    &session_id,
+                    Some("turn-1".into()),
+                    Some(step_id.into()),
+                    AgentSessionEventPayload::ToolExecution {
+                        call_id: call_id.into(),
+                        status: super::super::AgentToolExecutionStatus::Dispatched,
+                        idempotency: "yes".into(),
+                    },
+                )
+                .unwrap();
+            sessions
+                .append(
+                    &session_id,
+                    Some("turn-1".into()),
+                    Some(step_id.into()),
+                    AgentSessionEventPayload::ToolResult {
+                        call_id: call_id.into(),
+                        name: "read_file".into(),
+                        status: AgentToolResultStatus::Completed,
+                        summary: "read".into(),
+                        data: Some(serde_json::json!({
+                            "path": "/workspace/src/app.ts",
+                            "sha256": digest
+                        })),
+                        duration_ms: Some(1),
+                        evidence_refs: Vec::new(),
+                    },
+                )
+                .unwrap();
+        };
+        append_read_result("step-1", "call-read-1", &digest_v1);
+
+        // Scratch scope must not inherit workspace digest.
+        let mut scratch_req = req.clone();
+        scratch_req.model_call.arguments = serde_json::json!({
+            "path": "src/app.ts",
+            "fileScope": "scratch",
+            "oldString": "old",
+            "newString": "new"
+        });
+        assert!(pipeline
+            .bind_edit_file_precondition(&mut scratch_req, None)
+            .is_err());
+
+        // Workspace scope auto-binds digest_v1 (even with leading "./").
+        let mut ws_req = req.clone();
+        ws_req.model_call.arguments = serde_json::json!({
+            "path": "./src/app.ts",
+            "oldString": "old",
+            "newString": "new"
+        });
+        pipeline
+            .bind_edit_file_precondition(&mut ws_req, None)
+            .unwrap();
+        assert_eq!(
+            ws_req.model_call.arguments["precondition"]["sha256"],
+            digest_v1
+        );
+
+        // Even if a newer read_file records digest_v2 later, approval revalidation
+        // must reuse the frozen digest_v1 from approved_call.
+        append_read_result("step-2", "call-read-2", &digest_v2);
+
+        let approved = RecordedToolCall {
+            call_id: "call-edit-1".into(),
+            provider_call_id: None,
+            name: "edit_file".into(),
+            native_name: Some("edit_file".into()),
+            arguments: ws_req.model_call.arguments.clone(),
+            title: None,
+            effect: Some(AgentSessionEffect::StateChange),
+            target: Some(target),
+        };
+        let mut revalidate_req = req;
+        pipeline
+            .bind_edit_file_precondition(&mut revalidate_req, Some(&approved))
+            .unwrap();
+        assert_eq!(
+            revalidate_req.model_call.arguments["precondition"]["sha256"],
+            digest_v1
+        );
+    }
+
+    #[tokio::test]
+    async fn parallel_continuable_spawns_overlap_and_preserve_result_order() {
+        struct BarrierOrchestration {
+            barrier: Arc<tokio::sync::Barrier>,
+        }
+
+        #[async_trait]
+        impl OrchestrationToolRuntime for BarrierOrchestration {
+            async fn execute(
+                &self,
+                request: OrchestrationToolRequest,
+                _cancellation: CancellationToken,
+            ) -> Result<OrchestrationToolResult, String> {
+                self.barrier.wait().await;
+                Ok(OrchestrationToolResult {
+                    status: AgentToolResultStatus::Completed,
+                    summary: format!("done {}", request.call.call_id),
+                    data: Some(serde_json::json!({ "callId": request.call.call_id })),
+                    evidence_refs: Vec::new(),
+                    result_committed: false,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(dir.path().to_path_buf()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "local",
+            "targetId": "local-1",
+            "sessionId": "terminal-1",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        sessions
+            .create(super::super::CreateAgentSessionRequest {
+                session_id: "parent-continuable".into(),
+                task_id: "task-continuable".into(),
+                goal: "parallel continuable spawn test".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(target),
+                permission_mode: Some(super::super::AgentSessionPermissionMode::Operator),
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                success_criteria: vec![],
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+        let registry = super::super::AgentRegistry::default();
+        let provider: crate::ai::AiProviderConfig = serde_json::from_value(serde_json::json!({
+            "profile": "ollama",
+            "id": "ollama",
+            "kind": "ollama",
+            "baseUrl": "http://127.0.0.1:11434",
+            "model": "qwen3.8",
+            "requiresApiKey": false,
+        }))
+        .unwrap();
+        use crate::llm::adapter::ModelAdapterFactory;
+        let adapter = crate::llm::registry::HttpModelAdapterFactory
+            .create(provider.clone(), None)
+            .unwrap();
+        let _handle = registry
+            .attach(
+                sessions.clone(),
+                "parent-continuable".into(),
+                provider,
+                adapter,
+            )
+            .unwrap();
+        let entry = registry.get("parent-continuable").unwrap().unwrap();
+        let orchestration_impl: Arc<dyn OrchestrationToolRuntime> =
+            Arc::new(BarrierOrchestration {
+                barrier: Arc::new(tokio::sync::Barrier::new(2)),
+            });
+        let orchestration = OrchestrationToolRuntimeSlot::default();
+        *orchestration.inner.lock().unwrap() = Some(Arc::downgrade(&orchestration_impl));
+        let pipeline = AgentToolPipeline::new(
+            registry,
+            sessions.clone(),
+            Default::default(),
+            Arc::new(NativeToolRuntimeSlot::default()),
+            Default::default(),
+            orchestration,
+            Default::default(),
+        );
+        let calls = vec![
+            ModelToolCall {
+                call_id: "cont-1".into(),
+                provider_call_id: None,
+                name: "spawn_continuable_agent".into(),
+                arguments: serde_json::json!({ "goal": "a" }),
+            },
+            ModelToolCall {
+                call_id: "cont-2".into(),
+                provider_call_id: None,
+                name: "spawn_continuable_agent".into(),
+                arguments: serde_json::json!({ "goal": "b" }),
+            },
+        ];
+
+        let settlement = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            pipeline.process_model_calls(&entry, "turn-1", "step-1", "req-1", calls),
+        )
+        .await
+        .expect("two spawn_continuable_agent calls must execute concurrently without deadlock")
+        .unwrap();
+        assert!(matches!(settlement, ToolPipelineSettlement::Completed));
+    }
+
+    #[tokio::test]
+    async fn mid_batch_user_steering_skips_remaining_calls_without_cancelling_turn() {
+        struct SteeringInjectingRuntime {
+            sessions: AgentSessionStore,
+            session_id: String,
+            executed: Arc<std::sync::Mutex<Vec<String>>>,
+        }
+
+        impl NativeToolRuntime for SteeringInjectingRuntime {
+            fn prepare(&self, request: NativeToolRequest) -> Result<NativeToolPreparation, String> {
+                Ok(NativeToolPreparation {
+                    token: request.model_call.call_id.clone(),
+                    call: RecordedToolCall {
+                        call_id: request.model_call.call_id,
+                        provider_call_id: None,
+                        name: request.model_call.name.clone(),
+                        native_name: Some(request.model_call.name),
+                        arguments: request.model_call.arguments,
+                        title: None,
+                        effect: Some(AgentSessionEffect::StateChange),
+                        target: Some(request.target),
+                    },
+                    requires_approval: false,
+                    prompt: String::new(),
+                    expires_at_unix_ms: current_unix_ms() + 60_000,
+                    idempotency: NativeToolIdempotency::No,
+                    parallel: false,
+                    exclusive: false,
+                })
+            }
+            fn execute(
+                &self,
+                token: &str,
+                _approved: bool,
+                _cancellation: CancellationToken,
+            ) -> Result<NativeToolResult, String> {
+                self.executed.lock().unwrap().push(token.to_string());
+                if token == "cmd-1" {
+                    self.sessions
+                        .append(
+                            &self.session_id,
+                            None,
+                            None,
+                            AgentSessionEventPayload::InboxSpliced {
+                                operation: super::super::AgentInboxOperation::Enqueued,
+                                lane: AgentInboxLane::NextStep,
+                                messages: vec![AgentInboxMessage {
+                                    images: Vec::new(),
+                                    message_id: "steer-msg-1".into(),
+                                    client_submission_id: None,
+                                    content: "Stop and switch approach".into(),
+                                    source: AgentMessageSource::user(),
+                                    terminal_context: None,
+                                }],
+                            },
+                        )
+                        .unwrap();
+                }
+                Ok(NativeToolResult {
+                    call_id: token.to_string(),
+                    native_name: "run_terminal_command".into(),
+                    target_id: "local-1".into(),
+                    effect: AgentSessionEffect::StateChange,
+                    status: AgentToolResultStatus::Completed,
+                    summary: "ok".into(),
+                    data: None,
+                    duration_ms: Some(1),
+                    evidence_refs: Vec::new(),
+                    artifacts: Vec::new(),
+                })
+            }
+            fn abandon(&self, _token: &str) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(dir.path().to_path_buf()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "local",
+            "targetId": "local-1",
+            "sessionId": "term-1",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        sessions
+            .create(super::super::CreateAgentSessionRequest {
+                session_id: "sess-steer".into(),
+                task_id: "task-steer".into(),
+                goal: "steering test".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(target),
+                permission_mode: Some(super::super::AgentSessionPermissionMode::Operator),
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                success_criteria: vec![],
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+        let registry = super::super::AgentRegistry::default();
+        let provider: crate::ai::AiProviderConfig = serde_json::from_value(serde_json::json!({
+            "profile": "ollama",
+            "id": "ollama",
+            "kind": "ollama",
+            "baseUrl": "http://127.0.0.1:11434",
+            "model": "qwen3.8",
+            "requiresApiKey": false,
+        }))
+        .unwrap();
+        use crate::llm::adapter::ModelAdapterFactory;
+        let adapter = crate::llm::registry::HttpModelAdapterFactory
+            .create(provider.clone(), None)
+            .unwrap();
+        let _handle = registry
+            .attach(sessions.clone(), "sess-steer".into(), provider, adapter)
+            .unwrap();
+        let entry = registry.get("sess-steer").unwrap().unwrap();
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let slot = Arc::new(NativeToolRuntimeSlot::default());
+        slot.install(Arc::new(SteeringInjectingRuntime {
+            sessions: sessions.clone(),
+            session_id: "sess-steer".into(),
+            executed: Arc::clone(&executed),
+        }))
+        .unwrap();
+        let pipeline = AgentToolPipeline::new(
+            registry,
+            sessions.clone(),
+            Default::default(),
+            slot,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let calls = vec![
+            ModelToolCall {
+                call_id: "cmd-1".into(),
+                provider_call_id: None,
+                name: "run_terminal_command".into(),
+                arguments: serde_json::json!({ "command": "echo 1", "explanation": "first" }),
+            },
+            ModelToolCall {
+                call_id: "cmd-2".into(),
+                provider_call_id: None,
+                name: "run_terminal_command".into(),
+                arguments: serde_json::json!({ "command": "echo 2", "explanation": "second" }),
+            },
+        ];
+
+        let settlement = pipeline
+            .process_model_calls(&entry, "turn-1", "step-1", "req-1", calls)
+            .await
+            .unwrap();
+        assert!(matches!(settlement, ToolPipelineSettlement::Completed));
+        assert_eq!(*executed.lock().unwrap(), vec!["cmd-1".to_string()]);
+        let results: Vec<(String, AgentToolResultStatus, String)> = sessions
+            .all_events("sess-steer")
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    status,
+                    summary,
+                    ..
+                } => Some((call_id, status, summary)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].0, "cmd-1");
+        assert_eq!(results[0].1, AgentToolResultStatus::Completed);
+        assert_eq!(results[1].0, "cmd-2");
+        assert_eq!(results[1].1, AgentToolResultStatus::Rejected);
+        assert!(results[1].2.contains("supersededByUserSteering"));
+    }
+
+    #[tokio::test]
+    async fn serial_mutation_failure_short_circuits_mutations_without_blocking_reads() {
+        struct FailFirstMutationRuntime {
+            executed: Arc<std::sync::Mutex<Vec<String>>>,
+        }
+
+        impl NativeToolRuntime for FailFirstMutationRuntime {
+            fn prepare(&self, request: NativeToolRequest) -> Result<NativeToolPreparation, String> {
+                let is_read = request.model_call.name == "read_file";
+                Ok(NativeToolPreparation {
+                    token: format!(
+                        "{}::{}",
+                        request.model_call.call_id, request.model_call.name
+                    ),
+                    call: RecordedToolCall {
+                        call_id: request.model_call.call_id,
+                        provider_call_id: None,
+                        name: request.model_call.name.clone(),
+                        native_name: Some(request.model_call.name),
+                        arguments: request.model_call.arguments,
+                        title: None,
+                        effect: Some(if is_read {
+                            AgentSessionEffect::ReadOnly
+                        } else {
+                            AgentSessionEffect::StateChange
+                        }),
+                        target: Some(request.target),
+                    },
+                    requires_approval: false,
+                    prompt: String::new(),
+                    expires_at_unix_ms: current_unix_ms() + 60_000,
+                    idempotency: if is_read {
+                        NativeToolIdempotency::Yes
+                    } else {
+                        NativeToolIdempotency::No
+                    },
+                    parallel: is_read,
+                    exclusive: false,
+                })
+            }
+            fn execute(
+                &self,
+                token: &str,
+                _approved: bool,
+                _cancellation: CancellationToken,
+            ) -> Result<NativeToolResult, String> {
+                let (call_id, tool_name) = token.split_once("::").unwrap();
+                self.executed.lock().unwrap().push(call_id.to_string());
+                let is_read = tool_name == "read_file";
+                let status = if call_id == "cmd-fail" {
+                    AgentToolResultStatus::Failed
+                } else {
+                    AgentToolResultStatus::Completed
+                };
+                Ok(NativeToolResult {
+                    call_id: call_id.to_string(),
+                    native_name: tool_name.to_string(),
+                    target_id: "local-1".into(),
+                    effect: if is_read {
+                        AgentSessionEffect::ReadOnly
+                    } else {
+                        AgentSessionEffect::StateChange
+                    },
+                    status,
+                    summary: if status == AgentToolResultStatus::Failed {
+                        "command failed".into()
+                    } else {
+                        "ok".into()
+                    },
+                    data: None,
+                    duration_ms: Some(1),
+                    evidence_refs: Vec::new(),
+                    artifacts: Vec::new(),
+                })
+            }
+            fn abandon(&self, _token: &str) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(dir.path().to_path_buf()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "local",
+            "targetId": "local-1",
+            "sessionId": "term-1",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        sessions
+            .create(super::super::CreateAgentSessionRequest {
+                session_id: "sess-failfast".into(),
+                task_id: "task-failfast".into(),
+                goal: "failfast test".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(target),
+                permission_mode: Some(super::super::AgentSessionPermissionMode::Operator),
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                success_criteria: vec![],
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+        let registry = super::super::AgentRegistry::default();
+        let provider: crate::ai::AiProviderConfig = serde_json::from_value(serde_json::json!({
+            "profile": "ollama",
+            "id": "ollama",
+            "kind": "ollama",
+            "baseUrl": "http://127.0.0.1:11434",
+            "model": "qwen3.8",
+            "requiresApiKey": false,
+        }))
+        .unwrap();
+        use crate::llm::adapter::ModelAdapterFactory;
+        let adapter = crate::llm::registry::HttpModelAdapterFactory
+            .create(provider.clone(), None)
+            .unwrap();
+        let _handle = registry
+            .attach(sessions.clone(), "sess-failfast".into(), provider, adapter)
+            .unwrap();
+        let entry = registry.get("sess-failfast").unwrap().unwrap();
+        let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let slot = Arc::new(NativeToolRuntimeSlot::default());
+        slot.install(Arc::new(FailFirstMutationRuntime {
+            executed: Arc::clone(&executed),
+        }))
+        .unwrap();
+        let pipeline = AgentToolPipeline::new(
+            registry,
+            sessions.clone(),
+            Default::default(),
+            slot,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let calls = vec![
+            ModelToolCall {
+                call_id: "cmd-fail".into(),
+                provider_call_id: None,
+                name: "run_terminal_command".into(),
+                arguments: serde_json::json!({ "command": "false", "explanation": "fails" }),
+            },
+            ModelToolCall {
+                call_id: "cmd-skip".into(),
+                provider_call_id: None,
+                name: "run_terminal_command".into(),
+                arguments: serde_json::json!({ "command": "echo skipped", "explanation": "skip" }),
+            },
+            ModelToolCall {
+                call_id: "read-keep".into(),
+                provider_call_id: None,
+                name: "read_file".into(),
+                arguments: serde_json::json!({ "path": "a.txt" }),
+            },
+        ];
+
+        let settlement = pipeline
+            .process_model_calls(&entry, "turn-1", "step-1", "req-1", calls)
+            .await
+            .unwrap();
+        assert!(matches!(settlement, ToolPipelineSettlement::Completed));
+        assert_eq!(
+            *executed.lock().unwrap(),
+            vec!["cmd-fail".to_string(), "read-keep".to_string()]
+        );
+        let results: Vec<(String, AgentToolResultStatus, String)> = sessions
+            .all_events("sess-failfast")
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    status,
+                    summary,
+                    ..
+                } => Some((call_id, status, summary)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].1, AgentToolResultStatus::Failed);
+        assert_eq!(results[1].1, AgentToolResultStatus::Rejected);
+        assert!(results[1].2.contains("skippedAfterPriorToolFailure"));
+        assert_eq!(results[2].1, AgentToolResultStatus::Completed);
     }
 }
 

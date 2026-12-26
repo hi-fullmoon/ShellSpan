@@ -880,3 +880,273 @@ fn result_reference_preserves_bounded_combined_output_and_execution_preview() {
     assert!(preview.starts_with("=== CWD: /root ==="));
     assert!(preview.len() < long_output.len());
 }
+
+#[test]
+fn bounded_text_extracts_high_signal_middle_error_lines() {
+    let mut lines = Vec::new();
+    for i in 1..=60 {
+        if i == 30 {
+            lines.push("ERROR: database connection refused on port 5432".to_string());
+        } else {
+            lines.push(format!(
+                "info line {i:03}: normal build output padding text here"
+            ));
+        }
+    }
+    let full = lines.join("\n");
+    let bounded = bounded_text(&full, 900);
+    assert!(
+        bounded.len() <= 900,
+        "bounded_text must strictly stay within maximum bytes (got {})",
+        bounded.len()
+    );
+    assert!(bounded.contains("info line 001"));
+    assert!(
+        bounded.contains("ERROR: database connection refused"),
+        "expected high-signal error line in bounded text: {bounded}"
+    );
+    assert!(bounded.contains("info line 060"));
+}
+
+#[test]
+fn read_tool_result_supports_query_line_range_and_from_end() {
+    let (_root, sessions, artifacts) = stores();
+    let payload = (1..=30)
+        .map(|i| {
+            if i == 15 {
+                "line 15: FATAL timeout while connecting to upstream".to_string()
+            } else {
+                format!("line {i:02}: ok")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let artifact = artifacts
+        .store_text("source", "tool-result", "Log output", &payload)
+        .unwrap();
+    publish_artifact(&sessions, "source", "turn", "step", &artifact).unwrap();
+
+    // Query with +-2 context lines.
+    let queried = read_result(
+        &sessions,
+        &artifacts,
+        "source",
+        json!({ "artifactId": artifact.artifact_id, "query": "fatal timeout" }),
+    )
+    .unwrap();
+    assert_eq!(queried["matchedLines"], 1);
+    let excerpt = queried["untrustedExcerpt"].as_str().unwrap();
+    assert!(excerpt.contains("13| line 13: ok"));
+    assert!(excerpt.contains("15| line 15: FATAL timeout"));
+    assert!(excerpt.contains("17| line 17: ok"));
+
+    // Line range slicing.
+    let ranged = read_result(
+        &sessions,
+        &artifacts,
+        "source",
+        json!({ "artifactId": artifact.artifact_id, "startLine": 2, "endLine": 4 }),
+    )
+    .unwrap();
+    assert_eq!(ranged["startLine"], 2);
+    assert_eq!(ranged["endLine"], 4);
+    assert_eq!(
+        ranged["untrustedExcerpt"],
+        "2| line 02: ok\n3| line 03: ok\n4| line 04: ok"
+    );
+
+    // Tail reading.
+    let tail = read_result(
+        &sessions,
+        &artifacts,
+        "source",
+        json!({ "artifactId": artifact.artifact_id, "fromEnd": true, "maxBytes": 40 }),
+    )
+    .unwrap();
+    assert_eq!(tail["fromEnd"], true);
+    assert!(tail["untrustedExcerpt"]
+        .as_str()
+        .unwrap()
+        .ends_with("line 30: ok"));
+
+    // Mutually exclusive mode combinations are rejected explicitly.
+    assert!(read_result(
+        &sessions,
+        &artifacts,
+        "source",
+        json!({ "artifactId": artifact.artifact_id, "query": "fatal", "startLine": 1 })
+    )
+    .is_err());
+    assert!(read_result(
+        &sessions,
+        &artifacts,
+        "source",
+        json!({ "artifactId": artifact.artifact_id, "fromEnd": true, "offset": 10 })
+    )
+    .is_err());
+}
+
+#[test]
+fn micro_compaction_pins_sticky_cutoff_folds_superseded_reads_and_replays_cleanly() {
+    let (_root, sessions, artifacts) = stores();
+    let append_step_read = |step_no: usize, path: &str, body: &str| {
+        let step_id = format!("step-{step_no}");
+        let call_id = format!("call-{step_no}");
+        sessions
+            .append(
+                "source",
+                Some("turn-1".into()),
+                Some(step_id.clone()),
+                AgentSessionEventPayload::StepStart,
+            )
+            .unwrap();
+        sessions
+            .append(
+                "source",
+                Some("turn-1".into()),
+                Some(step_id.clone()),
+                AgentSessionEventPayload::ToolCall {
+                    call: super::super::RecordedToolCall {
+                        call_id: call_id.clone(),
+                        provider_call_id: None,
+                        name: "read_file".into(),
+                        native_name: Some("read_file".into()),
+                        arguments: json!({ "path": path }),
+                        title: None,
+                        effect: Some(super::super::AgentSessionEffect::ReadOnly),
+                        target: None,
+                    },
+                },
+            )
+            .unwrap();
+        sessions
+            .append(
+                "source",
+                Some("turn-1".into()),
+                Some(step_id.clone()),
+                AgentSessionEventPayload::ToolApproval {
+                    request_id: format!("req-{step_no}"),
+                    call_id: call_id.clone(),
+                    approval_id: None,
+                    status: super::super::AgentToolApprovalStatus::Approved,
+                    risk: Some(super::super::AgentSessionEffect::ReadOnly),
+                    reason: Some("auto".into()),
+                    expires_at_unix_ms: None,
+                    prompt: None,
+                },
+            )
+            .unwrap();
+        sessions
+            .append(
+                "source",
+                Some("turn-1".into()),
+                Some(step_id.clone()),
+                AgentSessionEventPayload::ToolExecution {
+                    call_id: call_id.clone(),
+                    status: super::super::AgentToolExecutionStatus::Dispatched,
+                    idempotency: "yes".into(),
+                },
+            )
+            .unwrap();
+        sessions
+            .append(
+                "source",
+                Some("turn-1".into()),
+                Some(step_id.clone()),
+                AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    name: "read_file".into(),
+                    status: super::super::AgentToolResultStatus::Completed,
+                    summary: "Read file".into(),
+                    data: Some(json!({
+                        "path": path,
+                        "sha256": "a".repeat(64),
+                        "content": body,
+                    })),
+                    duration_ms: Some(1),
+                    evidence_refs: Vec::new(),
+                },
+            )
+            .unwrap();
+        sessions
+            .append(
+                "source",
+                Some("turn-1".into()),
+                Some(step_id),
+                AgentSessionEventPayload::StepEnd {
+                    reason: "toolsCompleted".into(),
+                },
+            )
+            .unwrap();
+    };
+
+    // 5 completed steps: step 1 & 2 are outside the protected latest-3 window.
+    let big = "x".repeat(12_000);
+    append_step_read(1, "src/a.ts", &big);
+    append_step_read(2, "src/b.ts", &big);
+    append_step_read(3, "src/a.ts", "updated a");
+    append_step_read(4, "src/c.ts", "recent c");
+    append_step_read(5, "src/d.ts", "recent d");
+
+    let budget = super::super::ModelSurfaceBudget {
+        reserved_tokens_per_image: 0,
+        context_window: 100_000,
+        output_reserve_tokens: 4_000,
+        safety_reserve_tokens: 5_000,
+        usable_input_tokens: 91_000,
+        compaction_threshold_tokens: 77_350,
+        compaction_target_tokens: 54_600,
+        system_tokens: 1_000,
+        tool_schema_tokens: 1_000,
+        message_tokens: 58_000,
+        estimated_input_tokens: 60_000,
+        estimated_input_bytes: 240_000,
+        maximum_input_bytes: 1_000_000,
+        input_measurement: None,
+        tool_message_sizes: Default::default(),
+        assistant_message_sizes: Vec::new(),
+    };
+
+    let triggered = maybe_micro_compact_surface(
+        &sessions, &artifacts, "source", "turn-1", "step-6", &budget, true,
+    )
+    .unwrap();
+    assert!(
+        triggered,
+        "micro-compaction should trigger above 60% target"
+    );
+
+    // Re-running immediately with same history is a no-op (cache-prefix sticky).
+    let repeated = maybe_micro_compact_surface(
+        &sessions, &artifacts, "source", "turn-1", "step-6", &budget, true,
+    )
+    .unwrap();
+    assert!(
+        !repeated,
+        "micro-compaction must not churn on already compacted calls"
+    );
+
+    let surface = sessions.model_surface("source").unwrap();
+    let tool_msgs: Vec<(&str, &str)> = surface
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            super::super::AgentSurfaceMessage::Tool {
+                call_id, content, ..
+            } => Some((call_id.as_str(), content.as_str())),
+            _ => None,
+        })
+        .collect();
+    // call-1 was superseded by step-3 read of src/a.ts -> folded with superseded=true.
+    let c1 = tool_msgs.iter().find(|(id, _)| *id == "call-1").unwrap().1;
+    assert!(
+        c1.contains("\"superseded\":true"),
+        "unexpected call-1: {c1}"
+    );
+    // call-2 was large old output -> externalized with artifactRef.
+    let c2 = tool_msgs.iter().find(|(id, _)| *id == "call-2").unwrap().1;
+    assert!(c2.contains("artifactRef"), "unexpected call-2: {c2}");
+    // Protected recent steps (call-3..5) remain intact.
+    let c3 = tool_msgs.iter().find(|(id, _)| *id == "call-3").unwrap().1;
+    assert!(c3.contains("updated a"));
+}

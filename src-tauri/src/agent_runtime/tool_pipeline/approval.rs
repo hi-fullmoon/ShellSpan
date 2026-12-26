@@ -55,7 +55,8 @@ impl AgentToolPipeline {
             )?;
             self.native.abandon(&pending.preparation.token);
             self.changed.notify_waiters();
-            self.continue_after_pending(entry, &pending).await?;
+            self.continue_after_pending_with_outcome(entry, &pending, true)
+                .await?;
             return Ok(AgentToolDecisionSettlement::Expired);
         }
 
@@ -69,7 +70,8 @@ impl AgentToolPipeline {
             )?;
             self.native.abandon(&pending.preparation.token);
             self.changed.notify_waiters();
-            self.continue_after_pending(entry, &pending).await?;
+            self.continue_after_pending_with_outcome(entry, &pending, true)
+                .await?;
             return Ok(AgentToolDecisionSettlement::Resolved);
         }
 
@@ -269,6 +271,16 @@ impl AgentToolPipeline {
         entry: &Arc<AgentEntry>,
         pending: &PendingTool,
     ) -> Result<ToolPipelineSettlement, String> {
+        self.continue_after_pending_with_outcome(entry, pending, false)
+            .await
+    }
+
+    pub(super) async fn continue_after_pending_with_outcome(
+        &self,
+        entry: &Arc<AgentEntry>,
+        pending: &PendingTool,
+        prior_mutation_failed: bool,
+    ) -> Result<ToolPipelineSettlement, String> {
         let calls = if pending.preparation.call.native_name.as_deref() == Some("exec_command")
             && pending.preparation.call.arguments["elevated"] == serde_json::json!(true)
         {
@@ -277,6 +289,20 @@ impl AgentToolPipeline {
                 "Wait for the approved sudo command's result and decide the next step in a fresh model request",
             )?;
             Vec::new()
+        } else if prior_mutation_failed
+            && is_serial_fail_fast_tool(&pending.request.model_call.name)
+        {
+            let mut kept = Vec::new();
+            for remaining in &pending.remaining_calls {
+                if is_serial_fail_fast_tool(&remaining.name) {
+                    let mut skipped = pending.request.clone();
+                    skipped.model_call = remaining.clone();
+                    self.commit_not_started(&skipped, "skippedAfterPriorToolFailure")?;
+                } else {
+                    kept.push(remaining.clone());
+                }
+            }
+            kept
         } else {
             pending.remaining_calls.clone()
         };
