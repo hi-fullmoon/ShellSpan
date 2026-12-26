@@ -1790,11 +1790,22 @@
         }
     }
     fn semantic_summarizer(adapter: Arc<SemanticFixture>) -> SemanticCompactionSummarizer {
-        SemanticCompactionSummarizer { adapter, provider: serde_json::from_value(serde_json::json!({
-            "id":"summary", "kind":"openAiCompatible", "profile":"deepseek", "baseUrl":"https://proxy.example/v1",
-            "model":"deepseek-flash", "requiresApiKey":false })).unwrap(), retry_policy: super::super::RetryPolicy {
-                initial_delay_ms: 0, max_delay_ms: 0, ..Default::default()
-            } }
+        SemanticCompactionSummarizer {
+            adapter,
+            provider: serde_json::from_value(serde_json::json!({
+                "id":"summary", "kind":"openAiCompatible", "profile":"deepseek", "baseUrl":"https://proxy.example/v1",
+                "model":"deepseek-flash", "requiresApiKey":false
+            }))
+            .unwrap(),
+            retry_policy: super::super::RetryPolicy {
+                initial_delay_ms: 0,
+                max_delay_ms: 0,
+                ..Default::default()
+            },
+            usage_db: None,
+            route_name: "summary".into(),
+            target_kind: crate::llm_usage::LlmUsageTargetKind::Local,
+        }
     }
     #[tokio::test]
     async fn semantic_success_preserves_uncropped_constraints_and_carries_decisions_across_restart()

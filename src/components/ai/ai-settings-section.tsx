@@ -39,6 +39,7 @@ import { listAllAgentSessionRecords } from '@/lib/ai/session-records';
 import { invalidateResolvedModelCache, modelDefinitionOf } from '@/lib/ai/provider-contract';
 import type { AiBusyPreference } from '@/lib/ai/submission-policy';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
+import { useAppStore } from '@/stores/appStore';
 import { type AgentSandboxNetworkMode, useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { validateSandboxAllowlistInput } from '@/lib/terminal/sandbox-terminal';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
@@ -116,6 +117,7 @@ function formatSandboxBytes(bytes: number): string {
 export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded = false }) => {
   const { t } = useI18n();
   const { error: showError, success: showSuccess } = useToast();
+  const setActiveSettingsSection = useAppStore((state) => state.setActiveSettingsSection);
   const browserProviders = useAiSettingsStore((state) => state.providers);
   const defaultProviderId = useAiSettingsStore((state) => state.defaultProviderId);
   const removeProvider = useAiSettingsStore((state) => state.removeProvider);
@@ -1013,6 +1015,21 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         title={t('settings.ai.records.title')}
         titleId="ai-conversation-records-heading"
       >
+        {embedded && (
+          <SettingRow
+            label={t('settings.ai.usage.title')}
+            description={t('settings.ai.usage.description')}
+          >
+            <Button
+              className="w-full @min-[32rem]:w-auto"
+              variant="soft"
+              size="sm"
+              onClick={() => setActiveSettingsSection('usage')}
+            >
+              {t('settings.ai.usage.open')}
+            </Button>
+          </SettingRow>
+        )}
         <SettingRow
           targetId="ai-records-local-data"
           label={t('settings.ai.records.localData')}

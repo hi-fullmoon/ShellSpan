@@ -20,7 +20,7 @@ export type TerminalOsc52Policy = 'writeOnly' | 'disabled';
 export type TerminalTabPosition = 'top' | 'left';
 export type SftpConflictPolicy = 'ask' | 'overwrite' | 'skip';
 export type WorkbenchTab = 'connections' | 'portForwards' | 'knownHosts' | 'keychain' | 'monitor' | 'logs';
-export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'network' | 'storage' | 'shortcuts' | 'experimental' | 'feedback';
+export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'usage' | 'network' | 'storage' | 'shortcuts' | 'experimental' | 'feedback';
 export type SettingsStaticTarget =
   | 'general-startup-section'
   | 'general-show-agent-workspace'
@@ -77,6 +77,9 @@ export type SettingsStaticTarget =
   | 'ai-agent-skills'
   | 'ai-records-local-data'
   | 'ai-agent-local-data'
+  | 'usage-overview'
+  | 'usage-calendar'
+  | 'usage-breakdown'
   | 'network-self-check'
   | 'network-environment-egress-ip'
   | 'network-environment-proxy'

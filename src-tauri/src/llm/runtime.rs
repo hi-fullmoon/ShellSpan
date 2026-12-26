@@ -161,6 +161,9 @@ pub(crate) struct PreparedCall {
     pub snapshot: RequestSnapshot,
 }
 impl PreparedCall {
+    pub fn model(&self) -> &PreparedModel {
+        &self.model
+    }
     pub fn request(&self, request_id: String) -> ModelRequest {
         ModelRequest {
             request_id,

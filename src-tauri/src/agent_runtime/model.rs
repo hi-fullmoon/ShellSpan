@@ -183,6 +183,12 @@ impl ModelRegistry {
         *self.runtime.lock().map_err(|_| "LLM_RUNTIME_UNAVAILABLE")? = Some(runtime);
         Ok(())
     }
+    pub(crate) fn usage_database(&self) -> Option<crate::db::Database> {
+        self.runtime
+            .lock()
+            .ok()
+            .and_then(|runtime| runtime.as_ref().map(|r| r.routes.database()))
+    }
     pub(crate) fn prepare(
         &self,
         selected: &super::registry::AgentModelSelection,

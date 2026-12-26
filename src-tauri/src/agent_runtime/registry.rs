@@ -175,6 +175,14 @@ impl AgentEntry {
         !self.title_started.swap(true, Ordering::AcqRel)
     }
 
+    pub(crate) fn usage_database(&self) -> Option<crate::db::Database> {
+        self.model_registry.lock().ok().and_then(|guard| {
+            guard
+                .as_ref()
+                .and_then(|registry| registry.usage_database())
+        })
+    }
+
     pub(crate) fn prepare_model(&self) -> Result<crate::llm::runtime::PreparedModel, String> {
         let model = self.model()?;
         if let Some(registry) = self

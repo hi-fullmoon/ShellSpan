@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CURRENT_SCHEMA_VERSION: i32 = 11;
+const CURRENT_SCHEMA_VERSION: i32 = 12;
 const MAX_SFTP_ORPHANS_PER_HOST: i64 = 200;
 const MAX_SFTP_ORPHANS_GLOBAL: i64 = 1000;
 pub(crate) const DATABASE_FILE_NAME: &str = "main.db";
@@ -422,6 +422,45 @@ END;
 INSERT INTO schema_version (version) VALUES (11);
 ";
 
+const SCHEMA_LLM_USAGE: &str = "
+CREATE TABLE llm_usage_daily (
+    day_local TEXT NOT NULL,
+    provider_preset TEXT NOT NULL,
+    provider_kind TEXT NOT NULL,
+    route_id TEXT NOT NULL,
+    route_name TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('main', 'subagent', 'compaction', 'title', 'other')),
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('local', 'remote')),
+    request_count INTEGER NOT NULL DEFAULT 0,
+    reported_usage_count INTEGER NOT NULL DEFAULT 0,
+    uncached_input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (day_local, route_id, model_id, source_kind, target_kind)
+);
+
+CREATE INDEX idx_llm_usage_daily_day
+    ON llm_usage_daily(day_local);
+
+CREATE INDEX idx_llm_usage_daily_preset_day
+    ON llm_usage_daily(provider_preset, day_local);
+
+CREATE TABLE llm_usage_recorded_requests (
+    request_id TEXT PRIMARY KEY,
+    recorded_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_llm_usage_recorded_requests_time
+    ON llm_usage_recorded_requests(recorded_at);
+
+INSERT INTO schema_version (version) VALUES (12);
+";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentSessionDigestRow {
@@ -655,6 +694,23 @@ fn upgrade_agent_session_digests(conn: &mut Connection) -> Result<(), String> {
         .map_err(|error| format!("failed to commit agent session digests migration: {error}"))
 }
 
+fn upgrade_llm_usage(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| format!("failed to start llm usage migration: {error}"))?;
+    let version: i32 = tx
+        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })
+        .map_err(|error| format!("failed to read schema version before v12 migration: {error}"))?;
+    if version == 11 {
+        tx.execute_batch(SCHEMA_LLM_USAGE)
+            .map_err(|error| format!("failed to migrate llm usage tables: {error}"))?;
+    }
+    tx.commit()
+        .map_err(|error| format!("failed to commit llm usage migration: {error}"))
+}
+
 #[derive(Clone)]
 pub(crate) struct Database {
     conn: Arc<Mutex<Connection>>,
@@ -760,7 +816,8 @@ impl Database {
             upgrade_auto_auth_method(&mut conn)?;
             upgrade_agent_memory(&mut conn)?;
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
 
         let versions = conn
@@ -800,7 +857,8 @@ impl Database {
             upgrade_auto_auth_method(&mut conn)?;
             upgrade_agent_memory(&mut conn)?;
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5] {
             upgrade_terminal_capabilities(&mut conn)?;
@@ -808,34 +866,43 @@ impl Database {
             upgrade_auto_auth_method(&mut conn)?;
             upgrade_agent_memory(&mut conn)?;
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6] {
             upgrade_sftp_remote_orphans(&mut conn)?;
             upgrade_auto_auth_method(&mut conn)?;
             upgrade_agent_memory(&mut conn)?;
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6, 7] {
             upgrade_auto_auth_method(&mut conn)?;
             upgrade_agent_memory(&mut conn)?;
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6, 7, 8] {
             upgrade_agent_memory(&mut conn)?;
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9] {
             upgrade_profile_approval_rules(&mut conn)?;
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
-            return upgrade_agent_session_digests(&mut conn);
+            upgrade_agent_session_digests(&mut conn)?;
+            return upgrade_llm_usage(&mut conn);
         }
-        if versions != [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, CURRENT_SCHEMA_VERSION] {
+        if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] {
+            return upgrade_llm_usage(&mut conn);
+        }
+        if versions != [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, CURRENT_SCHEMA_VERSION] {
             return Err(format!(
                 "invalid database schema version: expected version {CURRENT_SCHEMA_VERSION}"
             ));
@@ -843,7 +910,6 @@ impl Database {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(crate) fn with_connection<T>(
         &self,
         operation: impl FnOnce(&Connection) -> Result<T, String>,
@@ -853,6 +919,17 @@ impl Database {
             .lock()
             .map_err(|e| format!("database lock poisoned: {e}"))?;
         operation(&conn)
+    }
+
+    pub(crate) fn with_connection_mut<T>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        operation(&mut conn)
     }
 
     // --- Profiles ---

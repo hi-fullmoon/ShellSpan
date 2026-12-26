@@ -5867,6 +5867,42 @@ pub(crate) fn clear_sftp_workspace(db: State<'_, Database>) -> Result<(), String
     db.clear_sftp_workspace()
 }
 
+#[tauri::command]
+pub(crate) async fn get_token_usage_overview(
+    db: State<'_, Database>,
+    query: crate::llm_usage::TokenUsageQuery,
+) -> Result<crate::llm_usage::TokenUsageOverview, String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::llm_usage::query_token_usage_overview(&db, &query)
+    })
+    .await
+    .map_err(|_| "token usage overview worker failed".to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn get_token_usage_day_detail(
+    db: State<'_, Database>,
+    query: crate::llm_usage::TokenUsageDayDetailQuery,
+) -> Result<crate::llm_usage::TokenUsageDayDetail, String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::llm_usage::query_token_usage_day_detail(&db, &query)
+    })
+    .await
+    .map_err(|_| "token usage day detail worker failed".to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn clear_token_usage_history(
+    db: State<'_, Database>,
+) -> Result<crate::llm_usage::ClearTokenUsageResult, String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || crate::llm_usage::clear_token_usage_history(&db))
+        .await
+        .map_err(|_| "token usage clear worker failed".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     include!("tests/commands.rs");

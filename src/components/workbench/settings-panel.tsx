@@ -47,6 +47,7 @@ import { preloadAllLocales, type LocaleKey } from '@/locales';
 import { searchSettings, type SettingsSearchResult } from '@/lib/settings/settings-search';
 import { cn } from '@/lib/utils';
 import { AiSettingsSection } from '@/components/ai/ai-settings-section';
+import { AiUsageSettingsSection } from '@/components/ai/ai-usage-settings-section';
 import { clearTerminalWorkspace } from '@/lib/terminal/terminal-workspace-persistence';
 import { clearSftpWorkspace } from '@/lib/sftp/sftp-workspace-persistence';
 import { checkPetdexHealth, getPetdexStatus, listenToPetdexStatus, testPetdexConnection } from '@/lib/petdex/petdex';
@@ -151,6 +152,7 @@ const SETTINGS_SECTIONS: {
   { id: 'terminal', titleKey: 'settings.terminal.title', descriptionKey: 'settings.terminal.description' },
   { id: 'sftp', titleKey: 'settings.sftp.title', descriptionKey: 'settings.sftp.description' },
   { id: 'ai', titleKey: 'settings.ai.title', descriptionKey: 'settings.ai.description' },
+  { id: 'usage', titleKey: 'settings.usage.title', descriptionKey: 'settings.usage.description' },
   { id: 'network', titleKey: 'settings.network.title', descriptionKey: 'settings.network.description' },
   { id: 'storage', titleKey: 'settings.storage.title', descriptionKey: 'settings.storage.description' },
   { id: 'shortcuts', titleKey: 'settings.shortcuts.title', descriptionKey: 'settings.shortcuts.description' },
@@ -1617,6 +1619,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             <TabsContent value="ai" className="w-full px-3">
               <AiSettingsSection embedded />
+            </TabsContent>
+
+            <TabsContent value="usage" className="w-full px-3">
+              <AiUsageSettingsSection active={open && activeSection === 'usage'} />
             </TabsContent>
 
             <TabsContent value="network" className="w-full px-3">

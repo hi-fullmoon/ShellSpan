@@ -1102,15 +1102,28 @@ async fn apply_pre_step_hooks(
     let compaction_model = entry
         .prepare_utility_model()
         .unwrap_or_else(|_| model.clone());
-    let compactions = compactions.clone().with_model(
+    let snapshot = sessions.snapshot(&entry.session_id)?;
+    let target_kind = if snapshot
+        .header
+        .target
+        .as_ref()
+        .is_some_and(|t| t.kind == "remote")
+    {
+        crate::llm_usage::LlmUsageTargetKind::Remote
+    } else {
+        crate::llm_usage::LlmUsageTargetKind::Local
+    };
+    let compactions = compactions.clone().with_model_and_usage(
         compaction_model.adapter.clone(),
         compaction_model.provider.clone(),
         compaction_model
             .provider
             .retry_policy
             .unwrap_or(retry_policy),
+        entry.usage_database(),
+        compaction_model.route.display_name.clone(),
+        target_kind,
     );
-    let snapshot = sessions.snapshot(&entry.session_id)?;
     let surface_generation = snapshot.surface.generation;
     let permission_mode = snapshot.header.permission_mode;
     let context_window = crate::llm::catalog::resolve(&model.provider)

@@ -61,6 +61,7 @@ export const SETTINGS_SEARCH_SECTION_ORDER: readonly SettingsSection[] = [
   'terminal',
   'sftp',
   'ai',
+  'usage',
   'network',
   'storage',
   'shortcuts',
@@ -629,6 +630,32 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     aliases: ['ai', 'agent', 'clear', 'archive', 'sessions', '清理会话'],
   },
 
+  // Usage
+  {
+    id: 'usage-overview',
+    section: 'usage',
+    sectionTitleKey: 'settings.usage.title',
+    titleKey: 'settings.usage.title',
+    descriptionKey: 'settings.usage.description',
+    aliases: ['token', 'tokens', 'usage', 'stats', 'statistics', 'cache', '用量', '消耗', '统计', '缓存'],
+  },
+  {
+    id: 'usage-calendar',
+    section: 'usage',
+    sectionTitleKey: 'settings.usage.title',
+    titleKey: 'settings.usage.calendar.title',
+    descriptionKey: 'settings.usage.calendar.hint',
+    aliases: ['calendar', 'heatmap', 'contribution', 'daily', 'streak', '日历', '热力图', '每日', '连续'],
+  },
+  {
+    id: 'usage-breakdown',
+    section: 'usage',
+    sectionTitleKey: 'settings.usage.title',
+    titleKey: 'settings.usage.breakdown.title',
+    descriptionKey: 'settings.usage.rank.modelsTitle',
+    aliases: ['model', 'models', 'provider', 'breakdown', 'source', 'subagent', 'compaction', '模型分布', '构成', '来源'],
+  },
+
   // Network
   {
     id: 'network-self-check',
@@ -891,6 +918,7 @@ function createZeroCounts(): Record<SettingsSection, number> {
     terminal: 0,
     sftp: 0,
     ai: 0,
+    usage: 0,
     network: 0,
     storage: 0,
     shortcuts: 0,

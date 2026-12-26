@@ -208,6 +208,9 @@ struct SemanticCompactionSummarizer {
     adapter: Arc<dyn super::ModelAdapter>,
     provider: crate::ai::AiProviderConfig,
     retry_policy: super::RetryPolicy,
+    usage_db: Option<crate::db::Database>,
+    route_name: String,
+    target_kind: crate::llm_usage::LlmUsageTargetKind,
 }
 #[derive(Default)]
 struct SummarySink {
@@ -338,12 +341,37 @@ impl SemanticCompactionSummarizer {
                     ..request.clone()
                 };
                 provenance.push(serde_json::json!({"contractVersion": 1, "resolvedModel": resolved, "model": self.provider.model, "reasoningEffort": self.provider.reasoning_effort, "attempt": attempt, "tighteningRound": tightening_round, "request": attempt_request}));
+                let usage_request_id = format!(
+                    "compaction-{}-{}",
+                    uuid::Uuid::new_v4().simple(),
+                    attempt_request.request_id
+                );
                 let response = self
                     .adapter
                     .stream(attempt_request, cancellation.clone(), sink.clone())
                     .await;
                 match response {
                     Ok(response) => {
+                        crate::llm_usage::spawn_record_llm_usage(
+                            self.usage_db.clone(),
+                            crate::llm_usage::LlmUsageRecord {
+                                request_id: usage_request_id,
+                                recorded_at_ms: crate::db::current_timestamp_ms(),
+                                provider_preset: self.provider.profile.clone(),
+                                provider_kind: crate::llm_usage::provider_kind_str(
+                                    self.provider.kind,
+                                )
+                                .to_string(),
+                                route_id: self.provider.id.clone(),
+                                route_name: self.route_name.clone(),
+                                model_id: self.provider.model.clone(),
+                                source_kind: crate::llm_usage::LlmUsageSourceKind::Compaction,
+                                target_kind: self.target_kind,
+                                usage: crate::llm_usage::provider_usage_from_model_usage(
+                                    response.usage,
+                                ),
+                            },
+                        );
                         provenance.push(serde_json::json!({"response": response}));
                         if response.finish_reason != super::ModelFinishReason::Stop {
                             return Err("incompleteSummary".into());
@@ -681,11 +709,32 @@ impl AgentCompactionManager {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn with_model(
+        self,
+        adapter: Arc<dyn super::ModelAdapter>,
+        provider: crate::ai::AiProviderConfig,
+        retry_policy: super::RetryPolicy,
+    ) -> Self {
+        let route_name = provider.id.clone();
+        self.with_model_and_usage(
+            adapter,
+            provider,
+            retry_policy,
+            None,
+            route_name,
+            crate::llm_usage::LlmUsageTargetKind::Local,
+        )
+    }
+
+    pub(crate) fn with_model_and_usage(
         mut self,
         adapter: Arc<dyn super::ModelAdapter>,
         provider: crate::ai::AiProviderConfig,
         retry_policy: super::RetryPolicy,
+        usage_db: Option<crate::db::Database>,
+        route_name: String,
+        target_kind: crate::llm_usage::LlmUsageTargetKind,
     ) -> Self {
         let retry_policy = provider.retry_policy.unwrap_or(retry_policy);
         let (adapter, provider) = adapter.compaction_model().unwrap_or((adapter, provider));
@@ -693,6 +742,9 @@ impl AgentCompactionManager {
             adapter,
             provider,
             retry_policy,
+            usage_db,
+            route_name,
+            target_kind,
         });
         self
     }

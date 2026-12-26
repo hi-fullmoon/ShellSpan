@@ -91,13 +91,10 @@ pub(super) fn spawn(sessions: AgentSessionStore, entry: Arc<AgentEntry>, submiss
         let Ok(Some(call)) = prepared else {
             return;
         };
+        let request_id = format!("title-{}", uuid::Uuid::new_v4().simple());
         let response = tokio::time::timeout(
             Duration::from_secs(20),
-            call.stream(
-                format!("title-{}", uuid::Uuid::new_v4().simple()),
-                token.clone(),
-                Arc::new(TitleSink),
-            ),
+            call.stream(request_id.clone(), token.clone(), Arc::new(TitleSink)),
         )
         .await;
         if token.is_cancelled() {
@@ -107,6 +104,33 @@ pub(super) fn spawn(sessions: AgentSessionStore, entry: Arc<AgentEntry>, submiss
         let Ok(Ok(response)) = response else {
             return;
         };
+        let prepared_model = call.model();
+        let target_kind = if sessions
+            .snapshot(&entry.session_id)
+            .ok()
+            .and_then(|s| s.header.target)
+            .is_some_and(|t| t.kind == "remote")
+        {
+            crate::llm_usage::LlmUsageTargetKind::Remote
+        } else {
+            crate::llm_usage::LlmUsageTargetKind::Local
+        };
+        crate::llm_usage::spawn_record_llm_usage(
+            entry.usage_database(),
+            crate::llm_usage::LlmUsageRecord {
+                request_id,
+                recorded_at_ms: crate::db::current_timestamp_ms(),
+                provider_preset: prepared_model.route.preset_id.clone(),
+                provider_kind: crate::llm_usage::provider_kind_str(prepared_model.provider.kind)
+                    .to_string(),
+                route_id: prepared_model.route.id.clone(),
+                route_name: prepared_model.route.display_name.clone(),
+                model_id: prepared_model.provider.model.clone(),
+                source_kind: crate::llm_usage::LlmUsageSourceKind::Title,
+                target_kind,
+                usage: crate::llm_usage::provider_usage_from_model_usage(response.usage),
+            },
+        );
         let text: String = response
             .content
             .iter()

@@ -55,6 +55,8 @@ fn initializes_empty_database_to_current_version() {
             "agent_session_digests_fts_docsize",
             "agent_session_digests_fts_idx",
             "key_credentials",
+            "llm_usage_daily",
+            "llm_usage_recorded_requests",
             "preferences",
             "profile_approval_rules",
             "profile_sandbox",

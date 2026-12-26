@@ -150,12 +150,26 @@ pub(super) async fn run_step(
     let compaction_model = entry
         .prepare_utility_model()
         .unwrap_or_else(|_| model.clone());
-    let compactions = compactions.clone().with_model(
+    let session_snapshot = sessions.snapshot(&entry.session_id)?;
+    let target_kind = if session_snapshot
+        .header
+        .target
+        .as_ref()
+        .is_some_and(|t| t.kind == "remote")
+    {
+        crate::llm_usage::LlmUsageTargetKind::Remote
+    } else {
+        crate::llm_usage::LlmUsageTargetKind::Local
+    };
+    let compactions = compactions.clone().with_model_and_usage(
         compaction_model.adapter.clone(),
         compaction_model.provider.clone(),
         config.retry_policy,
+        entry.usage_database(),
+        compaction_model.route.display_name.clone(),
+        target_kind,
     );
-    let permission_mode = sessions.snapshot(&entry.session_id)?.header.permission_mode;
+    let permission_mode = session_snapshot.header.permission_mode;
     let ctx = StepContext {
         sessions,
         entry,
@@ -197,6 +211,30 @@ pub(super) async fn run_step(
         .await?;
         match response {
             Ok(response) => {
+                let prepared_model = call.model();
+                let source_kind = if ctx.entry.subagent.is_some() {
+                    crate::llm_usage::LlmUsageSourceKind::Subagent
+                } else {
+                    crate::llm_usage::LlmUsageSourceKind::Main
+                };
+                crate::llm_usage::spawn_record_llm_usage(
+                    ctx.entry.usage_database(),
+                    crate::llm_usage::LlmUsageRecord {
+                        request_id: attempt_data.request_id.clone(),
+                        recorded_at_ms: crate::db::current_timestamp_ms(),
+                        provider_preset: prepared_model.route.preset_id.clone(),
+                        provider_kind: crate::llm_usage::provider_kind_str(
+                            prepared_model.provider.kind,
+                        )
+                        .to_string(),
+                        route_id: prepared_model.route.id.clone(),
+                        route_name: prepared_model.route.display_name.clone(),
+                        model_id: prepared_model.provider.model.clone(),
+                        source_kind,
+                        target_kind,
+                        usage: crate::llm_usage::provider_usage_from_model_usage(response.usage),
+                    },
+                );
                 let final_wrap_up = is_final_child_step(
                     ctx.entry.subagent.as_ref(),
                     ctx.config.max_steps_per_turn,
@@ -220,6 +258,41 @@ pub(super) async fn run_step(
                 .await;
             }
             Err(error) => {
+                if let Ok(guard) = collected.lock() {
+                    if let Some(partial_usage) = guard.usage() {
+                        let prepared_model = call.model();
+                        let source_kind = if ctx.entry.subagent.is_some() {
+                            crate::llm_usage::LlmUsageSourceKind::Subagent
+                        } else {
+                            crate::llm_usage::LlmUsageSourceKind::Main
+                        };
+                        crate::llm_usage::spawn_record_llm_usage(
+                            ctx.entry.usage_database(),
+                            crate::llm_usage::LlmUsageRecord {
+                                request_id: attempt_data.request_id.clone(),
+                                recorded_at_ms: crate::db::current_timestamp_ms(),
+                                provider_preset: prepared_model.route.preset_id.clone(),
+                                provider_kind: crate::llm_usage::provider_kind_str(
+                                    prepared_model.provider.kind,
+                                )
+                                .to_string(),
+                                route_id: prepared_model.route.id.clone(),
+                                route_name: prepared_model.route.display_name.clone(),
+                                model_id: prepared_model.provider.model.clone(),
+                                source_kind,
+                                target_kind,
+                                usage: Some(crate::llm::usage::ProviderUsage {
+                                    uncached_input_tokens: partial_usage.uncached_input_tokens,
+                                    cache_read_tokens: partial_usage.cache_read_tokens,
+                                    cache_write_tokens: partial_usage.cache_write_tokens,
+                                    output_tokens: partial_usage.output_tokens,
+                                    reasoning_tokens: partial_usage.reasoning_tokens,
+                                    total_tokens: partial_usage.total_tokens,
+                                }),
+                            },
+                        );
+                    }
+                }
                 match handle_step_error(&ctx, &mut state, &attempt_data, &collected, error).await? {
                     ErrorResolution::Retry => continue,
                     ErrorResolution::Settle(settlement) => return Ok(settlement),

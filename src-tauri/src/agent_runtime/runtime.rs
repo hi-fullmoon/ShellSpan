@@ -3002,13 +3002,27 @@ impl AgentRuntime {
                     .saturating_add(fixed_tokens.saturating_mul(4));
             }
         }
-        let compactions = self.compactions.clone().with_model(
+        let target_kind = if self
+            .sessions
+            .snapshot(session_id)
+            .ok()
+            .and_then(|s| s.header.target)
+            .is_some_and(|t| t.kind == "remote")
+        {
+            crate::llm_usage::LlmUsageTargetKind::Remote
+        } else {
+            crate::llm_usage::LlmUsageTargetKind::Local
+        };
+        let compactions = self.compactions.clone().with_model_and_usage(
             compaction_model.adapter.clone(),
             compaction_model.provider.clone(),
             compaction_model
                 .provider
                 .retry_policy
                 .unwrap_or(self.driver_config.retry_policy),
+            self.models.usage_database(),
+            compaction_model.route.display_name.clone(),
+            target_kind,
         );
         let turn_id = format!("manual-compact-turn-{}", uuid::Uuid::new_v4().simple());
         let step_id = format!("manual-compact-step-{}", uuid::Uuid::new_v4().simple());

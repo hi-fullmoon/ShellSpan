@@ -2316,3 +2316,151 @@ export function invokeRunNetworkProbe(request: NetworkProbeRequest): Promise<Net
 export function invokeCancelNetworkCheck(operationId: string): Promise<void> {
   return invokeLogged<void>('network_cancel_check', { operationId });
 }
+
+// ============================================================================
+// Token Usage Ledger
+// ============================================================================
+
+export type TokenUsageSourceKind = 'main' | 'subagent' | 'compaction' | 'title' | 'other';
+
+export interface TokenUsageQuery {
+  readonly startDay: string;
+  readonly endDay: string;
+  readonly providerPreset?: string | null;
+  readonly modelId?: string | null;
+  readonly sourceKind?: TokenUsageSourceKind | null;
+}
+
+export interface TokenUsageDayDetailQuery {
+  readonly day: string;
+  readonly providerPreset?: string | null;
+  readonly modelId?: string | null;
+  readonly sourceKind?: TokenUsageSourceKind | null;
+}
+
+export interface TokenUsageBreakdown {
+  readonly requests: number;
+  readonly reportedRequests: number;
+  readonly uncachedInputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningTokens: number;
+  readonly totalTokens: number;
+}
+
+export interface TokenUsageDayPoint {
+  readonly day: string;
+  readonly requests: number;
+  readonly reportedRequests: number;
+  readonly uncachedInputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningTokens: number;
+  readonly totalTokens: number;
+  readonly topModelId?: string | null;
+}
+
+export interface TokenUsageModelRow {
+  readonly modelId: string;
+  readonly providerPreset: string;
+  readonly requests: number;
+  readonly reportedRequests: number;
+  readonly uncachedInputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningTokens: number;
+  readonly totalTokens: number;
+}
+
+export interface TokenUsageSourceRow {
+  readonly sourceKind: TokenUsageSourceKind;
+  readonly requests: number;
+  readonly reportedRequests: number;
+  readonly totalTokens: number;
+}
+
+export interface TokenUsageSummary {
+  readonly breakdown: TokenUsageBreakdown;
+  readonly activeDays: number;
+  readonly currentStreakDays: number;
+  readonly longestStreakDays: number;
+}
+
+export interface TokenUsageOverview {
+  readonly startDay: string;
+  readonly endDay: string;
+  readonly summary: TokenUsageSummary;
+  readonly days: readonly TokenUsageDayPoint[];
+  readonly byModel: readonly TokenUsageModelRow[];
+  readonly bySource: readonly TokenUsageSourceRow[];
+  readonly availableProviders: readonly string[];
+}
+
+export interface TokenUsageDayDetail {
+  readonly day: string;
+  readonly breakdown: TokenUsageBreakdown;
+  readonly byModel: readonly TokenUsageModelRow[];
+  readonly bySource: readonly TokenUsageSourceRow[];
+}
+
+export interface ClearTokenUsageResult {
+  readonly deletedDailyRows: number;
+  readonly deletedRequestRows: number;
+}
+
+const EMPTY_TOKEN_USAGE_BREAKDOWN: TokenUsageBreakdown = {
+  requests: 0,
+  reportedRequests: 0,
+  uncachedInputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+  totalTokens: 0,
+};
+
+export async function invokeGetTokenUsageOverview(
+  query: TokenUsageQuery,
+): Promise<TokenUsageOverview> {
+  if (!isTauriRuntime()) {
+    return {
+      startDay: query.startDay,
+      endDay: query.endDay,
+      summary: {
+        breakdown: EMPTY_TOKEN_USAGE_BREAKDOWN,
+        activeDays: 0,
+        currentStreakDays: 0,
+        longestStreakDays: 0,
+      },
+      days: [],
+      byModel: [],
+      bySource: [],
+      availableProviders: [],
+    };
+  }
+  return invokeLogged<TokenUsageOverview>('get_token_usage_overview', { query }, { logLifecycle: false });
+}
+
+export async function invokeGetTokenUsageDayDetail(
+  query: TokenUsageDayDetailQuery,
+): Promise<TokenUsageDayDetail> {
+  if (!isTauriRuntime()) {
+    return {
+      day: query.day,
+      breakdown: EMPTY_TOKEN_USAGE_BREAKDOWN,
+      byModel: [],
+      bySource: [],
+    };
+  }
+  return invokeLogged<TokenUsageDayDetail>('get_token_usage_day_detail', { query }, { logLifecycle: false });
+}
+
+export async function invokeClearTokenUsageHistory(): Promise<ClearTokenUsageResult> {
+  if (!isTauriRuntime()) {
+    return { deletedDailyRows: 0, deletedRequestRows: 0 };
+  }
+  return invokeLogged<ClearTokenUsageResult>('clear_token_usage_history');
+}

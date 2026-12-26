@@ -19,6 +19,7 @@ mod keychain;
 mod keychain_diagnostics;
 mod known_hosts;
 mod llm;
+mod llm_usage;
 mod local_fs;
 mod local_terminal_input;
 mod log_reader;
@@ -431,6 +432,17 @@ pub fn run() {
                     .build(),
             )?;
             let database = db::Database::open(&layout.main_db_path())?;
+            {
+                let usage_db = database.clone();
+                let sessions_dir = layout.agent_sessions_dir();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(error) =
+                        llm_usage::backfill_from_agent_sessions(&usage_db, &sessions_dir)
+                    {
+                        log::warn!("failed to backfill llm usage history: {error}");
+                    }
+                });
+            }
             #[cfg(all(feature = "native-input-acceptance", debug_assertions, target_os = "macos", target_arch = "aarch64"))]
             if agent_runtime::mac_sandbox_preview_active()
                 && !database.load_preferences()?.iter().any(|(key, _)| key == "ai.agentPermissionMode")
@@ -700,6 +712,9 @@ pub fn run() {
             petdex::petdex_check_health,
             petdex::petdex_test_connection,
             commands::create_session,
+            commands::get_token_usage_overview,
+            commands::get_token_usage_day_detail,
+            commands::clear_token_usage_history,
             commands::cancel_pending_ssh_connection,
             commands::create_local_session,
             commands::open_local_sandbox_terminal,

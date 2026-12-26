@@ -232,6 +232,9 @@ pub(crate) struct RouteStore {
     credentials: CredentialManager,
 }
 impl RouteStore {
+    pub(crate) fn database(&self) -> Database {
+        self.database.clone()
+    }
     pub fn open(database: Database, credentials: CredentialManager) -> Result<Self, String> {
         let preferences = database.load_preferences()?;
         let snapshot = match preferences.iter().find(|(k, _)| k == ROUTES_KEY) {
