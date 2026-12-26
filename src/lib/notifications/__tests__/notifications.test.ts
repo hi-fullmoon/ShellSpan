@@ -501,16 +501,7 @@ describe('navigateToNotificationTarget', () => {
     expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('ask-workbench-7');
   });
 
-  it('enters focus mode project lane for focus-project and legacy workbench-agent sessions', () => {
-    navigateToNotificationTarget({
-      type: 'agentSession',
-      agentSessionId: 'workbench-agent-legacy-42',
-    });
-    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
-    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
-    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('workbench-agent-legacy-42');
-    expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('workbench-agent-legacy-42');
-
+  it('enters Agent Workspace project lane for agent-workspace-project sessions', () => {
     navigateToNotificationTarget({
       type: 'agentSession',
       agentSessionId: 'agent-workspace-project-88',
@@ -518,6 +509,7 @@ describe('navigateToNotificationTarget', () => {
     expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
     expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
     expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('agent-workspace-project-88');
+    expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('agent-workspace-project-88');
   });
 
   it('enters focus mode for agent-workspace-agent sessions and focuses terminal or settings targets', () => {
