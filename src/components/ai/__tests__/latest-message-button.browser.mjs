@@ -8,6 +8,19 @@ import { chromium, webkit } from 'playwright';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const documentText = await readFile(new URL('../../../../AGENTS.md', import.meta.url), 'utf8');
+function parseColorAlpha(cssColor) {
+  const rgba = cssColor.match(/^rgba?\(([^)]+)\)$/);
+  if (rgba) {
+    const parts = rgba[1].split(/[,/]/).map(part => part.trim()).filter(Boolean);
+    return parts.length === 4 ? Number.parseFloat(parts[3]) : 1;
+  }
+  const srgb = cssColor.match(/^color\(srgb\s+([^)]+)\)$/);
+  if (srgb) {
+    const slash = srgb[1].split('/');
+    return slash.length === 2 ? Number.parseFloat(slash[1]) : 1;
+  }
+  return 1;
+}
 const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'error',
   cacheDir: `/tmp/shellspan-latest-button-${process.pid}`,
   plugins: [react(), tailwindcss()], resolve: { alias: { '@': `${root}src` } },
@@ -62,6 +75,46 @@ try {
             return viewport.scrollTop < 2;
           });
           await jump.waitFor({ state: 'visible' });
+          if (!generating) {
+            for (const theme of ['light', 'dark']) {
+              await page.evaluate((nextTheme) => {
+                if (nextTheme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+                else document.documentElement.removeAttribute('data-theme');
+              }, theme);
+              await viewport.hover({ position: { x: 16, y: 16 } });
+              await page.waitForTimeout(240);
+              const rest = await jump.evaluate((button) => {
+                const style = getComputedStyle(button);
+                const rect = button.getBoundingClientRect();
+                return {
+                  bg: style.backgroundColor, color: style.color,
+                  borderWidth: style.borderTopWidth, borderColor: style.borderTopColor,
+                  shadow: style.boxShadow, width: rect.width, height: rect.height,
+                };
+              });
+              await jump.hover();
+              await page.waitForTimeout(240);
+              const hovered = await jump.evaluate((button) => {
+                const style = getComputedStyle(button);
+                const rect = button.getBoundingClientRect();
+                return {
+                  bg: style.backgroundColor, color: style.color,
+                  borderColor: style.borderTopColor, shadow: style.boxShadow,
+                  width: rect.width, height: rect.height,
+                };
+              });
+              assert.equal(rest.borderWidth, '1px', `${engine.name()} ${width}px ${theme}: floating jump button must render a 1px border`);
+              assert.equal(parseColorAlpha(rest.bg), 1, `${engine.name()} ${width}px ${theme}: rest background must be opaque (${rest.bg})`);
+              assert.equal(parseColorAlpha(hovered.bg), 1, `${engine.name()} ${width}px ${theme}: hover background must stay opaque over text (${hovered.bg})`);
+              assert.notEqual(hovered.bg, rest.bg, `${engine.name()} ${width}px ${theme}: hover background must change`);
+              assert.notEqual(hovered.color, rest.color, `${engine.name()} ${width}px ${theme}: hover icon color must sharpen`);
+              assert.notEqual(hovered.borderColor, rest.borderColor, `${engine.name()} ${width}px ${theme}: hover border must intensify`);
+              assert.notEqual(hovered.shadow, rest.shadow, `${engine.name()} ${width}px ${theme}: hover shadow must elevate`);
+              assert.equal(hovered.width, rest.width, `${engine.name()} ${width}px ${theme}: hover must not shift button width`);
+              assert.equal(hovered.height, rest.height, `${engine.name()} ${width}px ${theme}: hover must not shift button height`);
+            }
+            await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+          }
           await jump.click();
           await jump.waitFor({ state: 'hidden' });
         }

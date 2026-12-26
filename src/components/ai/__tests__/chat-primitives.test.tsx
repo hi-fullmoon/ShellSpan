@@ -138,8 +138,9 @@ describe('MessageScroller', () => {
       expect(content).not.toHaveClass('gap-5', 'px-4', 'py-5');
       expect(viewport).toHaveClass('overflow-y-auto', 'overflow-x-hidden', 'native-scrollbar-default');
       expect(container.querySelector('[data-slot="scroll-area"]')).not.toBeInTheDocument();
-      expect(container.querySelector('[data-slot="message-scroller-button"]'))
-        .toHaveClass('rounded-full');
+      const jumpButton = container.querySelector('[data-slot="message-scroller-button"]');
+      expect(jumpButton).toHaveClass('rounded-full', 'border', 'border-border', 'bg-popover', 'shadow-2xs');
+      expect(jumpButton).not.toHaveClass('hover:bg-accent', 'shadow-sm', 'hover:shadow-md');
     });
   });
 
