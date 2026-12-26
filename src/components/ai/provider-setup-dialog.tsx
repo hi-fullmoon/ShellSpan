@@ -1,8 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CheckCircle2Icon,
-  CircleAlertIcon,
   EyeIcon,
   EyeOffIcon,
   InfoIcon,
@@ -1269,38 +1267,36 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                   <span className="truncate">{t('settings.ai.deleteProvider')}</span>
                 </Button>
               )}
-            {feedback && (
-              <div
-                role={feedback.kind === 'error' ? 'alert' : 'status'}
-                aria-atomic="true"
-                className={cn(
-                  'flex h-6 min-w-5 items-center gap-1 overflow-hidden text-xs font-medium leading-none',
-                  feedback.kind === 'error' ? 'text-destructive' : 'text-app-success',
-                )}
-              >
-                <span className="truncate">
-                  {feedback.label ?? t(feedback.labelKey ?? (feedback.kind === 'error' ? 'settings.ai.connectionFailed' : 'settings.ai.ready'))}
-                </span>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="plain"
-                        size="xs"
-                        className="size-4 shrink-0 p-0"
-                        aria-label={`${feedback.label ?? t(feedback.labelKey ?? (feedback.kind === 'error' ? 'settings.ai.connectionFailed' : 'settings.ai.ready'))}: ${feedback.message}`}
-                      />
-                    }
-                  >
-                    {feedback.kind === 'error' ? <CircleAlertIcon /> : <CheckCircle2Icon />}
-                  </TooltipTrigger>
-                  <TooltipContent align="start" className="max-w-sm break-words">
-                    {feedback.message}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            )}
+            {feedback && (() => {
+              const feedbackLabel = feedback.label ?? t(feedback.labelKey ?? (feedback.kind === 'error' ? 'settings.ai.connectionFailed' : 'settings.ai.ready'));
+              return (
+                <div
+                  role={feedback.kind === 'error' ? 'alert' : 'status'}
+                  aria-atomic="true"
+                  className={cn(
+                    'ml-auto flex h-6 min-w-0 items-center overflow-hidden text-xs font-medium leading-none',
+                    feedback.kind === 'error' ? 'text-destructive' : 'text-app-success',
+                  )}
+                >
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={(
+                        <button
+                          type="button"
+                          className="inline-flex h-6 max-w-full min-w-0 items-center rounded-sm text-right text-xs font-medium leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-label={`${feedbackLabel}: ${feedback.message}`}
+                        />
+                      )}
+                    >
+                      <span className="truncate">{feedbackLabel}</span>
+                    </TooltipTrigger>
+                    <TooltipContent align="end" className="max-w-sm break-words">
+                      {feedback.message}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              );
+            })()}
             </div>
             <div className="flex shrink-0 justify-end gap-1.5 sm:gap-2">
               <Button type="button" variant="soft" size="sm" onClick={() => handleOpenChange(false)}>

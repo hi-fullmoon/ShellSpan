@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { DiscoveredModel, ModelDefinition } from '@/lib/ai/provider-contract';
@@ -64,11 +64,32 @@ function Editor({ discover = async () => [] }: { discover?: () => Promise<Discov
 }
 
 describe('ProviderModelCatalogEditor', () => {
-  it('aligns the default-model control height with model inputs', () => {
+  it('renders a unified model list with inline default switching and progressive-disclosure editing', async () => {
+    const user = userEvent.setup();
     render(<Editor />);
 
-    expect(screen.getByRole('combobox', { name: 'settings.ai.defaultModel' })).toHaveClass('h-8!');
-    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveClass('h-8');
+    expect(screen.queryByRole('combobox', { name: 'settings.ai.defaultModel' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('settings.ai.modelIdNumber:1')).not.toBeInTheDocument();
+    const list = document.querySelector('[data-slot="model-catalog-list"]');
+    expect(list).not.toBeNull();
+    expect(within(list as HTMLElement).getByText('model-a')).toBeVisible();
+    expect(within(list as HTMLElement).getByText('settings.ai.default')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'settings.ai.setDefault' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.addModel' }));
+    const secondInput = screen.getByLabelText('settings.ai.modelIdNumber:2');
+    expect(secondInput).toHaveFocus();
+    expect(secondInput).toHaveClass('h-8');
+    await user.type(secondInput, 'model-b');
+
+    const setDefaultButton = screen.getByRole('button', { name: 'settings.ai.setDefault' });
+    await user.click(setDefaultButton);
+
+    const rows = document.querySelectorAll('[data-slot="model-catalog-row"]');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0] as HTMLElement).queryByText('settings.ai.default')).not.toBeInTheDocument();
+    expect(within(rows[0] as HTMLElement).getByRole('button', { name: 'settings.ai.setDefault' })).toBeVisible();
+    expect(within(rows[1] as HTMLElement).getByText('settings.ai.default')).toBeVisible();
   });
 
   it('places link catalog actions on the title row above the description without horizontal padding', () => {
@@ -94,12 +115,10 @@ describe('ProviderModelCatalogEditor', () => {
     await user.click(screen.getByRole('button', { name: 'settings.ai.addModel' }));
     const second = screen.getByLabelText('settings.ai.modelIdNumber:2');
     expect(second).toHaveFocus();
-    expect(screen.queryByLabelText('settings.ai.contextWindow')).not.toBeInTheDocument();
     await user.type(second, 'model-b');
     expect(second).toHaveValue('model-b');
     expect(screen.queryByText('settings.ai.modelIdRequired:2')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:2' }));
     const advancedGroup = screen.getByLabelText('settings.ai.contextWindow').closest('[data-slot="field-group"]');
     const rowCard = advancedGroup?.closest('[data-slot="collapsible"]');
     expect(rowCard).toHaveClass('@container/model-row');
@@ -111,6 +130,9 @@ describe('ProviderModelCatalogEditor', () => {
     await user.clear(second);
     await user.type(second, 'model-a');
     expect(screen.getByText('settings.ai.modelIdDuplicate:2')).toHaveAttribute('role', 'alert');
+    const duplicateRow = document.querySelectorAll('[data-slot="model-catalog-row"]')[1] as HTMLElement;
+    expect(within(duplicateRow).queryByText('settings.ai.default')).not.toBeInTheDocument();
+    expect(within(duplicateRow).queryByRole('button', { name: 'settings.ai.setDefault' })).not.toBeInTheDocument();
   });
 
   it('treats discovery as candidates and adopts only the selected new models', async () => {
@@ -126,21 +148,36 @@ describe('ProviderModelCatalogEditor', () => {
     await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
     const picker = screen.getByRole('dialog', { name: 'settings.ai.chooseModelsTitle' });
     expect(picker).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: 'model-a' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: /model-b/ })).not.toBeChecked();
+    const knownCheckbox = screen.getByRole('checkbox', { name: 'model-a' });
+    const knownRow = knownCheckbox.closest('[data-slot="field"]');
+    const selectableCheckbox = screen.getByRole('checkbox', { name: /model-b/ });
+    const selectableRow = selectableCheckbox.closest('[data-slot="field"]');
+    expect(knownCheckbox).not.toBeChecked();
+    expect(knownCheckbox).toHaveAttribute('aria-disabled', 'true');
+    expect(knownCheckbox).toHaveClass('cursor-not-allowed', 'bg-muted-foreground/15');
+    expect(knownRow).toHaveAttribute('data-disabled', 'true');
+    expect(knownRow).toHaveClass('cursor-not-allowed');
+    expect(knownRow).not.toHaveClass('hover:bg-accent');
+    expect(knownRow).toHaveTextContent('settings.ai.modelAlreadyAdded');
+    expect(selectableCheckbox).not.toBeChecked();
+    expect(selectableRow).toHaveClass('hover:bg-accent');
     expect(screen.getByRole('checkbox', { name: 'model-c' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'settings.ai.addSelectedModels' })).toBeDisabled();
 
     await user.click(screen.getByRole('checkbox', { name: /model-b/ }));
     await user.click(screen.getByRole('button', { name: 'settings.ai.addSelectedModels' }));
-    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('model-a');
+    const rows = document.querySelectorAll('[data-slot="model-catalog-row"]');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0] as HTMLElement).getByText('model-a')).toBeVisible();
+    expect(within(rows[1] as HTMLElement).getByText('Model B')).toBeVisible();
+    expect(within(rows[1] as HTMLElement).getByText('model-b')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:2' }));
     expect(screen.getByLabelText('settings.ai.modelIdNumber:2')).toHaveValue('model-b');
     expect(screen.getByLabelText('settings.ai.modelNameNumber:2')).toHaveValue('Model B');
-    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:2' }));
     expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(64_000);
     expect(screen.getByLabelText('settings.ai.maxOutput')).toHaveValue(16_000);
     expect(screen.queryByText('settings.ai.modelCustomFallbackHint')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('settings.ai.modelIdNumber:3')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'settings.ai.modelAdvancedNumber:3' })).not.toBeInTheDocument();
   });
 
   it('does not bulk-select an oversized dynamic catalog', async () => {
@@ -373,6 +410,7 @@ describe('ProviderModelCatalogEditor', () => {
     const user = userEvent.setup();
     render(<Editor />);
 
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
     const idInput = screen.getByLabelText('settings.ai.modelIdNumber:1');
     await user.clear(idInput);
     await user.type(idInput, 'brand-new-model');

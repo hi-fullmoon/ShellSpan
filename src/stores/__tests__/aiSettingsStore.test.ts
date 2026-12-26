@@ -215,7 +215,7 @@ describe('aiSettingsStore', () => {
       .toHaveProperty('reasoningEffort', 'on');
   });
 
-  it('moves the default when deleting a provider and always retains one provider', () => {
+  it('moves the default when deleting a provider and allows deleting the last provider', () => {
     useAiSettingsStore.getState().setDefaultProvider('openai');
     useAiSettingsStore.getState().removeProvider('openai');
 
@@ -223,7 +223,11 @@ describe('aiSettingsStore', () => {
     expect(useAiSettingsStore.getState().providers.map((provider) => provider.id)).toEqual(['ollama']);
 
     useAiSettingsStore.getState().removeProvider('ollama');
-    expect(useAiSettingsStore.getState().providers).toHaveLength(1);
+    expect(useAiSettingsStore.getState().providers).toHaveLength(0);
+    expect(useAiSettingsStore.getState().defaultProviderId).toBe('');
+
+    const addedId = useAiSettingsStore.getState().addProvider('openai');
+    expect(useAiSettingsStore.getState().defaultProviderId).toBe(addedId);
   });
 
   it('reports pending and saved states around the debounced context-line write', async () => {

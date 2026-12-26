@@ -4,7 +4,7 @@ import {
   SearchIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -32,14 +32,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from '@/components/ui/input-group';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { StableContent } from '@/components/ui/stable-content';
 import { Switch } from '@/components/ui/switch';
@@ -243,6 +235,7 @@ const NumericLimitInput: React.FC<NumericLimitInputProps> = ({
       placeholder={placeholder}
       aria-invalid={invalid || undefined}
       disabled={disabled}
+      className="h-8 bg-transparent"
       onChange={(event) => {
         const raw = event.target.value;
         setDraftText(raw);
@@ -307,11 +300,12 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
 }) => {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => {
-    if (!initialExpandedModelIds || initialExpandedModelIds.length === 0) return new Set();
-    const targetIds = new Set(initialExpandedModelIds.map((id) => id.trim()).filter(Boolean));
+    const targetIds = new Set(
+      (initialExpandedModelIds ?? []).map((id) => id.trim()).filter(Boolean),
+    );
     const indices = new Set<number>();
     models.forEach((model, index) => {
-      if (targetIds.has(model.id.trim())) indices.add(index);
+      if (!model.id.trim() || targetIds.has(model.id.trim())) indices.add(index);
     });
     return indices;
   });
@@ -343,7 +337,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
     pendingFocusIndex.current = null;
     input.focus();
     input.scrollIntoView?.({ block: 'nearest' });
-  }, [models.length]);
+  }, [models.length, expanded]);
   const failure = validateProviderModels(models, catalogDefinitions);
   const visibleCandidates = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
@@ -428,16 +422,6 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
     });
   };
 
-  const defaultModelItems = useMemo(
-    () => models
-      .filter((model) => model.id.trim())
-      .map((model) => ({
-        value: model.id,
-        label: model.displayName?.trim() || model.id,
-      })),
-    [models],
-  );
-
   return (
     <section className="flex flex-col gap-3" aria-label={t('settings.ai.modelCatalog')}>
       <div className="@container/catalog-header flex flex-col gap-1">
@@ -485,331 +469,380 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
         <span className="text-xs text-muted-foreground">{t('settings.ai.modelCatalogDescription')}</span>
       </div>
 
-      <Field>
-        <FieldLabel htmlFor="ai-provider-default-model">{t('settings.ai.defaultModel')}</FieldLabel>
-        <Select items={defaultModelItems} value={defaultModelId || null} onValueChange={(value) => value && onDefaultChange(value)}>
-          <SelectTrigger
-            id="ai-provider-default-model"
-            size="sm"
-            className="h-8!"
-            disabled={disabled || defaultModelItems.length === 0}
+      {models.length > 0 && (
+        <TooltipProvider delay={200}>
+          <div
+            data-slot="model-catalog-list"
+            className="divide-y-[0.5px] divide-border/50 overflow-hidden rounded-xl border-[0.5px] border-border/60 bg-muted/20"
           >
-            <SelectValue placeholder={t('settings.ai.chooseDefaultModel')} />
-          </SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false}>
-            <SelectGroup>
-              {defaultModelItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </Field>
-
-      <TooltipProvider delay={200}>
-      <div className="flex flex-col gap-2">
-        {models.map((model, index) => {
-          const open = expanded.has(index);
-          const idInvalid = failure?.kind !== 'empty' && failure?.index === index
-            && (failure.kind === 'missingId' || failure.kind === 'duplicateId');
-          const definitionInvalid = (failure?.kind === 'invalidDefinition' || failure?.kind === 'invalidBudget') && failure.index === index;
-          const trimmedId = model.id.trim();
-          const hasCatalogEntry = Boolean(trimmedId && catalogDefinitions && Object.prototype.hasOwnProperty.call(catalogDefinitions, trimmedId));
-          const catalogMatch = hasCatalogEntry ? catalogDefinitions?.[trimmedId] : undefined;
-          const catalogDef = catalogMatch ?? undefined;
-          const resolvedDef = model.definition ?? catalogDef;
-          const baseline = (trimmedId ? baselineDefinitions?.[trimmedId] : undefined) ?? catalogDef;
-          const isUnknownModel = Boolean(
-            trimmedId
-            && !resolvedDef
-            && (catalogDefinitions === undefined || catalogMatch === null),
-          );
-          const useFallbackDefaults = Boolean(trimmedId && !resolvedDef);
-          const effectiveContext = model.contextWindow
-            ?? resolvedDef?.contextWindow
-            ?? (useFallbackDefaults ? DEFAULT_FALLBACK_CONTEXT_WINDOW : undefined);
-          const effectiveMaxOutput = model.maxOutputTokens
-            ?? resolvedDef?.maxOutputTokens
-            ?? (useFallbackDefaults ? DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS : undefined);
-          const effectiveRequestOutput = draftRequestOutputBudget(model, catalogDef, useFallbackDefaults);
-          const effectiveImageInput = model.imageInput
-            ?? resolvedDef?.imageInput
-            ?? (trimmedId === defaultModelId ? defaultModelImageInput : undefined);
-          const hasCustomEdits = model.contextWindow !== undefined
-            || model.maxOutputTokens !== undefined
-            || model.requestOutputTokens !== undefined
-            || model.imageInput !== undefined;
-          const isOverridden = baseline
-            ? isModelOverriddenFromBaseline(model, baseline)
-            : resolvedDef
-              ? Boolean(trimmedId && overriddenModelIds?.has(trimmedId))
-              : hasCustomEdits;
-          const showDefaultBadge = isUnknownModel && !hasCustomEdits;
-          const showSpecSummary = effectiveContext !== undefined
-            && effectiveMaxOutput !== undefined
-            && (Boolean(resolvedDef) || isUnknownModel || hasCustomEdits);
-          const safetyReserve = effectiveContext !== undefined
-            ? Math.max(Math.floor(effectiveContext / 20), 1_024)
-            : undefined;
-          const usableInput = effectiveContext !== undefined
-            && effectiveRequestOutput !== undefined
-            && safetyReserve !== undefined
-            ? effectiveContext - effectiveRequestOutput - safetyReserve
-            : undefined;
-          return (
-            <Collapsible
-              key={index}
-              open={open}
-              onOpenChange={(nextOpen) => setExpanded((current) => {
-                const next = new Set(current);
-                if (nextOpen) next.add(index);
-                else next.delete(index);
-                return next;
-              })}
-              className="@container/model-row rounded-xl border-[0.5px] border-border/60 bg-muted/20"
-            >
-              <FieldGroup className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] items-end gap-1 p-2">
-                <Field data-invalid={idInvalid || undefined}>
-                  <FieldLabel className="sr-only" htmlFor={`ai-model-id-${index}`}>
-                    {t('settings.ai.modelIdNumber', { number: index + 1 })}
-                  </FieldLabel>
-                  <Input
-                    ref={(node) => {
-                      if (node) modelIdInputs.current.set(index, node);
-                      else modelIdInputs.current.delete(index);
-                    }}
-                    id={`ai-model-id-${index}`}
-                    value={model.id}
-                    aria-invalid={idInvalid || undefined}
-                    placeholder={t('settings.ai.modelId')}
-                    disabled={disabled}
-                    className="h-8 bg-transparent"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    onChange={(event) => {
-                      const nextId = event.target.value;
-                      patchModel(index, {
-                        id: nextId,
-                        ...(nextId.trim() !== trimmedId && model.definition ? { definition: undefined } : {}),
-                      });
-                    }}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel className="sr-only" htmlFor={`ai-model-name-${index}`}>
-                    {t('settings.ai.modelNameNumber', { number: index + 1 })}
-                  </FieldLabel>
-                  <Input
-                    id={`ai-model-name-${index}`}
-                    value={model.displayName ?? ''}
-                    placeholder={resolvedDef?.displayName ?? t('settings.ai.modelName')}
-                    disabled={disabled}
-                    className="h-8 bg-transparent"
-                    onChange={(event) => patchModel(index, {
-                      displayName: event.target.value,
-                    })}
-                  />
-                </Field>
-                <div className="flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={(
-                      <CollapsibleTrigger
-                        render={(
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('settings.ai.modelAdvancedNumber', { number: index + 1 })}
-                          />
+            {models.map((model, index) => {
+              const open = expanded.has(index);
+              const idInvalid = failure?.kind !== 'empty' && failure?.index === index
+                && (failure.kind === 'missingId' || failure.kind === 'duplicateId');
+              const definitionInvalid = (failure?.kind === 'invalidDefinition' || failure?.kind === 'invalidBudget') && failure.index === index;
+              const trimmedId = model.id.trim();
+              const isDefault = Boolean(trimmedId && !idInvalid && trimmedId === defaultModelId);
+              const hasCatalogEntry = Boolean(trimmedId && catalogDefinitions && Object.prototype.hasOwnProperty.call(catalogDefinitions, trimmedId));
+              const catalogMatch = hasCatalogEntry ? catalogDefinitions?.[trimmedId] : undefined;
+              const catalogDef = catalogMatch ?? undefined;
+              const resolvedDef = model.definition ?? catalogDef;
+              const baseline = (trimmedId ? baselineDefinitions?.[trimmedId] : undefined) ?? catalogDef;
+              const isUnknownModel = Boolean(
+                trimmedId
+                && !resolvedDef
+                && (catalogDefinitions === undefined || catalogMatch === null),
+              );
+              const useFallbackDefaults = Boolean(trimmedId && !resolvedDef);
+              const effectiveContext = model.contextWindow
+                ?? resolvedDef?.contextWindow
+                ?? (useFallbackDefaults ? DEFAULT_FALLBACK_CONTEXT_WINDOW : undefined);
+              const effectiveMaxOutput = model.maxOutputTokens
+                ?? resolvedDef?.maxOutputTokens
+                ?? (useFallbackDefaults ? DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS : undefined);
+              const effectiveRequestOutput = draftRequestOutputBudget(model, catalogDef, useFallbackDefaults);
+              const effectiveImageInput = model.imageInput
+                ?? resolvedDef?.imageInput
+                ?? (trimmedId === defaultModelId ? defaultModelImageInput : undefined);
+              const hasCustomEdits = model.contextWindow !== undefined
+                || model.maxOutputTokens !== undefined
+                || model.requestOutputTokens !== undefined
+                || model.imageInput !== undefined;
+              const isOverridden = baseline
+                ? isModelOverriddenFromBaseline(model, baseline)
+                : resolvedDef
+                  ? Boolean(trimmedId && overriddenModelIds?.has(trimmedId))
+                  : hasCustomEdits;
+              const showDefaultBadge = isUnknownModel && !hasCustomEdits;
+              const showSpecSummary = effectiveContext !== undefined
+                && effectiveMaxOutput !== undefined
+                && (Boolean(resolvedDef) || isUnknownModel || hasCustomEdits);
+              const safetyReserve = effectiveContext !== undefined
+                ? Math.max(Math.floor(effectiveContext / 20), 1_024)
+                : undefined;
+              const usableInput = effectiveContext !== undefined
+                && effectiveRequestOutput !== undefined
+                && safetyReserve !== undefined
+                ? effectiveContext - effectiveRequestOutput - safetyReserve
+                : undefined;
+              const customDisplayName = model.displayName?.trim();
+              const primaryLabel = customDisplayName || trimmedId || t('settings.ai.modelUntitled');
+              const secondaryModelId = customDisplayName && trimmedId && customDisplayName !== trimmedId
+                ? trimmedId
+                : undefined;
+              return (
+                <Collapsible
+                  key={index}
+                  open={open}
+                  onOpenChange={(nextOpen) => setExpanded((current) => {
+                    const next = new Set(current);
+                    if (nextOpen) next.add(index);
+                    else next.delete(index);
+                    return next;
+                  })}
+                  className="group/model-row @container/model-row"
+                >
+                  <div
+                    data-slot="model-catalog-row"
+                    className={cn(
+                      'flex items-center gap-2 px-3 py-2 transition-colors',
+                      !open && 'hover:bg-muted/40',
+                      (idInvalid || definitionInvalid) && 'bg-destructive/[0.04]',
+                    )}
+                  >
+                    <CollapsibleTrigger
+                      render={(
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      )}
+                    >
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'max-w-full truncate text-xs font-medium',
+                            idInvalid
+                              ? 'text-destructive'
+                              : trimmedId
+                                ? 'text-foreground'
+                                : 'italic text-muted-foreground',
+                          )}
+                        >
+                          {primaryLabel}
+                        </span>
+                        {secondaryModelId && (
+                          <span className="max-w-full truncate font-mono text-[11px] text-muted-foreground">
+                            {secondaryModelId}
+                          </span>
                         )}
-                      />
-                    )}
-                  >
-                    <ChevronDownIcon className={cn('transition-transform', open && 'rotate-180')} />
-                  </TooltipTrigger>
-                  <TooltipContent>{t('settings.ai.modelCapacityTooltip')}</TooltipContent>
-                </Tooltip>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t('settings.ai.removeModelNumber', { number: index + 1 })}
-                  disabled={disabled}
-                  onClick={() => removeModel(index)}
-                >
-                  <Trash2Icon />
-                </Button>
-                </div>
-              </FieldGroup>
-              {showSpecSummary && (
-                <div
-                  data-slot="model-spec-summary"
-                  className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 text-[11px] text-muted-foreground"
-                >
-                  <span>
-                    {t('settings.ai.modelSpecSummary', {
-                      context: formatCompactTokens(effectiveContext),
-                      output: formatCompactTokens(effectiveMaxOutput),
-                    })}
-                  </span>
-                  {effectiveImageInput === 'supported' && (
-                    <span>· {t('settings.ai.modelSpecVision')}</span>
-                  )}
-                  {isOverridden && (
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                      {t('settings.ai.modelSpecOverridden')}
-                    </Badge>
-                  )}
-                  {showDefaultBadge && (
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                      {t('settings.ai.modelSpecDefaults')}
-                    </Badge>
-                  )}
-                </div>
-              )}
-              <CollapsibleContent>
-                <FieldGroup className="gap-3 border-t-[0.5px] border-border/50 p-3 @min-[28rem]/model-row:grid @min-[28rem]/model-row:grid-cols-2">
-                  <Field data-invalid={definitionInvalid || undefined}>
-                    <FieldLabel htmlFor={`ai-model-context-${index}`}>{t('settings.ai.contextWindow')}</FieldLabel>
-                    <NumericLimitInput
-                      id={`ai-model-context-${index}`}
-                      value={model.contextWindow}
-                      fallbackValue={resolvedDef?.contextWindow}
-                      placeholder={resolvedDef ? undefined : String(DEFAULT_FALLBACK_CONTEXT_WINDOW)}
-                      invalid={definitionInvalid}
-                      disabled={disabled}
-                      onChange={(next) => patchModel(index, { contextWindow: next })}
-                    />
-                    <div className="flex flex-wrap items-center gap-1 pt-1">
-                      {CONTEXT_WINDOW_PRESETS.map((preset) => (
-                        <Button
-                          key={preset.label}
-                          type="button"
-                          variant={effectiveContext === preset.value ? 'default' : 'soft'}
-                          size="xs"
-                          disabled={disabled}
-                          onClick={() => patchModel(index, { contextWindow: preset.value })}
+                        {isDefault && (
+                          <Badge variant="secondary" className={cn('h-4 px-1.5 text-[10px]', BADGE_TONES.emerald)}>
+                            {t('settings.ai.default')}
+                          </Badge>
+                        )}
+                        {isOverridden && (
+                          <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                            {t('settings.ai.modelSpecOverridden')}
+                          </Badge>
+                        )}
+                        {showDefaultBadge && (
+                          <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                            {t('settings.ai.modelSpecDefaults')}
+                          </Badge>
+                        )}
+                      </span>
+                      {showSpecSummary && (
+                        <span
+                          data-slot="model-spec-summary"
+                          className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground"
                         >
-                          {preset.label}
-                        </Button>
-                      ))}
-                    </div>
-                  </Field>
-                  <Field data-invalid={definitionInvalid || undefined}>
-                    <FieldLabel htmlFor={`ai-model-output-${index}`}>{t('settings.ai.maxOutput')}</FieldLabel>
-                    <NumericLimitInput
-                      id={`ai-model-output-${index}`}
-                      value={model.maxOutputTokens}
-                      fallbackValue={resolvedDef?.maxOutputTokens}
-                      placeholder={resolvedDef ? undefined : String(DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS)}
-                      invalid={definitionInvalid}
-                      disabled={disabled}
-                      onChange={(next) => patchModel(index, { maxOutputTokens: next })}
-                    />
-                  </Field>
-                  <Field
-                    className="@min-[28rem]/model-row:col-span-2"
-                    data-invalid={definitionInvalid || undefined}
-                  >
-                    <FieldLabel htmlFor={`ai-model-request-output-${index}`}>{t('settings.ai.requestOutput')}</FieldLabel>
-                    <NumericLimitInput
-                      id={`ai-model-request-output-${index}`}
-                      max={effectiveMaxOutput}
-                      value={model.requestOutputTokens}
-                      fallbackValue={resolvedDef ? effectiveRequestOutput : undefined}
-                      placeholder={!resolvedDef && effectiveRequestOutput !== undefined ? String(effectiveRequestOutput) : undefined}
-                      invalid={definitionInvalid}
-                      disabled={disabled}
-                      onChange={(next) => patchModel(index, { requestOutputTokens: next })}
-                    />
-                    <FieldDescription>{t('settings.ai.requestOutputDescription')}</FieldDescription>
-                    {usableInput !== undefined && usableInput >= 2 && effectiveRequestOutput !== undefined && (
-                      <FieldDescription data-slot="model-budget-preview" className="text-foreground/80">
-                        {t('settings.ai.modelBudgetPreview', {
-                          input: formatCompactTokens(usableInput),
-                          compaction: formatCompactTokens(Math.floor(usableInput * 0.75)),
-                          output: formatCompactTokens(effectiveRequestOutput),
-                        })}
-                      </FieldDescription>
-                    )}
-                  </Field>
-                  <Field className="@min-[28rem]/model-row:col-span-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <FieldLabel
-                          htmlFor={`ai-model-image-input-${index}`}
-                          className="cursor-pointer text-foreground"
-                        >
-                          {t('settings.ai.imageSupport')}
-                        </FieldLabel>
-                        <FieldDescription id={`ai-model-image-input-${index}-description`}>
-                          {t('settings.ai.imageSupportDescription')}
-                        </FieldDescription>
-                      </div>
-                      <Switch
-                        id={`ai-model-image-input-${index}`}
-                        size="sm"
-                        checked={effectiveImageInput === 'supported'}
-                        disabled={disabled}
-                        aria-describedby={`ai-model-image-input-${index}-description`}
-                        onCheckedChange={(checked) => patchModel(index, {
-                          imageInput: checked ? 'supported' : 'unsupported',
-                        })}
-                      />
-                    </div>
-                  </Field>
-                  {isUnknownModel ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 @min-[28rem]/model-row:col-span-2">
-                      <FieldDescription className="min-w-0 flex-1">
-                        {t('settings.ai.modelCustomFallbackHint')}
-                      </FieldDescription>
-                      {hasCustomEdits && (
+                          <span>
+                            {t('settings.ai.modelSpecSummary', {
+                              context: formatCompactTokens(effectiveContext),
+                              output: formatCompactTokens(effectiveMaxOutput),
+                            })}
+                          </span>
+                          {effectiveImageInput === 'supported' && (
+                            <span>· {t('settings.ai.modelSpecVision')}</span>
+                          )}
+                        </span>
+                      )}
+                    </CollapsibleTrigger>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {!isDefault && trimmedId && !idInvalid && (
                         <Button
                           type="button"
-                          variant="link"
+                          variant="ghost"
                           size="xs"
-                          className="h-auto shrink-0 px-0 text-muted-foreground hover:text-foreground"
                           disabled={disabled}
-                          onClick={() => patchModel(index, {
-                            contextWindow: undefined,
-                            maxOutputTokens: undefined,
-                            requestOutputTokens: undefined,
-                            imageInput: undefined,
-                          })}
+                          className="text-muted-foreground hover:text-foreground"
+                          onClick={() => onDefaultChange(trimmedId)}
                         >
-                          {t('settings.ai.resetSingleModel')}
+                          {t('settings.ai.setDefault')}
                         </Button>
                       )}
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={(
+                            <CollapsibleTrigger
+                              render={(
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  className="text-muted-foreground hover:text-foreground"
+                                  aria-label={t('settings.ai.modelAdvancedNumber', { number: index + 1 })}
+                                />
+                              )}
+                            />
+                          )}
+                        >
+                          <ChevronDownIcon className={cn('transition-transform', open && 'rotate-180')} />
+                        </TooltipTrigger>
+                        <TooltipContent>{t('settings.ai.modelCapacityTooltip')}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={(
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="text-muted-foreground hover:text-destructive"
+                              aria-label={t('settings.ai.removeModelNumber', { number: index + 1 })}
+                              disabled={disabled}
+                              onClick={() => removeModel(index)}
+                            />
+                          )}
+                        >
+                          <Trash2Icon />
+                        </TooltipTrigger>
+                        <TooltipContent>{t('settings.ai.removeModelNumber', { number: index + 1 })}</TooltipContent>
+                      </Tooltip>
                     </div>
-                  ) : baseline && isOverridden ? (
-                    <div className="flex justify-end @min-[28rem]/model-row:col-span-2">
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="xs"
-                        className="h-auto px-0 text-muted-foreground hover:text-foreground"
-                        disabled={disabled}
-                        onClick={() => patchModel(index, {
-                          displayName: baseline.displayName,
-                          contextWindow: undefined,
-                          maxOutputTokens: undefined,
-                          requestOutputTokens: undefined,
-                          imageInput: undefined,
-                          ...(model.definition ? { definition: baseline } : {}),
-                        })}
+                  </div>
+                  <CollapsibleContent>
+                    <FieldGroup className="gap-3 border-t-[0.5px] border-border/50 bg-card/70 p-3 @min-[28rem]/model-row:grid @min-[28rem]/model-row:grid-cols-2">
+                      <Field data-invalid={idInvalid || undefined}>
+                        <FieldLabel htmlFor={`ai-model-id-${index}`}>{t('settings.ai.modelId')}</FieldLabel>
+                        <Input
+                          ref={(node) => {
+                            if (node) modelIdInputs.current.set(index, node);
+                            else modelIdInputs.current.delete(index);
+                          }}
+                          id={`ai-model-id-${index}`}
+                          aria-label={t('settings.ai.modelIdNumber', { number: index + 1 })}
+                          value={model.id}
+                          aria-invalid={idInvalid || undefined}
+                          placeholder={t('settings.ai.modelId')}
+                          disabled={disabled}
+                          className="h-8 bg-transparent"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          onChange={(event) => {
+                            const nextId = event.target.value;
+                            patchModel(index, {
+                              id: nextId,
+                              ...(nextId.trim() !== trimmedId && model.definition ? { definition: undefined } : {}),
+                            });
+                          }}
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor={`ai-model-name-${index}`}>{t('settings.ai.modelName')}</FieldLabel>
+                        <Input
+                          id={`ai-model-name-${index}`}
+                          aria-label={t('settings.ai.modelNameNumber', { number: index + 1 })}
+                          value={model.displayName ?? ''}
+                          placeholder={resolvedDef?.displayName ?? t('settings.ai.modelNamePlaceholder')}
+                          disabled={disabled}
+                          className="h-8 bg-transparent"
+                          onChange={(event) => patchModel(index, {
+                            displayName: event.target.value,
+                          })}
+                        />
+                      </Field>
+                      <Field data-invalid={definitionInvalid || undefined}>
+                        <FieldLabel htmlFor={`ai-model-context-${index}`}>{t('settings.ai.contextWindow')}</FieldLabel>
+                        <NumericLimitInput
+                          id={`ai-model-context-${index}`}
+                          value={model.contextWindow}
+                          fallbackValue={resolvedDef?.contextWindow}
+                          placeholder={resolvedDef ? undefined : String(DEFAULT_FALLBACK_CONTEXT_WINDOW)}
+                          invalid={definitionInvalid}
+                          disabled={disabled}
+                          onChange={(next) => patchModel(index, { contextWindow: next })}
+                        />
+                        <div className="flex flex-wrap items-center gap-1 pt-1">
+                          {CONTEXT_WINDOW_PRESETS.map((preset) => (
+                            <Button
+                              key={preset.label}
+                              type="button"
+                              variant={effectiveContext === preset.value ? 'default' : 'soft'}
+                              size="xs"
+                              disabled={disabled}
+                              onClick={() => patchModel(index, { contextWindow: preset.value })}
+                            >
+                              {preset.label}
+                            </Button>
+                          ))}
+                        </div>
+                      </Field>
+                      <Field data-invalid={definitionInvalid || undefined}>
+                        <FieldLabel htmlFor={`ai-model-output-${index}`}>{t('settings.ai.maxOutput')}</FieldLabel>
+                        <NumericLimitInput
+                          id={`ai-model-output-${index}`}
+                          value={model.maxOutputTokens}
+                          fallbackValue={resolvedDef?.maxOutputTokens}
+                          placeholder={resolvedDef ? undefined : String(DEFAULT_FALLBACK_MAX_OUTPUT_TOKENS)}
+                          invalid={definitionInvalid}
+                          disabled={disabled}
+                          onChange={(next) => patchModel(index, { maxOutputTokens: next })}
+                        />
+                      </Field>
+                      <Field
+                        className="@min-[28rem]/model-row:col-span-2"
+                        data-invalid={definitionInvalid || undefined}
                       >
-                        {t('settings.ai.resetSingleModel')}
-                      </Button>
-                    </div>
-                  ) : null}
-                </FieldGroup>
-              </CollapsibleContent>
-            </Collapsible>
-          );
-        })}
-      </div>
-      </TooltipProvider>
+                        <FieldLabel htmlFor={`ai-model-request-output-${index}`}>{t('settings.ai.requestOutput')}</FieldLabel>
+                        <NumericLimitInput
+                          id={`ai-model-request-output-${index}`}
+                          max={effectiveMaxOutput}
+                          value={model.requestOutputTokens}
+                          fallbackValue={resolvedDef ? effectiveRequestOutput : undefined}
+                          placeholder={!resolvedDef && effectiveRequestOutput !== undefined ? String(effectiveRequestOutput) : undefined}
+                          invalid={definitionInvalid}
+                          disabled={disabled}
+                          onChange={(next) => patchModel(index, { requestOutputTokens: next })}
+                        />
+                        <FieldDescription>{t('settings.ai.requestOutputDescription')}</FieldDescription>
+                        {usableInput !== undefined && usableInput >= 2 && effectiveRequestOutput !== undefined && (
+                          <FieldDescription data-slot="model-budget-preview" className="text-foreground/80">
+                            {t('settings.ai.modelBudgetPreview', {
+                              input: formatCompactTokens(usableInput),
+                              compaction: formatCompactTokens(Math.floor(usableInput * 0.75)),
+                              output: formatCompactTokens(effectiveRequestOutput),
+                            })}
+                          </FieldDescription>
+                        )}
+                      </Field>
+                      <Field className="@min-[28rem]/model-row:col-span-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <FieldLabel
+                              htmlFor={`ai-model-image-input-${index}`}
+                              className="cursor-pointer text-foreground"
+                            >
+                              {t('settings.ai.imageSupport')}
+                            </FieldLabel>
+                            <FieldDescription id={`ai-model-image-input-${index}-description`}>
+                              {t('settings.ai.imageSupportDescription')}
+                            </FieldDescription>
+                          </div>
+                          <Switch
+                            id={`ai-model-image-input-${index}`}
+                            size="sm"
+                            checked={effectiveImageInput === 'supported'}
+                            disabled={disabled}
+                            aria-describedby={`ai-model-image-input-${index}-description`}
+                            onCheckedChange={(checked) => patchModel(index, {
+                              imageInput: checked ? 'supported' : 'unsupported',
+                            })}
+                          />
+                        </div>
+                      </Field>
+                      {isUnknownModel ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 @min-[28rem]/model-row:col-span-2">
+                          <FieldDescription className="min-w-0 flex-1">
+                            {t('settings.ai.modelCustomFallbackHint')}
+                          </FieldDescription>
+                          {hasCustomEdits && (
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="xs"
+                              className="h-auto shrink-0 px-0 text-muted-foreground hover:text-foreground"
+                              disabled={disabled}
+                              onClick={() => patchModel(index, {
+                                contextWindow: undefined,
+                                maxOutputTokens: undefined,
+                                requestOutputTokens: undefined,
+                                imageInput: undefined,
+                              })}
+                            >
+                              {t('settings.ai.resetSingleModel')}
+                            </Button>
+                          )}
+                        </div>
+                      ) : baseline && isOverridden ? (
+                        <div className="flex justify-end @min-[28rem]/model-row:col-span-2">
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="xs"
+                            className="h-auto px-0 text-muted-foreground hover:text-foreground"
+                            disabled={disabled}
+                            onClick={() => patchModel(index, {
+                              displayName: baseline.displayName,
+                              contextWindow: undefined,
+                              maxOutputTokens: undefined,
+                              requestOutputTokens: undefined,
+                              imageInput: undefined,
+                              ...(model.definition ? { definition: baseline } : {}),
+                            })}
+                          >
+                            {t('settings.ai.resetSingleModel')}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </FieldGroup>
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            })}
+          </div>
+        </TooltipProvider>
+      )}
 
       <Button
         type="button"
@@ -818,7 +851,13 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
         className="w-full"
         disabled={disabled}
         onClick={() => {
-          pendingFocusIndex.current = models.length;
+          const nextIndex = models.length;
+          pendingFocusIndex.current = nextIndex;
+          setExpanded((current) => {
+            const next = new Set(current);
+            next.add(nextIndex);
+            return next;
+          });
           onChange([...models, { id: '' }]);
         }}
       >
@@ -868,31 +907,54 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
               </p>
             ) : (
               <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
-                {visibleCandidates.map((model) => (
-                  <Field
-                    key={model.id}
-                    className="flex-row items-center rounded-lg px-2.5 py-2 hover:bg-accent"
-                  >
-                    <Checkbox
-                      id={`ai-model-candidate-${model.id}`}
-                      checked={selected.has(model.id)}
-                      disabled={knownIds.has(model.id)
-                        || (!selected.has(model.id) && selected.size >= MAX_DISCOVERY_SELECTION)}
-                      onCheckedChange={() => setSelected((current) => {
-                        const next = new Set(current);
-                        if (!next.delete(model.id)) next.add(model.id);
-                        return next;
-                      })}
-                    />
-                    <FieldLabel
-                      htmlFor={`ai-model-candidate-${model.id}`}
-                      className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-foreground"
+                {visibleCandidates.map((model) => {
+                  const isKnown = knownIds.has(model.id);
+                  const isDisabled = isKnown
+                    || (!selected.has(model.id) && selected.size >= MAX_DISCOVERY_SELECTION);
+                  return (
+                    <Field
+                      key={model.id}
+                      data-disabled={isDisabled || undefined}
+                      className={cn(
+                        'flex-row items-center rounded-lg px-2.5 py-2',
+                        isDisabled ? 'cursor-not-allowed' : 'hover:bg-accent',
+                      )}
                     >
-                      <span className="truncate">{model.id}</span>
-                      {model.name && <span className="truncate text-muted-foreground">{model.name}</span>}
-                    </FieldLabel>
-                  </Field>
-                ))}
+                      <Checkbox
+                        id={`ai-model-candidate-${model.id}`}
+                        checked={selected.has(model.id)}
+                        disabled={isDisabled}
+                        className={isDisabled
+                          ? 'cursor-not-allowed border-muted-foreground/30 bg-muted-foreground/15 group-has-disabled/field:opacity-100'
+                          : undefined}
+                        onCheckedChange={() => setSelected((current) => {
+                          const next = new Set(current);
+                          if (!next.delete(model.id)) next.add(model.id);
+                          return next;
+                        })}
+                      />
+                      <FieldLabel
+                        htmlFor={`ai-model-candidate-${model.id}`}
+                        className={cn(
+                          'flex min-w-0 flex-1 flex-col items-start gap-0.5',
+                          isDisabled ? 'cursor-not-allowed text-muted-foreground/70' : 'text-foreground',
+                        )}
+                      >
+                        <span className="max-w-full truncate">{model.id}</span>
+                        {model.name && (
+                          <span className={cn('max-w-full truncate', isDisabled ? 'text-muted-foreground/60' : 'text-muted-foreground')}>
+                            {model.name}
+                          </span>
+                        )}
+                      </FieldLabel>
+                      {isKnown && (
+                        <Badge variant="secondary" className="ml-2 shrink-0 text-[10px] text-muted-foreground">
+                          {t('settings.ai.modelAlreadyAdded')}
+                        </Badge>
+                      )}
+                    </Field>
+                  );
+                })}
               </div>
             )}
           </CompactDialogBody>

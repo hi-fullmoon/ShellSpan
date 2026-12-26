@@ -245,6 +245,43 @@ describe('route-backed AI settings', () => {
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
+  it('allows deleting the last remaining provider and clears its default and utility selections', async () => {
+    const current = useLlmRoutesStore.getState().snapshot!;
+    useLlmRoutesStore.setState({
+      snapshot: {
+        ...current,
+        utilitySelection: { routeId: 'route-a', modelId: 'model-a' },
+      },
+    });
+    mocks.save.mockImplementationOnce(async () => {
+      useLlmRoutesStore.setState({
+        snapshot: { schemaVersion: 1, revision: 9, defaultSelection: undefined, routes: [] },
+        modelsByRoute: {},
+      });
+    });
+
+    render(<AiSettingsSection />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.editProvider' }));
+    const editCall = [...mocks.setupDialogProps.mock.calls]
+      .reverse()
+      .map(([props]) => props as { open?: boolean; provider?: { id: string }; onDelete?: () => void })
+      .find((props) => props.open && props.provider?.id === 'route-a');
+    expect(editCall?.onDelete).toEqual(expect.any(Function));
+
+    act(() => {
+      editCall?.onDelete?.();
+    });
+
+    const confirmButton = await screen.findByRole('button', { name: 'common.delete' });
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => {
+      expect(mocks.save).toHaveBeenCalledWith([], undefined, undefined, null);
+    });
+    expect(await screen.findByText('settings.ai.providersEmpty')).toBeVisible();
+  });
+
   it('shows the provider empty state once a loaded snapshot has no routes', () => {
     useLlmRoutesStore.setState({
       snapshot: { schemaVersion: 1, revision: 9, defaultSelection: undefined, routes: [] },

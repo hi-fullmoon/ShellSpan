@@ -312,6 +312,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const hydrateCatalogDefaults = useAiSettingsStore((state) => state.hydrateCatalogDefaults);
   const applyCatalogDefaultsSnapshot = useAiSettingsStore((state) => state.applyCatalogDefaultsSnapshot);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | undefined>(undefined);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [agentActionBusy, setAgentActionBusy] = useState(false);
   const [fullAccessDefaultOpen, setFullAccessDefaultOpen] = useState(false);
   const [clearAgentOpen, setClearAgentOpen] = useState(false);
@@ -450,15 +452,19 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   };
 
   const handleDeleteProvider = async (): Promise<void> => {
-    if (!selectedProvider) return;
+    const targetId = deleteTarget?.id ?? selectedProvider?.id;
+    if (!targetId || deleteBusy) return;
+    setDeleteBusy(true);
     try {
       if (routeSnapshot) {
-        const routes=routeSnapshot.routes.filter(route=>route.id!==selectedProvider.id);
-        const fallback=routeSnapshot.defaultSelection?.routeId===selectedProvider.id
+        const routes=routeSnapshot.routes.filter(route=>route.id!==targetId);
+        const fallback=routeSnapshot.defaultSelection?.routeId===targetId
           ? routes[0]?.defaults : routeSnapshot.defaultSelection;
-        await saveRoutes(routes,fallback);
+        const utilitySelection=routeSnapshot.utilitySelection?.routeId===targetId
+          ? null : undefined;
+        await saveRoutes(routes,fallback,undefined,utilitySelection);
       } else if (!nativeRouteMode) {
-        removeProvider(selectedProvider.id);
+        removeProvider(targetId);
       } else throw new Error('ROUTE_STATE_NOT_LOADED');
       const state = useAiSettingsStore.getState();
       setSelectedProviderId(state.defaultProviderId);
@@ -466,6 +472,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       setDeleteOpen(false);
     } catch {
       showError(t('settings.ai.keyDeleteFailed'));
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -1059,8 +1067,9 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
           if (!nextOpen) setPendingRouteDraft(undefined);
         }}
         onSaved={(providerId) => setSelectedProviderId(providerId)}
-        onDelete={providers.length > 1
+        onDelete={selectedProvider
           ? () => {
+              setDeleteTarget({ id: selectedProvider.id, name: selectedProvider.name });
               setEditOpen(false);
               setDeleteOpen(true);
             }
@@ -1089,11 +1098,14 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       <ConfirmationDialog
         textOnlyActions
         open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        title={t('settings.ai.deleteProviderTitle', { name: selectedProvider?.name ?? '' })}
+        onOpenChange={(nextOpen) => {
+          if (!deleteBusy) setDeleteOpen(nextOpen);
+        }}
+        title={t('settings.ai.deleteProviderTitle', { name: deleteTarget?.name ?? selectedProvider?.name ?? '' })}
         description={t('settings.ai.deleteProviderDescription')}
         confirmLabel={t('common.delete')}
         confirmVariant="destructive"
+        confirmPending={deleteBusy}
         media={<Trash2Icon />}
         mediaVariant="destructive"
         onConfirm={() => void handleDeleteProvider()}

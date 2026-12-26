@@ -438,7 +438,10 @@ export const useAiSettingsStore = create<AiSettingsState>()(
         ...createProviderProfile(preset, get().providers),
         ...safeChanges,
       };
-      set((state) => ({ providers: [...state.providers, provider] }));
+      set((state) => ({
+        providers: [...state.providers, provider],
+        defaultProviderId: state.defaultProviderId || provider.id,
+      }));
       return provider.id;
     },
     updateProvider: (id, changes) => set((state) => ({
@@ -457,13 +460,12 @@ export const useAiSettingsStore = create<AiSettingsState>()(
       }),
     })),
     removeProvider: (id) => set((state) => {
-      if (state.providers.length <= 1) return state;
       const providers = state.providers.filter((provider) => provider.id !== id);
       if (providers.length === state.providers.length) return state;
       return {
         providers,
         defaultProviderId: state.defaultProviderId === id
-          ? providers[0].id
+          ? (providers[0]?.id ?? '')
           : state.defaultProviderId,
       };
     }),

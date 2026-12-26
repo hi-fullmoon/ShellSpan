@@ -169,7 +169,7 @@ describe('ProviderSetupDialog', () => {
     const inputGroups = dialog.querySelectorAll('[data-slot="input-group"]');
     const fieldGroups = scrollArea?.querySelectorAll('[data-slot="field-group"]');
     expect(dialog).toHaveClass('h-[min(680px,calc(100vh-2rem))]', 'max-w-xl', 'gap-0', 'p-0');
-    expect(dialog.querySelector('[data-slot="dialog-footer"]')).toHaveClass('px-4', 'pb-4', 'pt-2');
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')).toHaveClass('px-4', 'pb-4', 'pt-3');
     expect(scrollArea).toHaveClass(
       'flex-1',
       'overflow-y-auto',
@@ -252,13 +252,13 @@ describe('ProviderSetupDialog', () => {
     const apiKeyInput = screen.getByLabelText(/settings\.ai\.apiKey/);
     const providerNameInput = screen.getByLabelText('settings.ai.providerName');
     expect(providerNameInput).toHaveValue('DeepSeek');
-    const modelInput = screen.getByLabelText('settings.ai.modelIdNumber:1');
-    expect(apiKeyInput.compareDocumentPosition(modelInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(providerNameInput.compareDocumentPosition(modelInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const modelRow = screen.getByText('deepseek-flash');
+    expect(apiKeyInput.compareDocumentPosition(modelRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(providerNameInput.compareDocumentPosition(modelRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const baseUrlInput = screen.getByLabelText('settings.ai.baseUrl');
     expect(baseUrlInput).toHaveValue('https://api.deepseek.com');
     expect(baseUrlInput.closest('[data-slot="field"]')).toHaveClass('@min-[30rem]:col-span-2');
-    expect(modelInput).toHaveValue('deepseek-flash');
+    expect(modelRow).toBeVisible();
     const endpointLabel = 'settings.ai.requestEndpoint:https://api.deepseek.com/chat/completions';
     const endpointButton = screen.getByRole('button', { name: endpointLabel });
     expect(endpointButton).toHaveClass(
@@ -340,9 +340,10 @@ describe('ProviderSetupDialog', () => {
     await user.click(screen.getByRole('checkbox', { name: /deepseek\/deepseek-flash/ }));
     await user.click(screen.getByRole('button', { name: 'settings.ai.addSelectedModels' }));
 
+    expect(screen.getByText('deepseek/deepseek-flash')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
     expect(screen.getByLabelText('settings.ai.modelIdNumber:1'))
       .toHaveValue('deepseek/deepseek-flash');
-    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
     expect(screen.getByLabelText('settings.ai.contextWindow')).toHaveValue(1_048_576);
     expect(screen.getByLabelText('settings.ai.maxOutput')).toHaveValue(384_000);
   });
@@ -468,7 +469,8 @@ describe('ProviderSetupDialog', () => {
     const scrollArea = dialog.querySelector<HTMLElement>('[data-slot="provider-dialog-scroll-area"]');
     expect(feedback).toHaveTextContent('settings.ai.modelsLoaded:2');
     expect(feedback).not.toHaveTextContent('settings.ai.connectionSuccess:2');
-    expect(feedback).toHaveClass('h-6', 'items-center', 'leading-none');
+    expect(feedback).toHaveClass('ml-auto', 'h-6', 'items-center', 'leading-none');
+    expect(footer).toHaveClass('pt-3');
     expect(footer).toContainElement(feedback);
     expect(feedback.parentElement?.parentElement).toBe(footer);
     expect(feedback).not.toHaveClass('col-span-2');
@@ -477,7 +479,8 @@ describe('ProviderSetupDialog', () => {
     const detailsButton = within(feedback as HTMLElement).getByRole('button', {
       name: /settings\.ai\.modelsLoaded:2: settings\.ai\.connectionSuccess:2/,
     });
-    expect(detailsButton).toHaveClass('size-4', 'shrink-0', 'p-0');
+    expect(detailsButton).toHaveClass('h-6', 'min-w-0', 'max-w-full');
+    expect(detailsButton.querySelector('svg')).toBeNull();
     await user.hover(detailsButton);
     expect(await screen.findByText('settings.ai.connectionSuccess:2')).toHaveAttribute(
       'data-slot',
@@ -485,7 +488,7 @@ describe('ProviderSetupDialog', () => {
     );
   });
 
-  it('shows a short failure status and reveals the provider error from its icon', async () => {
+  it('shows a short text-only failure status and reveals the provider error on hover', async () => {
     const user = userEvent.setup();
     mocks.invokeListAiModels.mockRejectedValueOnce(new Error('provider rejected API key'));
     render(
@@ -502,6 +505,7 @@ describe('ProviderSetupDialog', () => {
     expect(feedback).not.toBeNull();
     expect(feedback).toHaveTextContent('settings.ai.connectionFailed');
     expect(feedback).not.toHaveTextContent('provider rejected API key');
+    expect(feedback?.querySelector('svg')).toBeNull();
 
     const detailsButton = within(feedback as HTMLElement).getByRole('button', {
       name: 'settings.ai.connectionFailed: provider rejected API key',
@@ -536,7 +540,7 @@ describe('ProviderSetupDialog', () => {
       await pendingModels.promise;
     });
 
-    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('deepseek-flash');
+    expect(screen.getByText('deepseek-flash')).toBeVisible();
     expect(screen.queryByText('settings.ai.connectionSuccess:1')).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'stale-ollama-model' })).not.toBeInTheDocument();
   });
@@ -656,6 +660,7 @@ describe('ProviderSetupDialog', () => {
     expect(screen.queryByRole('combobox', { name: 'settings.ai.chooseProvider' })).not.toBeInTheDocument();
     await user.clear(screen.getByLabelText('settings.ai.providerName'));
     await user.type(screen.getByLabelText('settings.ai.providerName'), 'Renamed provider');
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
     await user.clear(screen.getByLabelText('settings.ai.modelIdNumber:1'));
     await user.type(screen.getByLabelText('settings.ai.modelIdNumber:1'), 'qwen3.8:27b');
     await user.click(screen.getByRole('button', { name: 'common.save' }));
@@ -682,8 +687,8 @@ describe('ProviderSetupDialog', () => {
       />,
     );
 
-    await user.type(screen.getByLabelText('settings.ai.modelNameNumber:1'), 'Local Qwen');
     await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    await user.type(screen.getByLabelText('settings.ai.modelNameNumber:1'), 'Local Qwen');
     const contextInput = screen.getByLabelText('settings.ai.contextWindow');
     const maxOutputInput = screen.getByLabelText('settings.ai.maxOutput');
     await waitFor(() => expect(contextInput).toHaveValue(131_072));
@@ -1367,7 +1372,7 @@ describe('buildProviderRequestEndpoint', () => {
 
     expect(screen.getByLabelText('settings.ai.providerName')).toHaveValue('火山引擎 豆包');
     expect(screen.getByLabelText('settings.ai.baseUrl')).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
-    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('doubao-seed-2-2-turbo-261215');
+    expect(screen.getByText('doubao-seed-2-2-turbo-261215')).toBeVisible();
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
     expect(onSaved).not.toHaveBeenCalled();
   });
@@ -1385,7 +1390,7 @@ describe('buildProviderRequestEndpoint', () => {
       />,
     );
 
-    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('claude-opus-5-5');
+    expect(screen.getByText('claude-opus-5-5')).toBeVisible();
     expect(screen.getByText('settings.ai.modelsInherited')).toBeVisible();
   });
 
