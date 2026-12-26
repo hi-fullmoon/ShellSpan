@@ -945,9 +945,7 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             )
         };
 
-        let origin_is_agent_workspace = origin_session_id.starts_with("agent-workspace-")
-            || origin_session_id.starts_with("focus-")
-            || origin_session_id.starts_with("workbench-agent-");
+        let origin_is_agent_workspace = origin_session_id.starts_with("agent-workspace-");
         let session_id = if target
             .as_ref()
             .is_some_and(|t| t.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID)
@@ -1251,11 +1249,7 @@ impl AppWorkspaceInspector for TauriAppWorkspaceInspector {
         input: crate::llm::catalog::CatalogOverrideApplyInput,
     ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
         let profile = input.profile.clone();
-        let database = self
-            .app
-            .try_state::<crate::db::Database>()
-            .ok_or_else(|| "APP_CONFIGURE_AI_UNAVAILABLE: database is unavailable".to_string())?;
-        let snapshot = crate::llm::catalog::apply_runtime_override_input(database.inner(), input)?;
+        let snapshot = crate::llm::catalog::apply_runtime_override_input(input)?;
         self.refresh_live_session_model(session_id, None, Some(&profile));
         let _ = self
             .app
@@ -4482,7 +4476,6 @@ mod tests {
     fn app_configure_ai_supports_direct_catalog_route_default_and_session_switching_with_guards() {
         struct DirectAiConfigInspector {
             dir: tempfile::TempDir,
-            db: crate::db::Database,
             routes: crate::llm::routes::RouteStore,
             switched: Mutex<Vec<(String, crate::llm::routes::ModelSelection)>>,
         }
@@ -4491,7 +4484,7 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 let layout = crate::storage_layout::StorageLayout::new(dir.path());
                 let db = crate::db::Database::open(&dir.path().join("db.sqlite")).unwrap();
-                crate::llm::catalog::hydrate_runtime_overrides(Some(&layout), &db);
+                crate::llm::catalog::hydrate_runtime_overrides(Some(&layout));
                 let credentials = crate::keychain::CredentialManager::in_memory_for_tests();
                 let routes =
                     crate::llm::routes::RouteStore::open(db.clone(), credentials.clone()).unwrap();
@@ -4528,7 +4521,6 @@ mod tests {
                     .unwrap();
                 Self {
                     dir,
-                    db,
                     routes,
                     switched: Mutex::new(Vec::new()),
                 }
@@ -4537,7 +4529,7 @@ mod tests {
         impl Drop for DirectAiConfigInspector {
             fn drop(&mut self) {
                 let _ = self.routes.reset_catalog_overrides();
-                crate::llm::catalog::hydrate_runtime_overrides(None, &self.db);
+                crate::llm::catalog::hydrate_runtime_overrides(None);
             }
         }
         impl AppWorkspaceInspector for DirectAiConfigInspector {
@@ -4555,7 +4547,7 @@ mod tests {
                 _session_id: &str,
                 input: crate::llm::catalog::CatalogOverrideApplyInput,
             ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
-                crate::llm::catalog::apply_runtime_override_input(&self.db, input)
+                crate::llm::catalog::apply_runtime_override_input(input)
             }
             fn reset_catalog_overrides(
                 &self,

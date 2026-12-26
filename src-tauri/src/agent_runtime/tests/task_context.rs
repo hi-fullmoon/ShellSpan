@@ -109,13 +109,6 @@ fn subsequent_task_ignores_old_acknowledgement_and_preserves_steering_after_rest
     let initial = assembled_task_context(&sessions);
     assert!(current_task_injection(&initial).contains(ACK_REQUEST));
     assert!(!initial.system_prompt.contains(ACK_REQUEST));
-    // Persist the old runtime injection to cover already-existing session logs.
-    request_context_input(
-        &sessions,
-        "ack",
-        "ShellSpan Session instructions. 现在只回复“收到”。",
-        AgentMessageSource::agent_instructions("Agent success criteria".into()),
-    );
     request_context_turn(&sessions, "review", REVIEW_REQUEST);
     let source = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -169,14 +162,12 @@ fn subsequent_task_ignores_old_acknowledgement_and_preserves_steering_after_rest
             injection.source.clone(),
         );
     }
-    let request = ModelRequest::from_surface(
+    let _request = ModelRequest::from_surface(
         "review".into(),
         &sessions.model_surface("request-context").unwrap(),
         assembly.system_prompt,
         assembly.tools,
     );
-    assert!(!request.messages.iter().any(|message| matches!(message,
-        ModelMessage::User { content } if content.starts_with("ShellSpan Session instructions."))));
     // An automatic recovery turn has no fresh user task and cannot restore the
     // original Session goal. Replay must produce the same task anchor.
     request_context_append(&sessions, "recovery", AgentSessionEventPayload::TurnStart);

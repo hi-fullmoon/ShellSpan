@@ -1371,12 +1371,31 @@ impl SubAgentManager {
         } else {
             Some(parent_entry.model()?)
         };
-        let provider = if let Some(model) = &parent_model {
-            let mut provider = provider_descriptor(&model.provider);
-            provider.route_revision = parent_entry.prepare_model()?.route.revision.into();
-            Some(provider)
+        let tiered_utility_model = if !without_model
+            && matches!(
+                role,
+                AgentSubagentRole::Explorer | AgentSubagentRole::Diagnostician
+            ) {
+            parent_entry.prepare_utility_model().ok()
         } else {
             None
+        };
+        let (child_model, provider) = if let Some(utility) = tiered_utility_model {
+            let mut descriptor = provider_descriptor(&utility.provider);
+            descriptor.route_revision = utility.route.revision.into();
+            (
+                Some(super::AgentModelSelection {
+                    provider: utility.provider,
+                    adapter: utility.adapter,
+                }),
+                Some(descriptor),
+            )
+        } else if let Some(model) = parent_model {
+            let mut descriptor = provider_descriptor(&model.provider);
+            descriptor.route_revision = parent_entry.prepare_model()?.route.revision.into();
+            (Some(model), Some(descriptor))
+        } else {
+            (None, None)
         };
         let metadata = AgentSubagentSession {
             descriptor_id: descriptor_id.clone(),
@@ -1433,12 +1452,12 @@ impl SubAgentManager {
                         budget,
                     },
                 )?;
-                let handle = Arc::new(match parent_model {
-                    Some(parent_model) => self.agents.attach(
+                let handle = Arc::new(match child_model {
+                    Some(child_model) => self.agents.attach(
                         self.sessions.clone(),
                         child_session_id.clone(),
-                        parent_model.provider.clone(),
-                        Arc::clone(&parent_model.adapter),
+                        child_model.provider.clone(),
+                        Arc::clone(&child_model.adapter),
                     )?,
                     #[cfg(all(
                         feature = "native-input-acceptance",

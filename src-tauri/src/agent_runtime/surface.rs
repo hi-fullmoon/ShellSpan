@@ -53,6 +53,7 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
     let mut replaced_through_seq = None;
     let mut replacement = None;
     let mut pending_summary = None;
+    let mut micro_replacements = std::collections::HashMap::<u64, String>::new();
 
     for (index, event) in events.iter().enumerate() {
         if let AgentSessionEventPayload::SessionRewound {
@@ -109,6 +110,11 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                     source: AgentMessageSource::runtime("Compaction summary".into()),
                 });
                 pending_summary = Some((*surface_generation, *through));
+            }
+            AgentSessionEventPayload::ContextMicroCompacted { replacements, .. } => {
+                for item in replacements {
+                    micro_replacements.insert(item.target_seq, item.content.clone());
+                }
             }
             AgentSessionEventPayload::CompactionEnd {
                 surface_generation,
@@ -179,6 +185,7 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                 .iter()
                 .enumerate()
                 .filter_map(|(index, event)| (mask[index] && event.seq > through).then_some(event)),
+            &micro_replacements,
             &mut messages,
         );
     } else {
@@ -187,6 +194,7 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                 .iter()
                 .enumerate()
                 .filter_map(|(index, event)| mask[index].then_some(event)),
+            &micro_replacements,
             &mut messages,
         );
     }
@@ -210,11 +218,24 @@ pub(crate) fn surface_messages_after(
     replaced_through_seq: u64,
 ) -> Vec<AgentSurfaceMessage> {
     let mask = super::active_event_mask(events);
+    let mut micro_replacements = std::collections::HashMap::<u64, String>::new();
+    for (index, event) in events.iter().enumerate() {
+        if !mask[index] {
+            continue;
+        }
+        if let AgentSessionEventPayload::ContextMicroCompacted { replacements, .. } = &event.payload
+        {
+            for item in replacements {
+                micro_replacements.insert(item.target_seq, item.content.clone());
+            }
+        }
+    }
     let mut messages = Vec::new();
     append_surface_events(
         events.iter().enumerate().filter_map(|(index, event)| {
             (mask[index] && event.seq > replaced_through_seq).then_some(event)
         }),
+        &micro_replacements,
         &mut messages,
     );
     messages
@@ -230,6 +251,7 @@ struct SurfaceToolCall<'a> {
 
 fn append_surface_events<'a>(
     events: impl Iterator<Item = &'a AgentSessionEvent>,
+    micro_replacements: &std::collections::HashMap<u64, String>,
     messages: &mut Vec<AgentSurfaceMessage>,
 ) {
     let mut synthetic_results = std::collections::HashMap::<SurfaceToolCall<'a>, usize>::new();
@@ -409,7 +431,9 @@ fn append_surface_events<'a>(
                     call_id: call_id.clone(),
                     name: name.clone(),
                     status: *status,
-                    content: if name == super::skills::SKILL_TOOL
+                    content: if let Some(compacted) = micro_replacements.get(&event.seq) {
+                        compacted.clone()
+                    } else if name == super::skills::SKILL_TOOL
                         && *status == AgentToolResultStatus::Completed
                     {
                         data.clone()

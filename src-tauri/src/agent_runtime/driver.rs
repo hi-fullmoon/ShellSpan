@@ -1166,9 +1166,9 @@ async fn apply_pre_step_hooks(
             .collect()
     };
     let has_pending_input = !pending.is_empty();
-    request
-        .messages
-        .extend(pending.into_iter().flat_map(|message| {
+    let pending_messages: Vec<ModelMessage> = pending
+        .into_iter()
+        .flat_map(|message| {
             let mut messages = Vec::with_capacity(2);
             if let Some(context) = message.terminal_context {
                 messages.push(ModelMessage::User {
@@ -1187,8 +1187,46 @@ async fn apply_pre_step_hooks(
                 });
             }
             messages
-        }));
-    let raw_budget = estimate_request_budget(sessions, &entry.session_id, model, &request)?;
+        })
+        .collect();
+    request.messages.extend(pending_messages.clone());
+    let mut raw_budget = estimate_request_budget(sessions, &entry.session_id, model, &request)?;
+    let has_read_tool_result = assembly
+        .tools
+        .iter()
+        .any(|tool| tool.name == super::tool_output::READ_TOOL_RESULT);
+    if raw_budget.estimated_input_tokens >= raw_budget.compaction_target_tokens
+        && tools
+            .maybe_micro_compact_surface(
+                &entry.session_id,
+                turn_id,
+                step_id,
+                raw_budget.clone(),
+                has_read_tool_result,
+            )
+            .await?
+    {
+        let refreshed_surface = sessions.model_surface(&entry.session_id)?;
+        let mut refreshed_request = ModelRequest::from_surface(
+            "pre-step-budget".into(),
+            &refreshed_surface,
+            assembly.system_prompt.clone(),
+            assembly.tools.clone(),
+        );
+        tools.apply_ephemeral_terminal_results(
+            &entry.session_id,
+            turn_id,
+            &mut refreshed_request,
+        )?;
+        refreshed_request
+            .messages
+            .extend(assembly.context.iter().map(|injection| ModelMessage::User {
+                content: injection.content.clone(),
+            }));
+        refreshed_request.messages.extend(pending_messages);
+        request = refreshed_request;
+        raw_budget = estimate_request_budget(sessions, &entry.session_id, model, &request)?;
+    }
     let budget = if raw_budget.requires_compaction() {
         compactions.record_budget(&entry.session_id, turn_id, step_id, &request, &raw_budget)?;
         let request = tools
@@ -1524,7 +1562,20 @@ fn scope_current_task_context(
     let task = sessions.read_events(&snapshot.header.session_id, |events| {
         super::prompt::current_task_context(&snapshot.header, events)
     })?;
-    super::prompt::set_current_task_context(assembly, &task);
+    let latest_visible = task.latest_message_id.as_deref().is_some_and(|latest_id| {
+        snapshot
+            .surface
+            .messages
+            .iter()
+            .any(|message| match message {
+                super::AgentSurfaceMessage::User { message_id, .. }
+                | super::AgentSurfaceMessage::UserImages { message_id, .. } => {
+                    message_id == latest_id
+                }
+                _ => false,
+            })
+    });
+    super::prompt::set_current_task_context_with_visibility(assembly, &task, latest_visible);
     Ok(())
 }
 
