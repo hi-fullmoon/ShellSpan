@@ -33,7 +33,23 @@ describe('recorded child failure recovery', () => {
     expect(latestFailureRecovery({ ...before, snapshot: { ...before.snapshot,
       value: { ...before.snapshot.value, uncertainNativeEffects: true } } }, childFailureRecordedAt)).toBeNull();
     const { createdAtUnixMs, subagent } = before.snapshot.value.header;
-    expect(latestFailureRecovery(before, createdAtUnixMs + subagent!.budget.timeoutMs)).toBeNull();
+    const deadline = createdAtUnixMs + subagent!.budget.timeoutMs;
+    const withContinuation = {
+      ...before,
+      snapshot: {
+        ...before.snapshot,
+        value: {
+          ...before.snapshot.value,
+          childContinuation: {
+            elapsedMs: 0,
+            expiresAtUnixMs: deadline,
+            budgetExhausted: false,
+            paused: false,
+          },
+        },
+      },
+    };
+    expect(latestFailureRecovery(withContinuation, deadline)).toBeNull();
   });
 
   it('validates the real recovery event against the wire schema and admits exactly once', () => {

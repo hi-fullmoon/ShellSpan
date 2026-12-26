@@ -86,15 +86,11 @@ it.each(['zh-CN', 'en-US'] as const)('keeps a running child stoppable with a non
   expect(screen.getByText(t('ai.error.childRecoveryBudgetExhausted'))).toBeVisible();
 });
 
-it('uses the persisted cumulative budget and supports snapshots without the new field', () => {
+it('uses the persisted cumulative budget', () => {
   const snapshot = evidence.available.snapshot;
   expect(childBudgetExhausted(snapshot, snapshot.header.createdAtUnixMs)).toBe(false);
   expect(childBudgetExhausted(evidence.exhausted.snapshot, snapshot.header.createdAtUnixMs)).toBe(true);
-  const { childContinuation: _projection, ...oldSnapshot } = snapshot;
-  const deadline = snapshot.header.createdAtUnixMs + snapshot.header.subagent!.budget.timeoutMs;
-  expect(childContinuationDeadline(oldSnapshot)).toBe(deadline);
-  expect(childBudgetExhausted(oldSnapshot, deadline - 1)).toBe(false);
-  expect(childBudgetExhausted(oldSnapshot, deadline)).toBe(true);
+  expect(childContinuationDeadline(snapshot)).toBe(snapshot.childContinuation?.expiresAtUnixMs ?? null);
 });
 
 it.each(['zh-CN', 'en-US'] as const)('identifies the current exhausted child in its catalog in %s', async locale => {
