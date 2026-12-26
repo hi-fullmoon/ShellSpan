@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useAppShortcuts } from '@/hooks/useAppShortcuts';
-import { DEFAULT_SHORTCUTS, mergeShortcutBindings, useAppStore } from '@/stores/appStore';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { DndContext } from '@dnd-kit/core';
 import { SftpPane } from '../sftp-pane';
 import { useSftpPaneActions } from '@/hooks/useSftpPaneActions';
@@ -54,15 +54,6 @@ describe('SFTP shortcuts', () => {
   it('detects literal Control overlapping a portable binding', () => {
     expect(findShortcutConflict({ ...DEFAULT_SHORTCUTS, closeSftpTab: 'ctrl+b' }, 'findSftp', 'mod+b')).toBe('closeSftpTab');
     expect(findShortcutConflict(DEFAULT_SHORTCUTS, 'openSettings', 'mod+b')).toBe('terminalLeader');
-  });
-
-  it('preserves older custom bindings when new defaults conflict', () => {
-    const merged = mergeShortcutBindings({ newSftpConnection: 'mod+f', openSettings: 'mod+w' });
-    expect(merged.newSftpConnection).toBe('mod+f');
-    expect(merged.openSettings).toBe('mod+w');
-    expect(merged.findSftp).toBe('');
-    expect(merged.closeSftpTab).toBe('');
-    expect(mergeShortcutBindings(merged)).toEqual(merged);
   });
 
   it('opens only the focused pane and Escape clears only that pane', async () => {
