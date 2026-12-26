@@ -61,6 +61,7 @@ import {
 } from '@/lib/ai/conversation-export';
 import { invokeActiveMemoryCounts, invokeExportLogFile, invokeRevealPath, isTauriRuntime } from '@/lib/ipc/tauri';
 import { AGENT_MEMORY_UPDATED_EVENT } from './ai-memory-tool-card';
+import { AiSessionMemoryDialog } from './ai-session-memory-dialog';
 import type { ActiveMemoryCounts } from '@/types/agent-memory';
 import { getPlatform } from '@/lib/platform';
 import { AiSessionHeader, type AiSessionHeaderSubagentNav } from './ai-session-header';
@@ -1256,10 +1257,20 @@ export function AiWorkspaceRoot({
   const memoryTargetProfileId = view?.snapshot.value.header.target?.kind === 'remote'
     ? (view.snapshot.value.header.target.profileId ?? null)
     : null;
+  const memoryTargetHostLabel = useMemo(() => {
+    const target = view?.snapshot.value.header.target;
+    if (target?.kind !== 'remote') return null;
+    if (target.username && target.host) {
+      return target.port ? `${target.username}@${target.host}:${target.port}` : `${target.username}@${target.host}`;
+    }
+    return target.host ?? target.label ?? null;
+  }, [view?.snapshot.value.header.target]);
   const [memoryCounts, setMemoryCounts] = useState<ActiveMemoryCounts | null>(null);
+  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
   useEffect(() => {
     if (!isTauriRuntime() || subagent) {
       setMemoryCounts(null);
+      setMemoryDialogOpen(false);
       return;
     }
     let cancelled = false;
@@ -1280,6 +1291,12 @@ export function AiWorkspaceRoot({
     };
   }, [memoryTargetProfileId, subagent]);
 
+  const memoryDialogInitialTab = memoryTargetProfileId && (
+    (memoryCounts?.hostCount ?? 0) > 0 || (memoryCounts?.userCount ?? 0) === 0
+  )
+    ? 'host'
+    : 'user';
+
   const memoryBadge = useMemo(() => {
     if (!memoryCounts) return null;
     const total = memoryCounts.hostCount + memoryCounts.userCount;
@@ -1299,9 +1316,19 @@ export function AiWorkspaceRoot({
             <Badge
               variant="secondary"
               size="sm"
-              tabIndex={0}
+              render={(
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={memoryDialogOpen}
+                  onClick={() => setMemoryDialogOpen(true)}
+                />
+              )}
               data-slot="ai-session-memory-badge"
-              className={cn('shrink-0 cursor-default', BADGE_TONES.neutral)}
+              className={cn(
+                'shrink-0 cursor-pointer hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                BADGE_TONES.neutral,
+              )}
             >
               {t('ai.workspace.memoryBadge.label', { count: total })}
             </Badge>
@@ -1310,7 +1337,7 @@ export function AiWorkspaceRoot({
         <TooltipContent>{tooltip}</TooltipContent>
       </Tooltip>
     );
-  }, [memoryCounts, t]);
+  }, [memoryCounts, memoryDialogOpen, t]);
 
   return (
     <section
@@ -1764,6 +1791,15 @@ export function AiWorkspaceRoot({
       </div>
       </Activity>
       </SurfaceVisibilityProvider>
+      {isTauriRuntime() && !subagent && (
+        <AiSessionMemoryDialog
+          open={memoryDialogOpen}
+          onOpenChange={setMemoryDialogOpen}
+          profileId={memoryTargetProfileId}
+          hostLabel={memoryTargetHostLabel}
+          initialTab={memoryDialogInitialTab}
+        />
+      )}
     </section>
   );
 }
