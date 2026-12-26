@@ -113,7 +113,7 @@ const initialization=await run([...initializationArguments,...(fixture?['--nativ
 password=undefined;
 assert.equal(initialization,0,`Actual app initialization failed; ${destination}`);
 const database=new DatabaseSync(resolve(destination,'data/main.db'));
-assert.equal(database.prepare('SELECT MAX(version) AS version FROM schema_version').get().version,1);
+assert.ok(database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='preferences'").get());
 database.prepare('INSERT INTO preferences(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('llm.routes.v1',readFileSync(resolve(destination,'model-routes.json'),'utf8'));
 database.close();
 const code=await run(arguments_,'native');

@@ -120,11 +120,6 @@ impl StorageLayout {
         self.root.join("sandboxes")
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn legacy_windows_sandboxes_dir(&self) -> PathBuf {
-        self.root.join("windows-agent-workspaces")
-    }
-
     pub(crate) fn tmp_dir(&self) -> PathBuf {
         self.root.join("tmp")
     }
@@ -230,10 +225,6 @@ mod tests {
         assert_eq!(layout.editors_cache_dir(), root.join("cache/editors"));
         assert_eq!(layout.open_cache_dir(), root.join("cache/open"));
         assert_eq!(layout.sandboxes_dir(), root.join("sandboxes"));
-        assert_eq!(
-            layout.legacy_windows_sandboxes_dir(),
-            root.join("windows-agent-workspaces")
-        );
         assert_eq!(layout.tmp_agent_dir(), root.join("tmp/agent"));
         assert_eq!(layout.tmp_terminal_dir(), root.join("tmp/terminal"));
         assert_eq!(layout.skills_dir(), root.join("skills"));

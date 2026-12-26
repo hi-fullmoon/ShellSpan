@@ -249,10 +249,9 @@ pub(crate) fn ai_get_catalog_defaults(
 
 #[tauri::command]
 pub(crate) fn ai_apply_catalog_override_draft(
-    database: tauri::State<'_, crate::db::Database>,
     draft: crate::llm::catalog::CatalogOverrideApplyInput,
 ) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
-    crate::llm::catalog::apply_runtime_override_input(database.inner(), draft)
+    crate::llm::catalog::apply_runtime_override_input(draft)
 }
 
 #[tauri::command]

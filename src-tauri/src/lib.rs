@@ -432,17 +432,6 @@ pub fn run() {
                     .build(),
             )?;
             let database = db::Database::open(&layout.main_db_path())?;
-            {
-                let usage_db = database.clone();
-                let sessions_dir = layout.agent_sessions_dir();
-                tauri::async_runtime::spawn_blocking(move || {
-                    if let Err(error) =
-                        llm_usage::backfill_from_agent_sessions(&usage_db, &sessions_dir)
-                    {
-                        log::warn!("failed to backfill llm usage history: {error}");
-                    }
-                });
-            }
             #[cfg(all(feature = "native-input-acceptance", debug_assertions, target_os = "macos", target_arch = "aarch64"))]
             if agent_runtime::mac_sandbox_preview_active()
                 && !database.load_preferences()?.iter().any(|(key, _)| key == "ai.agentPermissionMode")
@@ -471,7 +460,7 @@ pub fn run() {
             });
             app.manage(petdex);
             app.manage(credentials.clone());
-            llm::catalog::hydrate_runtime_overrides(Some(&layout), &database);
+            llm::catalog::hydrate_runtime_overrides(Some(&layout));
             let routes = llm::routes::RouteStore::open(database.clone(), credentials.clone())
                 .map_err(std::io::Error::other)?;
             app.manage(llm::runtime::LlmRuntime { routes });

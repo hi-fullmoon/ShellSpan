@@ -7,7 +7,7 @@ pub(crate) fn test_db() -> Database {
     let db = Database {
         conn: Arc::new(Mutex::new(conn)),
     };
-    db.initialize_or_validate_schema().unwrap();
+    db.initialize_schema().unwrap();
     db
 }
 
@@ -28,15 +28,9 @@ fn test_profile(id: &str, name: &str) -> ProfileRow {
 }
 
 #[test]
-fn initializes_empty_database_to_current_version() {
+fn initializes_empty_database_with_expected_tables() {
     let db = test_db();
     let conn = db.conn.lock().unwrap();
-    let version: i32 = conn
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
     let tables = conn
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         .unwrap()
@@ -63,7 +57,6 @@ fn initializes_empty_database_to_current_version() {
             "profile_sudo_policy",
             "profiles",
             "recent_profiles",
-            "schema_version",
             "sftp_bookmarks",
             "sftp_remote_orphans",
             "sftp_workspace",
@@ -111,55 +104,17 @@ fn initializes_empty_database_to_current_version() {
 }
 
 #[test]
-fn terminal_schema_upgrade_preserves_profile_relations_and_triggers() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-    for sql in [
-        SCHEMA_VERSION_TABLE,
-        SCHEMA_INITIAL,
-        "INSERT INTO schema_version(version) VALUES (1);",
-        SCHEMA_PROFILE_SUDO_POLICY,
-        SCHEMA_RESTRICTED_SUDO_RUNNER,
-        SCHEMA_REMOTE_SANDBOX,
-        SCHEMA_SANDBOX_HISTORY,
-    ] {
-        conn.execute_batch(sql).unwrap();
-    }
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
+fn profile_identity_change_triggers_revoke_sudo_and_revise_sandbox() {
+    let db = test_db();
     let mut profile = test_profile("existing", "Existing connection");
     db.insert_profile(&profile).unwrap();
     db.touch_recent_profile(&profile.id).unwrap();
     db.with_connection(|conn| {
         conn.execute_batch(
-            "INSERT INTO profile_sudo_policy VALUES ('existing','sudo-v5','[]',NULL);
-             UPDATE profile_sandbox SET revision='sandbox-v5',was_configured=1 WHERE profile_id='existing';
-             INSERT OR IGNORE INTO profile_sandbox VALUES ('existing','sandbox-v5','null',1);",
-        ).map_err(|error| error.to_string())
-    }).unwrap();
-    db.initialize_or_validate_schema().unwrap();
-    assert_eq!(db.list_recent_profiles().unwrap(), [profile.id.clone()]);
-    db.with_connection(|conn| {
-        let foreign_keys: bool = conn
-            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
-            .unwrap();
-        assert!(foreign_keys);
-        assert_eq!(
-            conn.query_row("SELECT revision FROM profile_sudo_policy", [], |row| row
-                .get::<_, String>(
-                0
-            ))
-            .unwrap(),
-            "sudo-v5"
-        );
-        assert_eq!(
-            conn.query_row("SELECT revision FROM profile_sandbox", [], |row| row
-                .get::<_, String>(0))
-                .unwrap(),
-            "sandbox-v5"
-        );
-        Ok(())
+            "INSERT INTO profile_sudo_policy VALUES ('existing','sudo-rev','[]',NULL);
+             INSERT INTO profile_sandbox VALUES ('existing','sandbox-rev','null',1);",
+        )
+        .map_err(|error| error.to_string())
     })
     .unwrap();
     profile.auth_method = ProfileAuthMethod::Agent;
@@ -181,131 +136,13 @@ fn terminal_schema_upgrade_preserves_profile_relations_and_triggers() {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_ne!(revision, "sandbox-v5");
+        assert_ne!(revision, "sandbox-rev");
         assert!(configured);
         Ok(())
     })
     .unwrap();
     db.delete_profile(&profile.id).unwrap();
     assert!(db.list_recent_profiles().unwrap().is_empty());
-}
-
-#[test]
-fn migrates_existing_profiles_with_no_implicit_sudo_operations() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA_VERSION_TABLE).unwrap();
-    conn.execute_batch(SCHEMA_INITIAL).unwrap();
-    conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-        .unwrap();
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
-    db.insert_profile(&test_profile("existing", "Existing SSH profile"))
-        .unwrap();
-
-    db.initialize_or_validate_schema().unwrap();
-
-    assert_eq!(
-        db.get_profile("existing").unwrap().unwrap().name,
-        "Existing SSH profile"
-    );
-    let policy = db.profile_sudo_policy("existing").unwrap();
-    assert!(policy.operations.is_empty());
-    assert!(policy.revision.is_none());
-}
-
-#[test]
-fn migrates_v4_removed_sandbox_without_marking_identity_only_profiles() {
-    let conn = Connection::open_in_memory().unwrap();
-    for schema in [
-        SCHEMA_VERSION_TABLE,
-        SCHEMA_INITIAL,
-        "INSERT INTO schema_version (version) VALUES (1)",
-        SCHEMA_PROFILE_SUDO_POLICY,
-        SCHEMA_RESTRICTED_SUDO_RUNNER,
-        SCHEMA_REMOTE_SANDBOX,
-    ] {
-        conn.execute_batch(schema).unwrap();
-    }
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
-    let mut ordinary = test_profile("ordinary", "Ordinary SSH");
-    let removed = test_profile("removed", "Removed sandbox");
-    db.insert_profile(&ordinary).unwrap();
-    db.insert_profile(&removed).unwrap();
-    ordinary.port = 2222;
-    db.update_profile(&ordinary.id, &ordinary).unwrap();
-    db.with_connection(|conn| {
-        conn.execute(
-            "INSERT INTO profile_sandbox VALUES (?1, ?2, 'null')",
-            params![removed.id, uuid::Uuid::new_v4().to_string()],
-        )
-        .map_err(|error| error.to_string())?;
-        Ok(())
-    })
-    .unwrap();
-
-    db.initialize_or_validate_schema().unwrap();
-
-    assert!(!db.profile_sandbox(&ordinary.id).unwrap().was_configured);
-    let state = db.profile_sandbox(&removed.id).unwrap();
-    assert!(state.policy.is_none());
-    assert!(state.was_configured);
-}
-
-#[test]
-fn migrates_version_two_sudo_lists_as_pending_without_dropping_ssh_configuration() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA_VERSION_TABLE).unwrap();
-    conn.execute_batch(SCHEMA_INITIAL).unwrap();
-    conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-        .unwrap();
-    conn.execute_batch(SCHEMA_PROFILE_SUDO_POLICY).unwrap();
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
-    let mut profile = test_profile("legacy-policy", "Managed before upgrade");
-    profile.jump_host_config = Some(
-        r#"{"host":"bastion.example","port":2222,"username":"jumper","authMethod":"key","keychainKeyId":"jump-key"}"#
-            .into(),
-    );
-    db.insert_profile(&profile).unwrap();
-    let mut standalone = test_profile("ordinary", "Ordinary SSH");
-    standalone.host = "ordinary.example".into();
-    db.insert_profile(&standalone).unwrap();
-    db.with_connection(|conn| {
-        conn.execute(
-            "INSERT INTO profile_sudo_policy (profile_id, revision, operations_json) VALUES (?1, ?2, ?3)",
-            params![
-                profile.id,
-                "legacy-revision",
-                r#"[{"id":"check-service","label":"Check service","command":"/usr/sbin/nginx -t"}]"#,
-            ],
-        ).map(|_| ()).map_err(|error| error.to_string())
-    }).unwrap();
-
-    db.initialize_or_validate_schema().unwrap();
-
-    let loaded = db.profile_sudo_policy(&profile.id).unwrap();
-    assert_eq!(loaded.revision.as_deref(), Some("legacy-revision"));
-    assert_eq!(loaded.operations[0].command, "/usr/sbin/nginx -t");
-    assert!(loaded.runner.is_none());
-    assert_eq!(loaded.jump_host_config, profile.jump_host_config);
-    assert!(serde_json::to_value(loaded)
-        .unwrap()
-        .get("jumpHostConfig")
-        .is_none());
-    assert!(db
-        .is_managed_sudo_account(&profile.host, profile.port, &profile.username)
-        .unwrap());
-    assert!(!db
-        .is_managed_sudo_account(&standalone.host, standalone.port, &standalone.username)
-        .unwrap());
-    assert_eq!(
-        db.get_profile(&standalone.id).unwrap().unwrap().name,
-        standalone.name
-    );
 }
 
 #[test]
@@ -516,14 +353,6 @@ fn repeated_open_is_idempotent() {
         reopened.load_preferences().unwrap(),
         vec![("theme".into(), "dark".into())]
     );
-    let conn = reopened.conn.lock().unwrap();
-    assert_eq!(
-        conn.query_row("SELECT COUNT(*) FROM schema_version", [], |row| {
-            row.get::<_, i32>(0)
-        })
-        .unwrap(),
-        CURRENT_SCHEMA_VERSION
-    );
 }
 
 #[test]
@@ -534,7 +363,7 @@ fn failed_initialization_rolls_back_and_can_be_retried() {
     let db = Database {
         conn: Arc::new(Mutex::new(conn)),
     };
-    assert!(db.initialize_or_validate_schema().is_err());
+    assert!(db.initialize_schema().is_err());
     {
         let conn = db.conn.lock().unwrap();
         assert_eq!(
@@ -548,74 +377,8 @@ fn failed_initialization_rolls_back_and_can_be_retried() {
         );
         conn.execute_batch("DROP VIEW profiles;").unwrap();
     }
-    db.initialize_or_validate_schema().unwrap();
+    db.initialize_schema().unwrap();
     assert!(db.list_profiles().unwrap().is_empty());
-}
-
-#[test]
-fn rejects_higher_database_schema_without_modifying_it() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("CREATE TABLE schema_version (version INTEGER PRIMARY KEY);")
-        .unwrap();
-    conn.execute(
-        "INSERT INTO schema_version (version) VALUES (?1)",
-        [CURRENT_SCHEMA_VERSION + 1],
-    )
-    .unwrap();
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
-
-    let error = db.initialize_or_validate_schema().unwrap_err();
-
-    assert_eq!(
-            error,
-            format!(
-                "unsupported database schema version {}; latest supported version is {CURRENT_SCHEMA_VERSION}", CURRENT_SCHEMA_VERSION + 1
-            )
-        );
-    let conn = db.conn.lock().unwrap();
-    let workspace_table_count: i32 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='terminal_workspace'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(workspace_table_count, 0);
-}
-
-#[test]
-fn rejects_invalid_database_version() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_version (
-                version INTEGER PRIMARY KEY,
-                applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-             );
-             INSERT INTO schema_version (version) VALUES (0);",
-    )
-    .unwrap();
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
-
-    let error = db.initialize_or_validate_schema().unwrap_err();
-
-    assert_eq!(
-        error,
-        format!("invalid database schema version: expected version {CURRENT_SCHEMA_VERSION}")
-    );
-    let conn = db.conn.lock().unwrap();
-    assert_eq!(
-        conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='profiles'",
-            [],
-            |row| row.get::<_, i32>(0),
-        )
-        .unwrap(),
-        0
-    );
 }
 
 #[test]
@@ -1046,38 +809,6 @@ fn key_reference_cleanup_includes_jump_hosts() {
 }
 
 #[test]
-fn migrates_v6_database_to_v7_with_sftp_remote_orphans_table() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-    conn.execute_batch(SCHEMA_VERSION_TABLE).unwrap();
-    conn.execute_batch(SCHEMA_INITIAL).unwrap();
-    conn.execute_batch("INSERT INTO schema_version (version) VALUES (1);")
-        .unwrap();
-    conn.execute_batch(SCHEMA_PROFILE_SUDO_POLICY).unwrap();
-    conn.execute_batch(SCHEMA_RESTRICTED_SUDO_RUNNER).unwrap();
-    conn.execute_batch(SCHEMA_REMOTE_SANDBOX).unwrap();
-    conn.execute_batch(SCHEMA_SANDBOX_HISTORY).unwrap();
-    let mut conn = conn;
-    upgrade_terminal_capabilities(&mut conn).unwrap();
-
-    let db = Database {
-        conn: Arc::new(Mutex::new(conn)),
-    };
-    db.initialize_or_validate_schema().unwrap();
-
-    let version: i32 = db
-        .conn
-        .lock()
-        .unwrap()
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert!(!db.has_sftp_remote_orphans("example.com:22:alice").unwrap());
-}
-
-#[test]
 fn sftp_remote_orphan_journal_records_evicts_and_retires_entries() {
     let db = test_db();
     let host = "example.com:22:alice";
@@ -1159,7 +890,7 @@ fn sftp_remote_orphan_journal_records_evicts_and_retires_entries() {
 }
 
 #[test]
-fn stores_and_reads_auto_auth_method_profile_and_migrates_v7_to_v8() {
+fn stores_and_reads_auto_auth_method_profile() {
     let db = test_db();
     let mut profile = test_profile("p-auto", "Auto");
     profile.auth_method = ProfileAuthMethod::Auto;

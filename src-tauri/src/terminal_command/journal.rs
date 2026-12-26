@@ -204,12 +204,10 @@ impl SubmissionJournal {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(db_error)?;
-        if new_namespace && version != 0
-            || !new_namespace && version != 1 && version != SCHEMA_VERSION
-        {
+        if new_namespace && version != 0 || !new_namespace && version != SCHEMA_VERSION {
             return Err(invalid());
         }
-        if !new_namespace && !initialized && version != 1 {
+        if !new_namespace && !initialized {
             return Err(unavailable());
         }
         if new_namespace {
@@ -234,7 +232,6 @@ impl SubmissionJournal {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(io_error)?;
         }
         validate_schema(&connection)?;
-        // Validate recovered rows before upgrading a recognized v1 database.
         // Never CREATE missing tables in an existing namespace.
         let recovered = {
             let mut statement = connection
@@ -263,14 +260,6 @@ impl SubmissionJournal {
             }
             recovered
         };
-        if version == 1 {
-            if !initialized {
-                write_initialization_marker(&data_dir)?;
-            }
-            connection
-                .pragma_update(None, "user_version", SCHEMA_VERSION)
-                .map_err(db_error)?;
-        }
         if !new_namespace {
             let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
         }

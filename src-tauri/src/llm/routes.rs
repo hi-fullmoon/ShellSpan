@@ -623,7 +623,7 @@ impl RouteStore {
     pub fn reset_catalog_overrides(&self) -> Result<catalog::CatalogDefaultsSnapshot, String> {
         let empty = catalog::CatalogOverridesDocument::default();
         self.reconcile_inherited_routes_against_catalog(&empty)?;
-        catalog::reset_runtime_overrides(&self.database)
+        catalog::reset_runtime_overrides()
     }
 
     /// Reloads `~/.shellspan/models.json`, reconciling inherited routes if any

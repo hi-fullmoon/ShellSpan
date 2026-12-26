@@ -18,12 +18,7 @@ const PREFERENCE_KEYS: &[&str] = &[
     "shellspan.agentWorkspace.sidebarWidth",
     "shellspan.agentWorkspace.fileExplorerWidth",
     "shellspan.agentWorkspace.activeLane",
-    "shellspan.focus.split",
-    "shellspan.focus.sidebarOpen",
-    "shellspan.focus.sidebarWidth",
-    "shellspan.focus.fileExplorerWidth",
-    "shellspan.focus.activeLane",
-    "shellspan.workbenchWorkspace.v1",
+    "shellspan.agentWorkspace.conversationSessionId",
     "shellspan.workbenchWorkspace.v2",
     "shellspan.connections.sort",
     "shellspan.connections.viewMode",
@@ -46,7 +41,7 @@ const MAX_PREFERENCE_VALUE_BYTES: usize = 1024;
 const MAX_WORKSPACE_PROJECTS_PREFERENCE_BYTES: usize = 16 * 1024;
 
 fn max_preference_bytes(key: &str) -> usize {
-    if key == "shellspan.workbenchWorkspace.v2" || key == "shellspan.workbenchWorkspace.v1" {
+    if key == "shellspan.workbenchWorkspace.v2" {
         MAX_WORKSPACE_PROJECTS_PREFERENCE_BYTES
     } else {
         MAX_PREFERENCE_VALUE_BYTES
@@ -478,7 +473,10 @@ mod tests {
                 ("shellspan.agentWorkspace.sidebarOpen".into(), "true".into()),
                 ("shellspan.agentWorkspace.sidebarWidth".into(), "260".into()),
                 ("shellspan.agentWorkspace.activeLane".into(), "project".into()),
-                ("shellspan.focus.split".into(), "0.55".into()),
+                (
+                    "shellspan.agentWorkspace.conversationSessionId".into(),
+                    "agent-workspace-project-1".into(),
+                ),
                 (
                     "shellspan.workbenchWorkspace.v2".into(),
                     r#"{"selectedRoot":"/repo/demo","projects":[{"path":"/repo/demo","pinned":true,"collapsed":false,"addedAt":1}],"hiddenAutoRoots":[],"viewMode":"grouped","sortBy":"recent"}"#.into(),
@@ -496,7 +494,10 @@ mod tests {
             "shellspan.agentWorkspace.activeLane".into(),
             "project".into()
         )));
-        assert!(prefs.contains(&("shellspan.focus.split".into(), "0.55".into())));
+        assert!(prefs.contains(&(
+            "shellspan.agentWorkspace.conversationSessionId".into(),
+            "agent-workspace-project-1".into()
+        )));
         assert!(prefs
             .iter()
             .any(|(k, v)| k == "shellspan.workbenchWorkspace.v2" && v.contains("/repo/demo")));

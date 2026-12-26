@@ -168,37 +168,34 @@
         let _test_guard = catalog::RUNTIME_OVERRIDES_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        struct OverrideCleanupGuard(Database);
+        struct OverrideCleanupGuard;
         impl Drop for OverrideCleanupGuard {
             fn drop(&mut self) {
-                let _ = catalog::reset_runtime_overrides(&self.0);
+                let _ = catalog::reset_runtime_overrides();
             }
         }
 
         let dir = tempfile::tempdir().unwrap();
         let layout = crate::storage_layout::StorageLayout::new(dir.path());
         let db = Database::open(&dir.path().join("db.sqlite")).unwrap();
-        catalog::hydrate_runtime_overrides(Some(&layout), &db);
-        let _cleanup = OverrideCleanupGuard(db.clone());
+        catalog::hydrate_runtime_overrides(Some(&layout));
+        let _cleanup = OverrideCleanupGuard;
         let credentials = CredentialManager::in_memory_for_tests();
         let store = RouteStore::open(db.clone(), credentials.clone()).unwrap();
 
-        let applied = catalog::apply_runtime_override_input(
-            &db,
-            catalog::CatalogOverrideApplyInput {
-                profile: "volcengine".into(),
-                default_model: Some("doubao-seed-override-test".into()),
-                models: vec![catalog::CatalogOverrideModelInput {
-                    id: "doubao-seed-override-test".into(),
-                    display_name: Some("Doubao Override Test".into()),
-                    context_window: Some(262_144),
-                    max_output_tokens: Some(32_768),
-                    request_output_tokens: None,
-                    tool_calling: Some(catalog::Support::Supported),
-                    image_input: Some(catalog::Support::Supported),
-                }],
-            },
-        )
+        let applied = catalog::apply_runtime_override_input(catalog::CatalogOverrideApplyInput {
+            profile: "volcengine".into(),
+            default_model: Some("doubao-seed-override-test".into()),
+            models: vec![catalog::CatalogOverrideModelInput {
+                id: "doubao-seed-override-test".into(),
+                display_name: Some("Doubao Override Test".into()),
+                context_window: Some(262_144),
+                max_output_tokens: Some(32_768),
+                request_output_tokens: None,
+                tool_calling: Some(catalog::Support::Supported),
+                image_input: Some(catalog::Support::Supported),
+            }],
+        })
         .expect("apply runtime override");
         assert!(applied.has_overrides);
         assert_eq!(
@@ -283,7 +280,7 @@
         assert!(after.utility_selection.is_none());
 
         // Simulating app restart: RouteStore::open must validate cleanly with empty overrides.
-        catalog::hydrate_runtime_overrides(Some(&layout), &db);
+        catalog::hydrate_runtime_overrides(Some(&layout));
         let reopened = RouteStore::open(db, credentials).expect("reopen after reset must succeed");
         assert_eq!(
             reopened

@@ -743,51 +743,40 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
 }
 
 #[test]
-fn models_config_file_migrates_legacy_db_syncs_schema_and_fails_safe_on_bad_json() {
+fn models_config_file_syncs_schema_and_fails_safe_on_bad_json() {
     let _guard = RUNTIME_OVERRIDES_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let layout = crate::storage_layout::StorageLayout::new(dir.path());
-    let db = crate::db::Database::open(&dir.path().join("db.sqlite")).unwrap();
 
-    // Seed legacy SQLite override document before hydrating with StorageLayout.
-    // Use a test-only model ID so parallel catalog resolution tests never observe mutated bundled models.
-    let legacy = apply_override_input_to_doc(
-        &CatalogOverridesDocument::default(),
-        CatalogOverrideApplyInput {
-            profile: "minimax".into(),
-            default_model: None,
-            models: vec![CatalogOverrideModelInput {
-                id: "MiniMax-M4-Migration-Test".into(),
-                display_name: None,
-                context_window: Some(1_048_576),
-                max_output_tokens: Some(131_072),
-                request_output_tokens: None,
-                tool_calling: None,
-                image_input: None,
-            }],
-        },
-    )
-    .unwrap();
-    db.save_preferences(&[(
-        CATALOG_OVERRIDES_KEY.into(),
-        serde_json::to_string(&legacy).unwrap(),
-    )])
-    .unwrap();
-
-    hydrate_runtime_overrides(Some(&layout), &db);
+    hydrate_runtime_overrides(Some(&layout));
     assert!(layout.models_schema_path().exists());
+
+    // Apply a test-only model ID so parallel catalog resolution tests never observe mutated bundled models.
+    let applied = apply_runtime_override_input(CatalogOverrideApplyInput {
+        profile: "minimax".into(),
+        default_model: None,
+        models: vec![CatalogOverrideModelInput {
+            id: "MiniMax-M4-Config-Test".into(),
+            display_name: None,
+            context_window: Some(1_048_576),
+            max_output_tokens: Some(131_072),
+            request_output_tokens: None,
+            tool_calling: None,
+            image_input: None,
+        }],
+    })
+    .unwrap();
     assert!(layout.models_config_path().exists());
-    let migrated_raw = std::fs::read_to_string(layout.models_config_path()).unwrap();
-    assert!(migrated_raw.contains("\"$schema\": \"./cache/models.schema.json\""));
-    assert!(migrated_raw.contains("1048576"));
+    let saved_raw = std::fs::read_to_string(layout.models_config_path()).unwrap();
+    assert!(saved_raw.contains("\"$schema\": \"./cache/models.schema.json\""));
+    assert!(saved_raw.contains("1048576"));
     // Sparse file should NOT embed protocol compat boilerplate.
-    assert!(!migrated_raw.contains("reasoningEncoding"));
-    let snap = catalog_defaults_snapshot();
-    assert!(snap.has_overrides);
-    assert_eq!(snap.override_model_count, 1);
-    assert!(snap.load_error.is_none());
+    assert!(!saved_raw.contains("reasoningEncoding"));
+    assert!(applied.has_overrides);
+    assert_eq!(applied.override_model_count, 1);
+    assert!(applied.load_error.is_none());
 
     // Writing invalid JSON on disk should preserve previous active overrides on reload and report error.
     std::fs::write(layout.models_config_path(), "{ invalid json").unwrap();
@@ -797,12 +786,12 @@ fn models_config_file_migrates_legacy_db_syncs_schema_and_fails_safe_on_bad_json
     assert!(err_snap.has_overrides);
 
     // Resetting restores empty valid config file and clears error.
-    let reset = reset_runtime_overrides(&db).unwrap();
+    let reset = reset_runtime_overrides().unwrap();
     assert!(!reset.has_overrides);
     assert!(reset.load_error.is_none());
     let reset_raw = std::fs::read_to_string(layout.models_config_path()).unwrap();
     assert!(reset_raw.contains("\"presets\": {}"));
-    hydrate_runtime_overrides(None, &db);
+    hydrate_runtime_overrides(None);
 }
 
 #[test]

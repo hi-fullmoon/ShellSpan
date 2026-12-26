@@ -2,7 +2,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CURRENT_SCHEMA_VERSION: i32 = 12;
 const MAX_SFTP_ORPHANS_PER_HOST: i64 = 200;
 const MAX_SFTP_ORPHANS_GLOBAL: i64 = 1000;
 pub(crate) const DATABASE_FILE_NAME: &str = "main.db";
@@ -42,202 +41,11 @@ fn validate_terminal_workspace(workspace_json: &str) -> Result<(), String> {
     Ok(())
 }
 
-const SCHEMA_VERSION_TABLE: &str = "
-CREATE TABLE schema_version (
-    version INTEGER PRIMARY KEY,
-    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-";
+const MAX_SESSION_DIGESTS_PER_PROFILE: i64 = 200;
+const MAX_SESSION_DIGESTS_GLOBAL: i64 = 1000;
 
-const SCHEMA_INITIAL: &str = "
-CREATE TABLE profiles (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL DEFAULT 22,
-    username TEXT NOT NULL,
-    auth_method TEXT NOT NULL CHECK(auth_method IN ('password', 'key')),
-    keychain_key_id TEXT,
-    jump_host_config TEXT,
-    organization_json TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE preferences (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
-CREATE TABLE recent_profiles (
-    profile_id TEXT NOT NULL,
-    sort_order INTEGER NOT NULL,
-    PRIMARY KEY (profile_id),
-    FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE
-);
-
-CREATE TABLE sftp_bookmarks (
-    id TEXT PRIMARY KEY,
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL DEFAULT 22,
-    username TEXT NOT NULL,
-    path TEXT NOT NULL,
-    side TEXT NOT NULL CHECK(side IN ('local', 'remote')),
-    label TEXT,
-    created_at INTEGER NOT NULL
-);
-
-CREATE TABLE terminal_workspace (
-    id INTEGER PRIMARY KEY CHECK(id = 1),
-    sessions_json TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE sftp_workspace (
-    id INTEGER PRIMARY KEY CHECK(id = 1),
-    workspace_json TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE key_credentials (
-    id TEXT PRIMARY KEY,
-    label TEXT NOT NULL,
-    updated_at INTEGER NOT NULL,
-    key_type TEXT DEFAULT 'unknown',
-    kind TEXT NOT NULL DEFAULT 'keyFile',
-    public_key TEXT,
-    certificate TEXT,
-    service TEXT NOT NULL DEFAULT 'com.shellspan.key'
-);
-";
-
-const SCHEMA_PROFILE_SUDO_POLICY: &str = "
-CREATE TABLE profile_sudo_policy (
-    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
-    revision TEXT NOT NULL,
-    operations_json TEXT NOT NULL
-);
-
-CREATE TRIGGER revoke_sudo_policy_on_profile_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
-  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
-  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    DELETE FROM profile_sudo_policy WHERE profile_id = NEW.id;
-END;
-
-INSERT INTO schema_version (version) VALUES (2);
-";
-
-const SCHEMA_RESTRICTED_SUDO_RUNNER: &str = "
-ALTER TABLE profile_sudo_policy ADD COLUMN runner_json TEXT;
-INSERT INTO schema_version (version) VALUES (3);
-";
-
-const SCHEMA_REMOTE_SANDBOX: &str = "
-CREATE TABLE profile_sandbox (
-    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
-    revision TEXT NOT NULL,
-    policy_json TEXT NOT NULL
-);
-
-CREATE TRIGGER revise_sandbox_on_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
-  OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
-  OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    INSERT INTO profile_sandbox VALUES (NEW.id, lower(hex(randomblob(16))), 'null')
-    ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
-END;
-
-INSERT INTO schema_version (version) VALUES (4);
-";
-
-const SCHEMA_SANDBOX_HISTORY: &str = "
-ALTER TABLE profile_sandbox ADD COLUMN was_configured INTEGER NOT NULL DEFAULT 0;
--- v4 policy saves used UUID strings and identity-only revisions used 32 hex digits.
-UPDATE profile_sandbox SET was_configured = 1 WHERE policy_json <> 'null' OR length(revision) = 36;
-
-DROP TRIGGER IF EXISTS revise_sandbox_on_identity_change;
-CREATE TRIGGER revise_sandbox_on_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
-  OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
-  OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    INSERT INTO profile_sandbox (profile_id, revision, policy_json)
-    VALUES (NEW.id, lower(hex(randomblob(16))), 'null')
-    ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
-END;
-
-INSERT INTO schema_version (version) VALUES (5);
-";
-
-const SCHEMA_TERMINAL_CAPABILITIES: &str = "
-CREATE TABLE profiles_v6 (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL DEFAULT 22,
-    username TEXT NOT NULL,
-    auth_method TEXT NOT NULL CHECK(auth_method IN ('password', 'key', 'agent', 'keyboardInteractive')),
-    keychain_key_id TEXT,
-    jump_host_config TEXT,
-    organization_json TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-INSERT INTO profiles_v6
-    SELECT id, name, host, port, username, auth_method, keychain_key_id,
-           jump_host_config, organization_json, created_at, updated_at FROM profiles;
-DROP TABLE profiles;
-ALTER TABLE profiles_v6 RENAME TO profiles;
-
-CREATE TRIGGER revoke_sudo_policy_on_profile_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
-  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
-  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    DELETE FROM profile_sudo_policy WHERE profile_id = NEW.id;
-END;
-
-CREATE TRIGGER revise_sandbox_on_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
-  OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
-  OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    INSERT INTO profile_sandbox (profile_id, revision, policy_json)
-    VALUES (NEW.id, lower(hex(randomblob(16))), 'null')
-    ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
-END;
-
-INSERT INTO schema_version (version) VALUES (6);
-";
-
-const SCHEMA_SFTP_REMOTE_ORPHANS: &str = "
-CREATE TABLE sftp_remote_orphans (
-    id INTEGER PRIMARY KEY,
-    host_key TEXT NOT NULL,
-    remote_path TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('file', 'tree', 'backup')),
-    created_at INTEGER NOT NULL,
-    last_attempt_at INTEGER,
-    attempt_count INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(host_key, remote_path)
-);
-
-CREATE INDEX idx_sftp_remote_orphans_host
-    ON sftp_remote_orphans (host_key, created_at);
-
-INSERT INTO schema_version (version) VALUES (7);
-";
-
-const SCHEMA_AUTO_AUTH_METHOD: &str = "
-CREATE TABLE profiles_v8 (
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS profiles (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     host TEXT NOT NULL,
@@ -250,13 +58,61 @@ CREATE TABLE profiles_v8 (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
-INSERT INTO profiles_v8
-    SELECT id, name, host, port, username, auth_method, keychain_key_id,
-           jump_host_config, organization_json, created_at, updated_at FROM profiles;
-DROP TABLE profiles;
-ALTER TABLE profiles_v8 RENAME TO profiles;
 
-CREATE TRIGGER revoke_sudo_policy_on_profile_identity_change
+CREATE TABLE IF NOT EXISTS preferences (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recent_profiles (
+    profile_id TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    PRIMARY KEY (profile_id),
+    FOREIGN KEY (profile_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS sftp_bookmarks (
+    id TEXT PRIMARY KEY,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL DEFAULT 22,
+    username TEXT NOT NULL,
+    path TEXT NOT NULL,
+    side TEXT NOT NULL CHECK(side IN ('local', 'remote')),
+    label TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS terminal_workspace (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    sessions_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sftp_workspace (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    workspace_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS key_credentials (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    key_type TEXT DEFAULT 'unknown',
+    kind TEXT NOT NULL DEFAULT 'keyFile',
+    public_key TEXT,
+    certificate TEXT,
+    service TEXT NOT NULL DEFAULT 'com.shellspan.key'
+);
+
+CREATE TABLE IF NOT EXISTS profile_sudo_policy (
+    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    operations_json TEXT NOT NULL,
+    runner_json TEXT
+);
+
+CREATE TRIGGER IF NOT EXISTS revoke_sudo_policy_on_profile_identity_change
 AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
 WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
   OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
@@ -265,7 +121,14 @@ BEGIN
     DELETE FROM profile_sudo_policy WHERE profile_id = NEW.id;
 END;
 
-CREATE TRIGGER revise_sandbox_on_identity_change
+CREATE TABLE IF NOT EXISTS profile_sandbox (
+    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    policy_json TEXT NOT NULL,
+    was_configured INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TRIGGER IF NOT EXISTS revise_sandbox_on_identity_change
 AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
 WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
   OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
@@ -276,11 +139,21 @@ BEGIN
     ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
 END;
 
-INSERT INTO schema_version (version) VALUES (8);
-";
+CREATE TABLE IF NOT EXISTS sftp_remote_orphans (
+    id INTEGER PRIMARY KEY,
+    host_key TEXT NOT NULL,
+    remote_path TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('file', 'tree', 'backup')),
+    created_at INTEGER NOT NULL,
+    last_attempt_at INTEGER,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(host_key, remote_path)
+);
 
-const SCHEMA_AGENT_MEMORY: &str = "
-CREATE TABLE agent_memory_entries (
+CREATE INDEX IF NOT EXISTS idx_sftp_remote_orphans_host
+    ON sftp_remote_orphans (host_key, created_at);
+
+CREATE TABLE IF NOT EXISTS agent_memory_entries (
     id TEXT PRIMARY KEY,
     scope TEXT NOT NULL CHECK(scope IN ('user', 'profile')),
     profile_id TEXT REFERENCES profiles(id) ON DELETE CASCADE,
@@ -301,14 +174,14 @@ CREATE TABLE agent_memory_entries (
     )
 );
 
-CREATE UNIQUE INDEX idx_agent_memory_profile_fact_key
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_memory_profile_fact_key
     ON agent_memory_entries(profile_id, fact_key)
     WHERE scope = 'profile' AND fact_key IS NOT NULL AND status = 'active';
 
-CREATE INDEX idx_agent_memory_scope_profile_status
+CREATE INDEX IF NOT EXISTS idx_agent_memory_scope_profile_status
     ON agent_memory_entries(scope, profile_id, status);
 
-CREATE TRIGGER invalidate_agent_memory_on_profile_identity_change
+CREATE TRIGGER IF NOT EXISTS invalidate_agent_memory_on_profile_identity_change
 AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
 WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
   OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
@@ -322,11 +195,7 @@ BEGIN
     WHERE profile_id = NEW.id AND source != 'auto' AND status = 'active';
 END;
 
-INSERT INTO schema_version (version) VALUES (9);
-";
-
-const SCHEMA_PROFILE_APPROVAL_RULES: &str = "
-CREATE TABLE profile_approval_rules (
+CREATE TABLE IF NOT EXISTS profile_approval_rules (
     id TEXT PRIMARY KEY,
     profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
     rule_kind TEXT NOT NULL CHECK(rule_kind IN ('commandPrefix', 'tool')),
@@ -343,10 +212,10 @@ CREATE TABLE profile_approval_rules (
     UNIQUE(profile_id, rule_kind, rule_key)
 );
 
-CREATE INDEX idx_profile_approval_rules_profile_status
+CREATE INDEX IF NOT EXISTS idx_profile_approval_rules_profile_status
     ON profile_approval_rules(profile_id, status);
 
-CREATE TRIGGER revoke_approval_rules_on_profile_identity_change
+CREATE TRIGGER IF NOT EXISTS revoke_approval_rules_on_profile_identity_change
 AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
 WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
   OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
@@ -355,14 +224,7 @@ BEGIN
     DELETE FROM profile_approval_rules WHERE profile_id = NEW.id;
 END;
 
-INSERT INTO schema_version (version) VALUES (10);
-";
-
-const MAX_SESSION_DIGESTS_PER_PROFILE: i64 = 200;
-const MAX_SESSION_DIGESTS_GLOBAL: i64 = 1000;
-
-const SCHEMA_AGENT_SESSION_DIGESTS: &str = "
-CREATE TABLE agent_session_digests (
+CREATE TABLE IF NOT EXISTS agent_session_digests (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,
@@ -377,13 +239,13 @@ CREATE TABLE agent_session_digests (
     updated_at INTEGER NOT NULL
 );
 
-CREATE INDEX idx_agent_session_digests_profile_updated
+CREATE INDEX IF NOT EXISTS idx_agent_session_digests_profile_updated
     ON agent_session_digests(profile_id, updated_at DESC);
 
-CREATE INDEX idx_agent_session_digests_session
+CREATE INDEX IF NOT EXISTS idx_agent_session_digests_session
     ON agent_session_digests(session_id);
 
-CREATE VIRTUAL TABLE agent_session_digests_fts USING fts5(
+CREATE VIRTUAL TABLE IF NOT EXISTS agent_session_digests_fts USING fts5(
     session_title,
     user_request,
     outcome_summary,
@@ -393,24 +255,24 @@ CREATE VIRTUAL TABLE agent_session_digests_fts USING fts5(
     tokenize='unicode61'
 );
 
-CREATE TRIGGER agent_session_digests_ai AFTER INSERT ON agent_session_digests BEGIN
+CREATE TRIGGER IF NOT EXISTS agent_session_digests_ai AFTER INSERT ON agent_session_digests BEGIN
     INSERT INTO agent_session_digests_fts(rowid, session_title, user_request, outcome_summary, commands_summary)
     VALUES (NEW.rowid, COALESCE(NEW.session_title, ''), NEW.user_request, NEW.outcome_summary, NEW.commands_summary);
 END;
 
-CREATE TRIGGER agent_session_digests_ad AFTER DELETE ON agent_session_digests BEGIN
+CREATE TRIGGER IF NOT EXISTS agent_session_digests_ad AFTER DELETE ON agent_session_digests BEGIN
     INSERT INTO agent_session_digests_fts(agent_session_digests_fts, rowid, session_title, user_request, outcome_summary, commands_summary)
     VALUES ('delete', OLD.rowid, COALESCE(OLD.session_title, ''), OLD.user_request, OLD.outcome_summary, OLD.commands_summary);
 END;
 
-CREATE TRIGGER agent_session_digests_au AFTER UPDATE ON agent_session_digests BEGIN
+CREATE TRIGGER IF NOT EXISTS agent_session_digests_au AFTER UPDATE ON agent_session_digests BEGIN
     INSERT INTO agent_session_digests_fts(agent_session_digests_fts, rowid, session_title, user_request, outcome_summary, commands_summary)
     VALUES ('delete', OLD.rowid, COALESCE(OLD.session_title, ''), OLD.user_request, OLD.outcome_summary, OLD.commands_summary);
     INSERT INTO agent_session_digests_fts(rowid, session_title, user_request, outcome_summary, commands_summary)
     VALUES (NEW.rowid, COALESCE(NEW.session_title, ''), NEW.user_request, NEW.outcome_summary, NEW.commands_summary);
 END;
 
-CREATE TRIGGER clear_digests_on_profile_identity_change
+CREATE TRIGGER IF NOT EXISTS clear_digests_on_profile_identity_change
 AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
 WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
   OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
@@ -419,11 +281,7 @@ BEGIN
     DELETE FROM agent_session_digests WHERE profile_id = NEW.id;
 END;
 
-INSERT INTO schema_version (version) VALUES (11);
-";
-
-const SCHEMA_LLM_USAGE: &str = "
-CREATE TABLE llm_usage_daily (
+CREATE TABLE IF NOT EXISTS llm_usage_daily (
     day_local TEXT NOT NULL,
     provider_preset TEXT NOT NULL,
     provider_kind TEXT NOT NULL,
@@ -444,21 +302,19 @@ CREATE TABLE llm_usage_daily (
     PRIMARY KEY (day_local, route_id, model_id, source_kind, target_kind)
 );
 
-CREATE INDEX idx_llm_usage_daily_day
+CREATE INDEX IF NOT EXISTS idx_llm_usage_daily_day
     ON llm_usage_daily(day_local);
 
-CREATE INDEX idx_llm_usage_daily_preset_day
+CREATE INDEX IF NOT EXISTS idx_llm_usage_daily_preset_day
     ON llm_usage_daily(provider_preset, day_local);
 
-CREATE TABLE llm_usage_recorded_requests (
+CREATE TABLE IF NOT EXISTS llm_usage_recorded_requests (
     request_id TEXT PRIMARY KEY,
     recorded_at INTEGER NOT NULL
 );
 
-CREATE INDEX idx_llm_usage_recorded_requests_time
+CREATE INDEX IF NOT EXISTS idx_llm_usage_recorded_requests_time
     ON llm_usage_recorded_requests(recorded_at);
-
-INSERT INTO schema_version (version) VALUES (12);
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -578,139 +434,6 @@ pub(crate) struct SftpRemoteOrphanRow {
     pub(crate) attempt_count: i64,
 }
 
-fn upgrade_terminal_capabilities(conn: &mut Connection) -> Result<(), String> {
-    // SQLite requires disabling foreign-key actions before dropping a referenced
-    // table. The write lock and integrity check keep the replacement atomic.
-    conn.pragma_update(None, "foreign_keys", false)
-        .map_err(|error| error.to_string())?;
-    let migration = (|| -> Result<(), rusqlite::Error> {
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let version: i32 = tx.query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })?;
-        if version == 5 {
-            tx.execute_batch(SCHEMA_TERMINAL_CAPABILITIES)?;
-        }
-        let has_violation = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
-        if has_violation {
-            return Err(rusqlite::Error::InvalidQuery);
-        }
-        tx.commit()
-    })();
-    let restored = conn.pragma_update(None, "foreign_keys", true);
-    migration
-        .and(restored)
-        .map_err(|error| format!("failed to migrate terminal capabilities: {error}"))
-}
-
-fn upgrade_sftp_remote_orphans(conn: &mut Connection) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|error| format!("failed to start sftp orphans migration: {error}"))?;
-    let version: i32 = tx
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .map_err(|error| format!("failed to read schema version before v7 migration: {error}"))?;
-    if version == 6 {
-        tx.execute_batch(SCHEMA_SFTP_REMOTE_ORPHANS)
-            .map_err(|error| format!("failed to migrate sftp remote orphans table: {error}"))?;
-    }
-    tx.commit()
-        .map_err(|error| format!("failed to commit sftp orphans migration: {error}"))
-}
-
-fn upgrade_auto_auth_method(conn: &mut Connection) -> Result<(), String> {
-    conn.pragma_update(None, "foreign_keys", false)
-        .map_err(|error| error.to_string())?;
-    let migration = (|| -> Result<(), rusqlite::Error> {
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let version: i32 = tx.query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })?;
-        if version == 7 {
-            tx.execute_batch(SCHEMA_AUTO_AUTH_METHOD)?;
-        }
-        let has_violation = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
-        if has_violation {
-            return Err(rusqlite::Error::InvalidQuery);
-        }
-        tx.commit()
-    })();
-    let restored = conn.pragma_update(None, "foreign_keys", true);
-    migration
-        .and(restored)
-        .map_err(|error| format!("failed to migrate auto auth method: {error}"))
-}
-
-fn upgrade_agent_memory(conn: &mut Connection) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|error| format!("failed to start agent memory migration: {error}"))?;
-    let version: i32 = tx
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .map_err(|error| format!("failed to read schema version before v9 migration: {error}"))?;
-    if version == 8 {
-        tx.execute_batch(SCHEMA_AGENT_MEMORY)
-            .map_err(|error| format!("failed to migrate agent memory table: {error}"))?;
-    }
-    tx.commit()
-        .map_err(|error| format!("failed to commit agent memory migration: {error}"))
-}
-
-fn upgrade_profile_approval_rules(conn: &mut Connection) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|error| format!("failed to start profile approval rules migration: {error}"))?;
-    let version: i32 = tx
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .map_err(|error| format!("failed to read schema version before v10 migration: {error}"))?;
-    if version == 9 {
-        tx.execute_batch(SCHEMA_PROFILE_APPROVAL_RULES)
-            .map_err(|error| format!("failed to migrate profile approval rules table: {error}"))?;
-    }
-    tx.commit()
-        .map_err(|error| format!("failed to commit profile approval rules migration: {error}"))
-}
-
-fn upgrade_agent_session_digests(conn: &mut Connection) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|error| format!("failed to start agent session digests migration: {error}"))?;
-    let version: i32 = tx
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .map_err(|error| format!("failed to read schema version before v11 migration: {error}"))?;
-    if version == 10 {
-        tx.execute_batch(SCHEMA_AGENT_SESSION_DIGESTS)
-            .map_err(|error| format!("failed to migrate agent session digests table: {error}"))?;
-    }
-    tx.commit()
-        .map_err(|error| format!("failed to commit agent session digests migration: {error}"))
-}
-
-fn upgrade_llm_usage(conn: &mut Connection) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|error| format!("failed to start llm usage migration: {error}"))?;
-    let version: i32 = tx
-        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-            row.get(0)
-        })
-        .map_err(|error| format!("failed to read schema version before v12 migration: {error}"))?;
-    if version == 11 {
-        tx.execute_batch(SCHEMA_LLM_USAGE)
-            .map_err(|error| format!("failed to migrate llm usage tables: {error}"))?;
-    }
-    tx.commit()
-        .map_err(|error| format!("failed to commit llm usage migration: {error}"))
-}
-
 #[derive(Clone)]
 pub(crate) struct Database {
     conn: Arc<Mutex<Connection>>,
@@ -770,144 +493,22 @@ impl Database {
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
-        db.initialize_or_validate_schema()?;
+        db.initialize_schema()?;
         Ok(db)
     }
 
-    fn initialize_or_validate_schema(&self) -> Result<(), String> {
+    fn initialize_schema(&self) -> Result<(), String> {
         let mut conn = self
             .conn
             .lock()
             .map_err(|e| format!("database lock poisoned: {e}"))?;
-
-        let has_schema_table: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|e| format!("failed to inspect database schema: {e}"))?;
-        if !has_schema_table {
-            let user_table_count: i32 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|e| format!("failed to inspect database tables: {e}"))?;
-            if user_table_count != 0 {
-                return Err("unsupported unversioned database schema".into());
-            }
-            let tx = conn
-                .transaction()
-                .map_err(|e| format!("failed to start database initialization: {e}"))?;
-            tx.execute_batch(SCHEMA_VERSION_TABLE)
-                .and_then(|_| tx.execute_batch(SCHEMA_INITIAL))
-                .and_then(|_| tx.execute_batch("INSERT INTO schema_version (version) VALUES (1);"))
-                .and_then(|_| tx.execute_batch(SCHEMA_PROFILE_SUDO_POLICY))
-                .and_then(|_| tx.execute_batch(SCHEMA_RESTRICTED_SUDO_RUNNER))
-                .and_then(|_| tx.execute_batch(SCHEMA_REMOTE_SANDBOX))
-                .and_then(|_| tx.execute_batch(SCHEMA_SANDBOX_HISTORY))
-                .map_err(|e| format!("failed to initialize database schema: {e}"))?;
-            tx.commit()
-                .map_err(|e| format!("failed to commit database initialization: {e}"))?;
-            upgrade_terminal_capabilities(&mut conn)?;
-            upgrade_sftp_remote_orphans(&mut conn)?;
-            upgrade_auto_auth_method(&mut conn)?;
-            upgrade_agent_memory(&mut conn)?;
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-
-        let versions = conn
-            .prepare("SELECT version FROM schema_version ORDER BY version")
-            .map_err(|e| format!("failed to inspect database schema version: {e}"))?
-            .query_map([], |row| row.get::<_, i32>(0))
-            .map_err(|e| format!("failed to query database schema version: {e}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("failed to read database schema version: {e}"))?;
-        if let Some(version) = versions
-            .iter()
-            .find(|version| **version > CURRENT_SCHEMA_VERSION)
-        {
-            return Err(format!(
-                "unsupported database schema version {version}; latest supported version is {CURRENT_SCHEMA_VERSION}"
-            ));
-        }
-        if matches!(versions.as_slice(), [1] | [1, 2] | [1, 2, 3] | [1, 2, 3, 4]) {
-            let tx = conn.transaction().map_err(|e| e.to_string())?;
-            if versions == [1] {
-                tx.execute_batch(SCHEMA_PROFILE_SUDO_POLICY)
-                    .map_err(|e| e.to_string())?;
-            }
-            if versions.len() < 3 {
-                tx.execute_batch(SCHEMA_RESTRICTED_SUDO_RUNNER)
-                    .map_err(|e| e.to_string())?;
-            }
-            if versions.len() < 4 {
-                tx.execute_batch(SCHEMA_REMOTE_SANDBOX)
-                    .map_err(|e| e.to_string())?;
-            }
-            tx.execute_batch(SCHEMA_SANDBOX_HISTORY)
-                .map_err(|e| e.to_string())?;
-            tx.commit().map_err(|e| e.to_string())?;
-            upgrade_terminal_capabilities(&mut conn)?;
-            upgrade_sftp_remote_orphans(&mut conn)?;
-            upgrade_auto_auth_method(&mut conn)?;
-            upgrade_agent_memory(&mut conn)?;
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5] {
-            upgrade_terminal_capabilities(&mut conn)?;
-            upgrade_sftp_remote_orphans(&mut conn)?;
-            upgrade_auto_auth_method(&mut conn)?;
-            upgrade_agent_memory(&mut conn)?;
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5, 6] {
-            upgrade_sftp_remote_orphans(&mut conn)?;
-            upgrade_auto_auth_method(&mut conn)?;
-            upgrade_agent_memory(&mut conn)?;
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5, 6, 7] {
-            upgrade_auto_auth_method(&mut conn)?;
-            upgrade_agent_memory(&mut conn)?;
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5, 6, 7, 8] {
-            upgrade_agent_memory(&mut conn)?;
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9] {
-            upgrade_profile_approval_rules(&mut conn)?;
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
-            upgrade_agent_session_digests(&mut conn)?;
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] {
-            return upgrade_llm_usage(&mut conn);
-        }
-        if versions != [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, CURRENT_SCHEMA_VERSION] {
-            return Err(format!(
-                "invalid database schema version: expected version {CURRENT_SCHEMA_VERSION}"
-            ));
-        }
-        Ok(())
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("failed to start database initialization: {e}"))?;
+        tx.execute_batch(SCHEMA)
+            .map_err(|e| format!("failed to initialize database schema: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("failed to commit database initialization: {e}"))
     }
 
     pub(crate) fn with_connection<T>(

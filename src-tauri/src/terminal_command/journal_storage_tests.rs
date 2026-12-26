@@ -78,7 +78,7 @@ fn database_loss_refuses_live_and_restarted_operations_without_recreation() {
 }
 
 #[test]
-fn marker_loss_is_not_mistaken_for_a_legacy_database() {
+fn marker_loss_refuses_existing_database() {
     let root = tempfile::tempdir().unwrap();
     let journal = configured(root.path());
     journal.record(&identity()).unwrap();
@@ -127,86 +127,6 @@ fn an_existing_empty_database_is_not_a_first_initialization() {
 }
 
 #[test]
-fn legacy_v1_migration_preserves_settled_and_unsettled_call_fences() {
-    let root = tempfile::tempdir().unwrap();
-    let original = configured(root.path());
-    let pending = identity();
-    let mut settled = pending.clone();
-    settled.operation_id = "settled-operation".into();
-    settled.command_id = "settled-command".into();
-    original.record(&pending).unwrap();
-    original.record(&settled).unwrap();
-    original.settle(&settled).unwrap();
-    fs::rename(marker_path(root.path()), root.path().join("saved-marker")).unwrap();
-    let connection = Connection::open(database(root.path())).unwrap();
-    connection.pragma_update(None, "user_version", 1).unwrap();
-    let rows = |connection: &Connection| -> Vec<(String, i64)> {
-        connection
-            .prepare("SELECT record_json,settled FROM submissions ORDER BY call_key")
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
-    };
-    let before = rows(&connection);
-    drop(connection);
-    let restarted = configured(root.path());
-    assert_eq!(
-        restarted.unresolved_for_agent(None).unwrap()[0].identity,
-        pending
-    );
-    assert_eq!(
-        restarted
-            .recovered_for_agent(&pending.agent_session_id)
-            .unwrap()
-            .len(),
-        1
-    );
-    for id in [&pending, &settled] {
-        assert_eq!(
-            restarted
-                .ensure_new_operation(&id.agent_session_id, &id.task_id, &id.operation_id)
-                .unwrap_err(),
-            "TERMINAL_SUBMISSION_ALREADY_RECORDED"
-        );
-    }
-    let connection = Connection::open(database(root.path())).unwrap();
-    assert_eq!(rows(&connection), before);
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        SCHEMA_VERSION
-    );
-    assert!(read_initialization_marker(&data_dir(root.path())).unwrap());
-}
-
-#[test]
-fn incomplete_legacy_schema_is_not_repaired_into_an_empty_ledger() {
-    let root = tempfile::tempdir().unwrap();
-    fs::create_dir_all(data_dir(root.path())).unwrap();
-    let connection = Connection::open(database(root.path())).unwrap();
-    connection.pragma_update(None, "user_version", 1).unwrap();
-    drop(connection);
-    assert!(configured(root.path())
-        .ensure_new_operation("agent", "task", "new")
-        .is_err());
-    assert!(!marker_path(root.path()).exists());
-    let connection = Connection::open(database(root.path())).unwrap();
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name='submissions'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
 fn unknown_database_version_is_not_reset() {
     let root = tempfile::tempdir().unwrap();
     configured(root.path()).record(&identity()).unwrap();
@@ -226,16 +146,16 @@ fn unknown_database_version_is_not_reset() {
 }
 
 #[test]
-fn legacy_schema_without_a_unique_call_key_is_rejected() {
+fn schema_without_a_unique_call_key_is_rejected() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(data_dir(root.path())).unwrap();
+    write_initialization_marker(&data_dir(root.path())).unwrap();
     let connection = Connection::open(database(root.path())).unwrap();
-    connection.execute_batch("CREATE TABLE submissions(call_key TEXT NOT NULL, agent_session_id TEXT NOT NULL, record_json TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=1;").unwrap();
+    connection.execute_batch("CREATE TABLE submissions(call_key TEXT NOT NULL, agent_session_id TEXT NOT NULL, record_json TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=2;").unwrap();
     drop(connection);
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
-    assert!(!marker_path(root.path()).exists());
 }
 
 #[test]

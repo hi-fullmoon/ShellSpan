@@ -9,7 +9,6 @@ use std::{
     sync::{LazyLock, RwLock},
 };
 
-pub(crate) const CATALOG_OVERRIDES_KEY: &str = "llm.catalogOverrides.v1";
 pub(crate) const MODELS_CONFIG_SCHEMA_REF: &str = "./cache/models.schema.json";
 const CATALOG_OVERRIDES_SCHEMA_JSON: &str =
     include_str!("../../../protocol/llm/catalog-overrides.schema.json");
@@ -31,6 +30,7 @@ pub(crate) struct ModelOverridePatch {
     pub image_input: Option<Support>,
 }
 
+#[cfg(test)]
 impl ModelOverridePatch {
     fn is_empty(&self) -> bool {
         self.display_name.is_none()
@@ -1030,6 +1030,7 @@ pub(crate) fn resolve_overrides_file(
     Ok(resolved)
 }
 
+#[cfg(test)]
 fn overrides_doc_to_sparse_file(doc: &CatalogOverridesDocument) -> CatalogOverridesFile {
     let mut file = CatalogOverridesFile::default();
     for (profile, preset_override) in &doc.presets {
@@ -1186,10 +1187,7 @@ pub(crate) fn catalog_defaults_snapshot() -> CatalogDefaultsSnapshot {
     snapshot_from_state(&guard)
 }
 
-pub(crate) fn hydrate_runtime_overrides(
-    layout: Option<&crate::storage_layout::StorageLayout>,
-    db: &crate::db::Database,
-) {
+pub(crate) fn hydrate_runtime_overrides(layout: Option<&crate::storage_layout::StorageLayout>) {
     let config_path = layout.map(|l| l.models_config_path());
     let schema_path = layout.map(|l| l.models_schema_path());
     if let Some(path) = schema_path.as_deref() {
@@ -1221,37 +1219,6 @@ pub(crate) fn hydrate_runtime_overrides(
                     path.display()
                 );
                 next_state.load_error = Some(error);
-            }
-        }
-    } else if let Ok(preferences) = db.load_preferences() {
-        if let Some((_, raw)) = preferences.iter().find(|(k, _)| k == CATALOG_OVERRIDES_KEY) {
-            match serde_json::from_str::<CatalogOverridesDocument>(raw)
-                .map_err(|e| format!("INVALID_CATALOG_OVERRIDE_DOCUMENT: {e}"))
-                .and_then(|doc| validate_overrides(&doc).map(|()| doc))
-            {
-                Ok(doc) => {
-                    let sparse = overrides_doc_to_sparse_file(&doc);
-                    if let Some(path) = config_path.as_deref() {
-                        match serialize_overrides_file(&sparse)
-                            .and_then(|content| atomic_write_text(path, &content))
-                        {
-                            Ok(()) => {
-                                let _ = db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()]);
-                            }
-                            Err(error) => {
-                                log::warn!(
-                                    "Failed to migrate legacy catalog overrides to {}: {error}",
-                                    path.display()
-                                );
-                            }
-                        }
-                    }
-                    next_state.file = sparse;
-                    next_state.resolved = doc;
-                }
-                Err(error) => {
-                    log::warn!("Ignoring invalid persisted LLM catalog overrides: {error}");
-                }
             }
         }
     }
@@ -1346,9 +1313,7 @@ pub(crate) fn open_models_config_file() -> Result<CatalogDefaultsSnapshot, Strin
     Ok(catalog_defaults_snapshot())
 }
 
-pub(crate) fn reset_runtime_overrides(
-    db: &crate::db::Database,
-) -> Result<CatalogDefaultsSnapshot, String> {
+pub(crate) fn reset_runtime_overrides() -> Result<CatalogDefaultsSnapshot, String> {
     let mut guard = RUNTIME_OVERRIDES
         .write()
         .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
@@ -1362,7 +1327,6 @@ pub(crate) fn reset_runtime_overrides(
             atomic_write_text(path, &content)?;
         }
     }
-    let _ = db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()]);
     guard.file = empty_file;
     guard.resolved = CatalogOverridesDocument::default();
     guard.load_error = None;
@@ -1450,7 +1414,6 @@ pub(crate) fn apply_override_input_to_doc(
 }
 
 pub(crate) fn apply_runtime_override_input(
-    db: &crate::db::Database,
     input: CatalogOverrideApplyInput,
 ) -> Result<CatalogDefaultsSnapshot, String> {
     let mut guard = RUNTIME_OVERRIDES
@@ -1463,10 +1426,6 @@ pub(crate) fn apply_runtime_override_input(
     if let Some(path) = guard.config_path.as_deref() {
         let content = serialize_overrides_file(&next_file)?;
         atomic_write_text(path, &content)?;
-        let _ = db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()]);
-    } else {
-        let raw = serde_json::to_string(&next_resolved).map_err(|e| e.to_string())?;
-        db.save_preferences(&[(CATALOG_OVERRIDES_KEY.into(), raw)])?;
     }
     guard.file = next_file;
     guard.resolved = next_resolved;
