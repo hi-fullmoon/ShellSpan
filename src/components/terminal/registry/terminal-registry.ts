@@ -527,7 +527,12 @@ class TerminalControllerImpl implements TerminalController {
     // Every mode renders only PTY bytes. Decorations never receive source text.
     return this.inputMode === 'raw'
       ? { dispose() {}, rebind() {} }
-      : installTerminalCommandDecorations(this.terminal, this.sessionId, ptyInfo?.nativeDisplayBinding);
+      : installTerminalCommandDecorations(
+        this.terminal,
+        this.sessionId,
+        ptyInfo?.nativeDisplayBinding,
+        (callback) => this.terminalWriter.write('', callback),
+      );
   }
 
   private closeInputRendering(): Promise<void> {

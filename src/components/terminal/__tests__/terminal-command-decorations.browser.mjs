@@ -189,10 +189,14 @@ try {
             bottom: (parseFloat(element.style.top) + parseFloat(element.style.height)) / rowHeight,
             pointerEvents: getComputedStyle(element).pointerEvents,
             background: getComputedStyle(element).backgroundColor,
+            barBackground: getComputedStyle(element, '::before').backgroundColor,
+            state: element.dataset.state,
             borders: ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth']
               .map(property => getComputedStyle(element)[property]),
             shadow: getComputedStyle(element).boxShadow,
             left: element.getBoundingClientRect().left,
+            right: element.getBoundingClientRect().right,
+            width: element.getBoundingClientRect().width,
           }));
           terminal.select(0, outputLine, terminal.cols);
           const selection = terminal.getSelection();
@@ -204,15 +208,19 @@ try {
         }, { trace, theme, scheme });
         assert.deepEqual(evidence.results, [1, 2], `${shell} ${theme} ${width}: one retained block per command`);
         assert.ok(evidence.outputLine >= 0, 'Actual git output must be present');
-        assert.ok(evidence.blocks[0].bottom <= evidence.outputLine, 'Command shading must end before the first output row');
-        assert.ok(evidence.blocks[0].bottom - evidence.blocks[0].top >= (columns === 40 ? 2 : 1));
+        assert.ok(evidence.blocks[0].bottom <= evidence.outputLine, 'Command indicator must end before the first output row');
+        assert.ok(evidence.blocks.some(block => block.bottom - block.top >= (columns === 40 ? 2 : 1)),
+          `${shell} ${theme} ${width}: expected wrapped command rows >= ${columns === 40 ? 2 : 1}, got ${JSON.stringify(evidence.blocks)}`);
         assert.ok(evidence.blocks.every(block => block.pointerEvents === 'none'
-          && block.background !== 'rgba(0, 0, 0, 0)'), 'Decorations must be visible and preserve text interaction');
+          && block.background === 'rgba(0, 0, 0, 0)'
+          && block.barBackground !== 'rgba(0, 0, 0, 0)'
+          && block.state === 'settled'), 'Decorations must render a visible left rail without row background shading or blocking text interaction');
         assert.ok(evidence.blocks.every(block => block.borders.every(border => border === '0px')
-          && block.shadow === 'none'), 'Command regions must use only background shading, without rails, borders or shadows');
+          && block.shadow === 'none'), 'Command rails must not add extra borders or shadows');
         assert.ok(evidence.screenWidth <= evidence.hostWidth, 'Terminal grid must fit the narrow container');
         assert.equal(evidence.selection, evidence.selectionAfter);
-        assert.ok(evidence.blocks.every(block => block.left === evidence.screenLeft), 'Command shading must align with the terminal grid');
+        assert.ok(evidence.blocks.every(block => block.right < evidence.screenLeft && block.width > 0 && block.width <= 4),
+          'Command rails must sit inside the left gutter without overlapping terminal text');
         await page.evaluate(async () => {
           window.presentation.terminal.clearSelection();
           await window.presentation.paint();
