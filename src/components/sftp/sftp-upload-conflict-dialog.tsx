@@ -242,7 +242,7 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
           )}
         </SftpDialogBody>
 
-        <SftpDialogFooter className="px-5 pb-5 pt-2 sm:items-center sm:justify-between">
+        <SftpDialogFooter className="px-5 pb-5 pt-3 sm:items-center sm:justify-between">
           <Button
             type="button"
             variant="outline"
