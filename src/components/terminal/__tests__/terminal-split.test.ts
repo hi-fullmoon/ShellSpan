@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ensureUniqueTerminalGroupIds,
   findAdjacentTerminalGroup,
   findTerminalGroup,
   getTerminalGroups,
@@ -155,18 +154,6 @@ describe('findAdjacentTerminalGroup', () => {
 });
 
 describe('terminal layout identity and persistence', () => {
-  it('repairs duplicate restored group ids', () => {
-    const layout: TerminalLayoutNode = {
-      kind: 'split',
-      orientation: 'horizontal',
-      first: group('group-3'),
-      second: group('group-3'),
-    };
-
-    const repaired = ensureUniqueTerminalGroupIds(layout);
-    expect(getTerminalGroups(repaired).map((item) => item.id)).toEqual(['group-3', 'group-4']);
-  });
-
   it('replaces a reconnected session id in its original group', () => {
     const layout: TerminalLayoutNode = {
       kind: 'split',

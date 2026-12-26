@@ -51,7 +51,6 @@ import {
   equalizeTerminalPanes,
   findAdjacentTerminalGroup,
   findTerminalGroup,
-  ensureUniqueTerminalGroupIds,
   getTerminalGroups,
   getTerminalSplitDirection,
   partitionSessionIdsPinnedFirst,
@@ -219,7 +218,7 @@ const Terminal: React.FC = () => {
     const state = useTerminalStore.getState();
     const restored = state.restoredLayout;
     if (restored?.kind === 'split') {
-      const restoredSplit = ensureUniqueTerminalGroupIds(restored) as TerminalSplitState;
+      const restoredSplit = restored as TerminalSplitState;
       if (state.workspace === 'terminal') setSplit(restoredSplit);
       else useTerminalStore.setState({ workspaceViews: { ...state.workspaceViews,
         terminal: { activeSessionId: state.workspaceViews.terminal?.activeSessionId ?? state.activeSessionId,

@@ -908,7 +908,7 @@ describe('Terminal', () => {
     expect(useTerminalStore.getState().activeSessionId).toBe('s1');
   });
 
-  it('repairs restored duplicate group ids and allocates a fresh id for the next split', () => {
+  it('allocates a fresh group id for the next split after restoring a split layout', () => {
     useTerminalStore.getState().addRestoredSessions(
       ['s1', 's2', 's3'].map((sessionId) => ({
         sessionId,
@@ -929,7 +929,7 @@ describe('Terminal', () => {
         },
         second: {
           kind: 'group',
-          id: 'group-3',
+          id: 'group-4',
           sessionIds: ['s3'],
           activeSessionId: 's3',
         },

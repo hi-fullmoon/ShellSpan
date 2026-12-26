@@ -72,42 +72,6 @@ export function swapTerminalPane(layout: TerminalSplitState, slot: TerminalGroup
   return { ...layout, first: swap(layout.first), second: swap(layout.second) };
 }
 
-/** Repair layouts written by older versions that could persist duplicate ids. */
-export function ensureUniqueTerminalGroupIds(node: TerminalLayoutNode): TerminalLayoutNode {
-  const reserved = new Set(getTerminalGroups(node).map((group) => group.id));
-  const seen = new Set<TerminalGroupSlot>();
-  let nextGroupNumber = 3;
-
-  const allocate = (): TerminalGroupSlot => {
-    let id = `group-${nextGroupNumber}`;
-    while (reserved.has(id)) {
-      nextGroupNumber += 1;
-      id = `group-${nextGroupNumber}`;
-    }
-    reserved.add(id);
-    seen.add(id);
-    nextGroupNumber += 1;
-    return id;
-  };
-
-  const visit = (current: TerminalLayoutNode): TerminalLayoutNode => {
-    if (current.kind === 'group') {
-      if (!seen.has(current.id)) {
-        seen.add(current.id);
-        return current;
-      }
-      return { ...current, id: allocate() };
-    }
-    const first = visit(current.first);
-    const second = visit(current.second);
-    return first === current.first && second === current.second
-      ? current
-      : { ...current, first, second };
-  };
-
-  return visit(node);
-}
-
 export function findTerminalGroup(
   node: TerminalLayoutNode,
   groupId: TerminalGroupSlot,
