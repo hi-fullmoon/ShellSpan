@@ -4,6 +4,7 @@ import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import Terminal from '../index';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { terminalRegistry } from '../registry/terminal-registry';
 import {
   consumePendingLocalTerminalOpen,
@@ -272,6 +273,46 @@ describe('Terminal', () => {
     expect(screen.getByTestId('terminal-tab-switcher')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: /Session B/ }));
     expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+  });
+
+  it('reveals the Agent Workspace terminal pane only after choosing a tab in the switcher', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's1', title: 'Session A', host: 'one.example.com', port: 22, username: 'u',
+    });
+    useTerminalStore.getState().addSession({
+      sessionId: 's2', title: 'Session B', host: 'two.example.com', port: 22, username: 'u',
+    });
+    useTerminalStore.getState().setActiveSession('s1');
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      terminalOpen: false,
+      rightPaneTab: 'changes',
+      activeCompanionTabId: 'changes',
+    });
+
+    try {
+      render(<Terminal />);
+      act(() => {
+        document.dispatchEvent(new Event('shellspan:switch-terminal-tab'));
+      });
+
+      expect(screen.getByTestId('terminal-tab-switcher')).toBeInTheDocument();
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
+
+      fireEvent.click(screen.getByRole('option', { name: /Session B/ }));
+      expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
+    } finally {
+      useAgentWorkspaceStore.setState({
+        enabled: false,
+        terminalOpen: true,
+        rightPaneTab: 'terminal',
+        activeCompanionTabId: null,
+      });
+    }
   });
 
   it('renders the terminal pane when there is an active session', () => {

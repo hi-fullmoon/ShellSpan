@@ -706,6 +706,10 @@ const Terminal: React.FC = () => {
       ? getTerminalGroups(split).find((candidate) => candidate.sessionIds.includes(sessionId))
       : null;
     activateTab(group?.id ?? null, sessionId);
+    const agentWorkspace = useAgentWorkspaceStore.getState();
+    if (agentWorkspace.enabled) {
+      agentWorkspace.activateTerminalTab(sessionId);
+    }
   }, [activateTab, split]);
 
   const droppedPathText = (session: TerminalSession, paths: string[]): string | null =>

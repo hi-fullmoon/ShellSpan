@@ -187,7 +187,7 @@ async function verify() {
     try {
       flushSync(() => useAgentWorkspaceStore.getState().setTerminalOpen(false));
       flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', metaKey: true, bubbles: true, cancelable: true })));
-      assert(newTabRequested && useAgentWorkspaceStore.getState().terminalOpen, 'New-terminal shortcut left the focus terminal panel hidden');
+      assert(newTabRequested && !useAgentWorkspaceStore.getState().terminalOpen, 'New-terminal shortcut should not expand the focus terminal panel before a session is chosen');
       flushSync(() => useAgentWorkspaceStore.getState().setTerminalOpen(false));
       flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: ']', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })));
       assert(useAgentWorkspaceStore.getState().terminalOpen && useTerminalStore.getState().activeSessionId !== viewBeforeShortcut, 'Terminal navigation shortcut did not reveal the next terminal');

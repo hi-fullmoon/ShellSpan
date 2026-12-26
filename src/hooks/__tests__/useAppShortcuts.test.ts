@@ -332,10 +332,34 @@ describe('useAppShortcuts', () => {
       expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
       expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
 
-      // Mod+Shift+O does not clobber Changes tab when no terminal sessions exist.
+      // Mod+Shift+O does not clobber Changes tab or expand a collapsed right pane before selection.
+      useAgentWorkspaceStore.getState().activateCompanionTab('changes');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(switchTerminal).toHaveBeenCalledOnce();
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
+
+      useAgentWorkspaceStore.getState().setRightPaneOpen(false);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(switchTerminal).toHaveBeenCalledTimes(2);
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
+
+      const newTab = vi.fn();
+      document.addEventListener('shellspan:new-terminal-tab', newTab);
+      try {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+        expect(newTab).toHaveBeenCalledOnce();
+        expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
+      } finally {
+        document.removeEventListener('shellspan:new-terminal-tab', newTab);
+      }
+
+      useAgentWorkspaceStore.getState().setRightPaneOpen(true);
+      useAgentWorkspaceStore.getState().activateCompanionTab('changes');
+
+      // Mod+Shift+O does not dispatch when no terminal sessions exist.
       useTerminalStore.setState({ sessions: [], activeSessionId: null });
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, shiftKey: true, bubbles: true }));
-      expect(switchTerminal).not.toHaveBeenCalled();
+      expect(switchTerminal).toHaveBeenCalledTimes(2);
       expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
     } finally {
       document.removeEventListener('shellspan:find-terminal', findTerminal);

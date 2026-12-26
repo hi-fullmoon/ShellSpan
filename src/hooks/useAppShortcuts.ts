@@ -140,9 +140,6 @@ export function useAppShortcuts(): void {
           break;
         }
         case 'newTerminalTab':
-          if (agentWorkspace.enabled) {
-            agentWorkspace.setTerminalOpen(true);
-          }
           document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
           break;
         case 'closeTerminalTab':
@@ -179,11 +176,8 @@ export function useAppShortcuts(): void {
           document.dispatchEvent(new Event('shellspan:close-terminal-tab'));
           break;
         case 'switchTerminalTab':
-          if (agentWorkspace.enabled) {
-            if (useTerminalStore.getState().sessions.length === 0) break;
-            if (!isAgentWorkspaceTerminalVisible(agentWorkspace)) {
-              agentWorkspace.setTerminalOpen(true);
-            }
+          if (agentWorkspace.enabled && useTerminalStore.getState().sessions.length === 0) {
+            break;
           }
           document.dispatchEvent(new Event('shellspan:switch-terminal-tab'));
           break;
