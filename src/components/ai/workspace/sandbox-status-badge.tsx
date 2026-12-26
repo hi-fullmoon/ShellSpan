@@ -55,7 +55,7 @@ export function formatSandboxWorkspacePath(path: string, isLocalManaged: boolean
     return `sandbox/${macMatch[1].slice(0, 8)}…/${macMatch[2]}`;
   }
   const winMatch = path.match(
-    /(?:^|[\\/])(?:sandboxes|windows-agent-workspaces)[\\/]([0-9a-f]{12,})(?:[\\/](.*))?$/i,
+    /(?:^|[\\/])sandboxes[\\/]([0-9a-f]{12,})(?:[\\/](.*))?$/i,
   );
   if (winMatch) {
     return winMatch[2]

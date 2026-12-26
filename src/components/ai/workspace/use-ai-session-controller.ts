@@ -813,7 +813,6 @@ export function useAiSessionController({
   const sandboxRequired = sameSandboxTarget && currentAgentTarget?.remoteSandboxRequired === true;
   const currentLocalSandboxKind = sameSandboxTarget
     ? currentAgentTarget?.localSandboxRequired
-      ?? (currentAgentTarget?.windowsSandboxRequired === true ? 'windowsAppContainer' : undefined)
     : undefined;
   const localSandbox = localSandboxPreview
     || Boolean(currentLocalSandboxKind)

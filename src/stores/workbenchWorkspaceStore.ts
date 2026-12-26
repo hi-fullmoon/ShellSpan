@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { onLocalStateHydrated, readLocalState, saveLocalState } from '@/lib/preferences/local-state';
 import type { AgentPermissionMode } from '@/types/agent-approval';
 
-const WORKBENCH_WORKSPACE_STORAGE_KEY_V1 = 'shellspan.workbenchWorkspace.v1';
 const WORKBENCH_WORKSPACE_STORAGE_KEY_V2 = 'shellspan.workbenchWorkspace.v2';
 const MAX_RECENT_ROOTS = 5;
 
@@ -14,11 +13,6 @@ export interface WorkspaceProjectEntry {
   readonly pinned: boolean;
   readonly collapsed: boolean;
   readonly addedAt: number;
-}
-
-interface PersistedWorkbenchWorkspaceV1 {
-  readonly selectedRoot: string | null;
-  readonly recentRoots: readonly string[];
 }
 
 interface PersistedWorkbenchWorkspaceV2 {
@@ -134,79 +128,38 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
     return emptyPersistedState();
   }
   const rawV2 = readLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY_V2);
-  if (rawV2) {
-    try {
-      const parsed = JSON.parse(rawV2) as Partial<PersistedWorkbenchWorkspaceV2>;
-      const selectedRoot = typeof parsed.selectedRoot === 'string'
-        ? normalizeWorkbenchRootPath(parsed.selectedRoot)
-        : null;
-      const projects = normalizeProjects(parsed.projects);
-      const hiddenAutoRoots = normalizePathList(parsed.hiddenAutoRoots);
-      const pinnedSessionIds = normalizeSessionIdList(parsed.pinnedSessionIds);
-      const viewMode: WorkspaceSidebarViewMode = parsed.viewMode === 'recent' ? 'recent' : 'grouped';
-      const sortBy: WorkspaceProjectSortBy = parsed.sortBy === 'name'
-        ? 'name'
-        : parsed.sortBy === 'manual'
-          ? 'manual'
-          : 'recent';
-      const generalGroupName = normalizeGeneralGroupName(parsed.generalGroupName);
-      const generalCollapsed = parsed.generalCollapsed === true;
-      const collapsedTerminalKeys = normalizeSessionIdList(parsed.collapsedTerminalKeys);
-      const hiddenOfflineTerminalScopes = normalizeSessionIdList(parsed.hiddenOfflineTerminalScopes);
-      const terminalOrder = normalizeSessionIdList(parsed.terminalOrder);
-      return {
-        selectedRoot,
-        projects,
-        hiddenAutoRoots,
-        pinnedSessionIds,
-        viewMode,
-        sortBy,
-        generalGroupName,
-        generalCollapsed,
-        collapsedTerminalKeys,
-        hiddenOfflineTerminalScopes,
-        terminalOrder,
-      };
-    } catch {
-      return emptyPersistedState();
-    }
-  }
-
-  const rawV1 = readLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY_V1);
-  if (!rawV1) return emptyPersistedState();
+  if (!rawV2) return emptyPersistedState();
   try {
-    const parsed = JSON.parse(rawV1) as Partial<PersistedWorkbenchWorkspaceV1>;
+    const parsed = JSON.parse(rawV2) as Partial<PersistedWorkbenchWorkspaceV2>;
     const selectedRoot = typeof parsed.selectedRoot === 'string'
       ? normalizeWorkbenchRootPath(parsed.selectedRoot)
       : null;
-    const recentRoots = normalizePathList(parsed.recentRoots).slice(0, MAX_RECENT_ROOTS);
-    const now = Date.now();
-    const migratedProjects: WorkspaceProjectEntry[] = recentRoots.map((path, index) => ({
-      path,
-      pinned: false,
-      collapsed: false,
-      addedAt: now - index * 1000,
-    }));
-    if (selectedRoot && !migratedProjects.some((entry) => entry.path === selectedRoot)) {
-      migratedProjects.unshift({
-        path: selectedRoot,
-        pinned: false,
-        collapsed: false,
-        addedAt: now,
-      });
-    }
+    const projects = normalizeProjects(parsed.projects);
+    const hiddenAutoRoots = normalizePathList(parsed.hiddenAutoRoots);
+    const pinnedSessionIds = normalizeSessionIdList(parsed.pinnedSessionIds);
+    const viewMode: WorkspaceSidebarViewMode = parsed.viewMode === 'recent' ? 'recent' : 'grouped';
+    const sortBy: WorkspaceProjectSortBy = parsed.sortBy === 'name'
+      ? 'name'
+      : parsed.sortBy === 'manual'
+        ? 'manual'
+        : 'recent';
+    const generalGroupName = normalizeGeneralGroupName(parsed.generalGroupName);
+    const generalCollapsed = parsed.generalCollapsed === true;
+    const collapsedTerminalKeys = normalizeSessionIdList(parsed.collapsedTerminalKeys);
+    const hiddenOfflineTerminalScopes = normalizeSessionIdList(parsed.hiddenOfflineTerminalScopes);
+    const terminalOrder = normalizeSessionIdList(parsed.terminalOrder);
     return {
       selectedRoot,
-      projects: migratedProjects,
-      hiddenAutoRoots: [],
-      pinnedSessionIds: [],
-      viewMode: 'grouped',
-      sortBy: 'recent',
-      generalGroupName: null,
-      generalCollapsed: false,
-      collapsedTerminalKeys: [],
-      hiddenOfflineTerminalScopes: [],
-      terminalOrder: [],
+      projects,
+      hiddenAutoRoots,
+      pinnedSessionIds,
+      viewMode,
+      sortBy,
+      generalGroupName,
+      generalCollapsed,
+      collapsedTerminalKeys,
+      hiddenOfflineTerminalScopes,
+      terminalOrder,
     };
   } catch {
     return emptyPersistedState();

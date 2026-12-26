@@ -848,19 +848,6 @@ export function AiWorkspaceController({
   const handleOpenRollback = useCallback((focusPaths: readonly string[]) => {
     setRollbackRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, focusPaths }));
   }, []);
-  const sessionIsLegacyAskWorkbench = Boolean(
-    session?.header.target?.targetId === WORKBENCH_AI_TARGET_ID
-    && !session.header.target.localRoot?.trim()
-    && !session.header.target.cwd?.trim()
-    && session.header.capabilityScope
-    && session.header.capabilityScope.effects.every((effect) => effect === 'none')
-    && session.header.capabilityScope.toolNames.every((name) => (
-      name === 'ask_user_question'
-      || name === 'read_tool_result'
-      || name === 'update_plan'
-      || name.startsWith('app_')
-    )),
-  );
   const sessionFrozenWorkbenchRoot = projectAgentWorkspaceMode
     ? (session?.header.target?.localSandboxRequired
       ? (session.header.target.sourceRoot ?? null)
@@ -872,7 +859,7 @@ export function AiWorkspaceController({
   const workbenchFolderName = effectiveWorkbenchRoot
     ? workbenchWorkspaceFolderName(effectiveWorkbenchRoot)
     : null;
-  const workbenchAgentActive = projectAgentWorkspaceMode && !sessionIsLegacyAskWorkbench;
+  const workbenchAgentActive = projectAgentWorkspaceMode;
   const workbenchTargets = useWorkbenchTargetReferences(projectAgentWorkspaceMode);
   const [selectedWorkbenchTargets, setSelectedWorkbenchTargets] = useState<readonly WorkbenchTargetReference[]>([]);
   const pickingWorkbenchFolderRef = useRef(false);

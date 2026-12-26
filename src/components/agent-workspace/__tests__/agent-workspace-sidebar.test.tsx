@@ -87,7 +87,7 @@ describe('AgentWorkspaceSidebar', () => {
           workspaceRoot: '/Users/dev/ShellSpan',
         }),
         makeSummary({
-          id: 'workbench-agent-legacy-1',
+          id: 'agent-workspace-project-h21-1',
           title: 'Legacy deploy fix',
           workspaceRoot: '/Users/dev/h21',
           status: 'waiting',

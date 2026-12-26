@@ -588,11 +588,5 @@ describe('SandboxStatusBadge', () => {
         true,
       ),
     ).toBe('sandbox/76a89ce7…/subdir');
-    expect(
-      formatSandboxWorkspacePath(
-        'C:/Users/demo/.shellspan/windows-agent-workspaces/76a89ce70123456789abcdef01234567',
-        true,
-      ),
-    ).toBe('sandbox/76a89ce7…');
   });
 });

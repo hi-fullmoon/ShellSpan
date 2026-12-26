@@ -13,15 +13,10 @@ import {
 } from '@/lib/ai/session-ownership';
 
 const SPLIT_KEY = 'shellspan.agentWorkspace.split';
-const LEGACY_SPLIT_KEY = 'shellspan.focus.split';
 const SIDEBAR_OPEN_KEY = 'shellspan.agentWorkspace.sidebarOpen';
-const LEGACY_SIDEBAR_OPEN_KEY = 'shellspan.focus.sidebarOpen';
 const SIDEBAR_WIDTH_KEY = 'shellspan.agentWorkspace.sidebarWidth';
-const LEGACY_SIDEBAR_WIDTH_KEY = 'shellspan.focus.sidebarWidth';
 const FILE_EXPLORER_WIDTH_KEY = 'shellspan.agentWorkspace.fileExplorerWidth';
-const LEGACY_FILE_EXPLORER_WIDTH_KEY = 'shellspan.focus.fileExplorerWidth';
 const ACTIVE_LANE_KEY = 'shellspan.agentWorkspace.activeLane';
-const LEGACY_ACTIVE_LANE_KEY = 'shellspan.focus.activeLane';
 const CONVERSATION_SESSION_ID_KEY = 'shellspan.agentWorkspace.conversationSessionId';
 
 const DEFAULT_SIDEBAR_WIDTH = 256;
@@ -34,10 +29,6 @@ export const AGENT_WORKSPACE_FILE_EXPLORER_DEFAULT_WIDTH = 224;
 export const AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH = 160;
 export const AGENT_WORKSPACE_FILE_EXPLORER_MAX_WIDTH = 420;
 
-function readAgentWorkspaceValue(key: string, legacyKey: string): string | null {
-  return readLocalState(key) ?? readLocalState(legacyKey);
-}
-
 function persistAgentWorkspaceValue(key: string, value: string): void {
   try {
     saveLocalState(key, value);
@@ -48,7 +39,7 @@ function persistAgentWorkspaceValue(key: string, value: string): void {
 
 function savedSplit(): number {
   try {
-    const value = Number(readAgentWorkspaceValue(SPLIT_KEY, LEGACY_SPLIT_KEY));
+    const value = Number(readLocalState(SPLIT_KEY));
     return Number.isFinite(value) && value >= 0.3 && value <= 0.75 ? value : 0.6;
   } catch {
     return 0.6;
@@ -57,7 +48,7 @@ function savedSplit(): number {
 
 function savedSidebarOpen(): boolean {
   try {
-    const raw = readAgentWorkspaceValue(SIDEBAR_OPEN_KEY, LEGACY_SIDEBAR_OPEN_KEY);
+    const raw = readLocalState(SIDEBAR_OPEN_KEY);
     if (raw === 'false') return false;
     return true;
   } catch {
@@ -67,7 +58,7 @@ function savedSidebarOpen(): boolean {
 
 function savedSidebarWidth(): number {
   try {
-    const value = Number(readAgentWorkspaceValue(SIDEBAR_WIDTH_KEY, LEGACY_SIDEBAR_WIDTH_KEY));
+    const value = Number(readLocalState(SIDEBAR_WIDTH_KEY));
     return Number.isFinite(value) && value >= MIN_SIDEBAR_WIDTH && value <= MAX_SIDEBAR_WIDTH
       ? value
       : DEFAULT_SIDEBAR_WIDTH;
@@ -78,7 +69,7 @@ function savedSidebarWidth(): number {
 
 function savedFileExplorerWidth(): number {
   try {
-    const value = Number(readAgentWorkspaceValue(FILE_EXPLORER_WIDTH_KEY, LEGACY_FILE_EXPLORER_WIDTH_KEY));
+    const value = Number(readLocalState(FILE_EXPLORER_WIDTH_KEY));
     return Number.isFinite(value)
       && value >= AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH
       && value <= AGENT_WORKSPACE_FILE_EXPLORER_MAX_WIDTH
@@ -91,7 +82,7 @@ function savedFileExplorerWidth(): number {
 
 function savedActiveLane(): AgentWorkspaceSessionLane | null {
   try {
-    const raw = readAgentWorkspaceValue(ACTIVE_LANE_KEY, LEGACY_ACTIVE_LANE_KEY);
+    const raw = readLocalState(ACTIVE_LANE_KEY);
     return raw === 'project' || raw === 'terminal' ? raw : null;
   } catch {
     return null;

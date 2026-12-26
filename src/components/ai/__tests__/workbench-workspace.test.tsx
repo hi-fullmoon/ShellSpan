@@ -45,7 +45,7 @@ function createMockAdapter(overrides?: Partial<AiSessionAdapter<'agent'>>): AiSe
     open: vi.fn(async () => { throw new Error('not found'); }),
     create: vi.fn(async () => { throw new Error('unused'); }),
     submit: vi.fn(async (_sessionId, input) => ({
-      sessionId: 'workbench-agent-1',
+      sessionId: 'agent-workspace-project-1',
       clientOperationId: input.clientOperationId,
       mode: input.mode,
     })),
@@ -723,110 +723,6 @@ describe('Workbench local workspace mode (M1)', () => {
     expect(submittedCreate.capabilityScope).toBeUndefined();
     expect(submittedCreate.target.cwd).toBeUndefined();
     expect(submittedCreate.target.localRoot).toBeUndefined();
-  });
-
-  it('keeps legacy ask-only focus-project sessions truthfully in ask mode when reopened', async () => {
-    const legacySessionId = 'agent-workspace-project-legacy-ask';
-    useAgentWorkspaceStore.setState({ conversationSessionId: legacySessionId });
-    const adapter = createMockAdapter({
-      list: vi.fn(async () => ({
-        sessions: [{
-          id: legacySessionId,
-          kind: 'agent' as const,
-          title: 'Legacy Ask Session',
-          updatedAt: '2026-12-20T00:00:00Z',
-          status: 'idle' as const,
-          scopeKey: 'workbench-ai',
-          targetId: 'workbench-ai',
-          targetLabel: t('agentWorkspace.sidebar.general'),
-          archived: false,
-        }],
-      })),
-      open: vi.fn(async () => ({
-        summary: {
-          id: legacySessionId,
-          kind: 'agent' as const,
-          title: 'Legacy Ask Session',
-          updatedAt: '2026-12-20T00:00:00Z',
-          status: 'idle' as const,
-          scopeKey: 'workbench-ai',
-          targetId: 'workbench-ai',
-          targetLabel: t('agentWorkspace.sidebar.general'),
-          archived: false,
-        },
-        snapshot: {
-          kind: 'agent' as const,
-          value: {
-            header: {
-              sessionId: legacySessionId,
-              taskId: `conversation-${legacySessionId}`,
-              goal: 'Hello',
-              title: 'Legacy Ask Session',
-              target: {
-                kind: 'local' as const,
-                targetId: 'workbench-ai',
-                sessionId: 'workbench-ai',
-                label: t('agentWorkspace.sidebar.general'),
-              },
-              permissionMode: 'requestApproval' as const,
-              executionSurface: 'direct' as const,
-              capabilityScope: {
-                toolNames: ['ask_user_question'],
-                effects: ['none' as const],
-                targetIds: ['workbench-ai'],
-              },
-              createdAtUnixMs: 1_700_000_000_000,
-            },
-            status: 'idle' as const,
-            ended: false,
-            archived: false,
-            eventCount: 1,
-            surface: {
-              generation: 0,
-              messages: [],
-              context: [],
-              appliedSeq: 1,
-            },
-            inbox: { nextTurn: [], nextStep: [] },
-            task: {
-              taskId: `conversation-${legacySessionId}`,
-              goal: 'Hello',
-              successCriteria: [],
-              evidence: [],
-              plan: undefined,
-            },
-            recovery: {
-              kind: 'idle' as const,
-              status: 'none' as const,
-              summary: '',
-              lastCommittedSeq: 1,
-            },
-          },
-        },
-        nodes: [],
-        activityNodes: [],
-        status: 'idle' as const,
-        pendingApproval: null,
-        pendingQuestion: null,
-        pendingSkillProposal: null,
-        error: null,
-        throughSeq: 1,
-        canLoadOlder: false,
-        inbox: [],
-        metadataEvents: [],
-      })),
-    });
-
-    render(
-      <TooltipProvider>
-        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
-      </TooltipProvider>,
-    );
-
-    await waitFor(() => {
-      expect(document.querySelector('[data-ai-mode="ask"]')).not.toBeNull();
-    });
-    expect(screen.getByText(t('ai.workbench.capabilityNote'))).toBeVisible();
   });
 
   it('consumes terminal Send-to-AI insertions while Focus Mode is in the project lane', async () => {
