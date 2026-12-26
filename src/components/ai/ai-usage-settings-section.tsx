@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { EmptyState } from '@/components/ui/empty-state';
+import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -132,6 +133,7 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
   const mountedRef = useRef(true);
   const overviewRevRef = useRef(0);
   const dayRevRef = useRef(0);
+  const rankViewportRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -386,6 +388,114 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
     0,
     activeBreakdown.requests - activeBreakdown.reportedRequests,
   );
+
+  const activeScopeLabel = selectedDay
+    ? t('settings.usage.scope.day', { day: selectedDay })
+    : t('settings.usage.scope.range', { days: rangeDays });
+
+  const renderModelRow = (row: TokenUsageModelRow): React.ReactNode => {
+    const totalDenom = Math.max(1, activeBreakdown.totalTokens);
+    const pct = activeBreakdown.totalTokens > 0
+      ? (row.totalTokens / totalDenom) * 100
+      : 0;
+    const rowCacheRate = computeCacheHitRate(row);
+    const Icon = PRESET_ICONS[normalizePreset(row.providerPreset)];
+    const isActiveModel = modelFilter === row.modelId;
+
+    return (
+      <button
+        key={`${row.providerPreset}:${row.modelId}`}
+        type="button"
+        aria-pressed={isActiveModel}
+        onClick={() => setModelFilter(isActiveModel ? null : row.modelId)}
+        className={cn(
+          'relative flex w-full min-w-0 flex-col gap-0.5 overflow-hidden rounded-lg border px-2.5 py-1 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset',
+          isActiveModel
+            ? 'border-primary/40 bg-primary/8'
+            : 'border-transparent hover:bg-accent',
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-150',
+            isActiveModel ? 'bg-primary/12' : 'bg-primary/[0.07]',
+          )}
+          style={{ width: `${pct > 0 ? Math.max(2, Math.min(100, pct)) : 0}%` }}
+        />
+        <div className="relative z-10 flex min-w-0 items-center justify-between gap-2 leading-4">
+          <div className="flex min-w-0 items-center gap-1">
+            <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+              {row.modelId}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 tabular-nums">
+            <span className="font-semibold text-foreground">
+              {formatCompactTokens(row.totalTokens)}
+            </span>
+            <span className="w-11 text-right text-muted-foreground">
+              {pct.toFixed(1)}%
+            </span>
+          </div>
+        </div>
+        <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] leading-4 tabular-nums text-muted-foreground">
+          <span>
+            {t('settings.usage.tooltip.requests', {
+              count: formatExactCount(row.requests, locale),
+            })}
+          </span>
+          {rowCacheRate !== null && (
+            <span>
+              {t('settings.usage.rank.cacheHit', {
+                rate: Math.round(rowCacheRate),
+              })}
+            </span>
+          )}
+        </div>
+      </button>
+    );
+  };
+
+  const renderSourceRow = (row: TokenUsageSourceRow): React.ReactNode => {
+    const totalDenom = Math.max(1, activeBreakdown.totalTokens);
+    const pct = activeBreakdown.totalTokens > 0
+      ? (row.totalTokens / totalDenom) * 100
+      : 0;
+
+    return (
+      <div
+        key={row.sourceKind}
+        className="relative flex min-w-0 flex-col gap-0.5 overflow-hidden rounded-lg border border-transparent px-2.5 py-1 text-xs"
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-primary/[0.07] transition-[width] duration-150"
+          style={{ width: `${pct > 0 ? Math.max(2, Math.min(100, pct)) : 0}%` }}
+        />
+        <div className="relative z-10 flex min-w-0 items-center justify-between gap-2 leading-4">
+          <span className="min-w-0 truncate font-medium text-foreground">
+            {t(SOURCE_LABEL_KEYS[row.sourceKind])}
+          </span>
+          <div className="flex shrink-0 items-center gap-2 tabular-nums">
+            <span className="font-semibold text-foreground">
+              {formatCompactTokens(row.totalTokens)}
+            </span>
+            <span className="w-11 text-right text-muted-foreground">
+              {pct.toFixed(1)}%
+            </span>
+          </div>
+        </div>
+        <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] leading-4 tabular-nums text-muted-foreground">
+          <span>
+            {t('settings.usage.tooltip.requests', {
+              count: formatExactCount(row.requests, locale),
+            })}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -678,6 +788,7 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
           />
         ) : (
           <div
+            data-usage-breakdown-grid=""
             className={cn(
               'grid grid-cols-1 gap-3 transition-opacity duration-150 @min-[40rem]:grid-cols-2',
               dayLoading && 'opacity-70',
@@ -685,17 +796,15 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
           >
           {/* Token breakdown card */}
           <Card size="sm" radius="compact" variant="outline">
-            <CardHeader className="items-center">
+            <CardHeader className="min-h-6 items-center">
               <CardTitle>{t('settings.usage.breakdown.title')}</CardTitle>
               <CardAction>
                 <span className="rounded-md bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
-                  {selectedDay
-                    ? t('settings.usage.scope.day', { day: selectedDay })
-                    : t('settings.usage.scope.range', { days: rangeDays })}
+                  {activeScopeLabel}
                 </span>
               </CardAction>
             </CardHeader>
-            <CardContent className="flex min-w-0 flex-col gap-3">
+            <CardContent className="flex min-w-0 flex-1 flex-col gap-3">
               <div className="flex h-2.5 w-full gap-px overflow-hidden rounded-full bg-muted">
                 {breakdownItems
                   .filter((item) => item.includeInBar && item.value > 0)
@@ -712,7 +821,7 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
               </div>
 
               {activeBreakdown.totalTokens === 0 ? (
-                <p className="py-3 text-center text-xs text-muted-foreground">
+                <p className="flex flex-1 items-center justify-center py-3 text-center text-xs text-muted-foreground">
                   {t('settings.usage.breakdown.emptyDay')}
                 </p>
               ) : (
@@ -749,147 +858,70 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
             </CardContent>
           </Card>
 
-          {/* Model / Source distribution card */}
-          <Card size="sm" radius="compact" variant="outline">
-            <CardHeader className="items-center">
-              <CardTitle>
-                {rankTab === 'model'
-                  ? t('settings.usage.rank.modelsTitle')
-                  : t('settings.usage.rank.sourcesTitle')}
-              </CardTitle>
-              <CardAction>
-                <ToggleGroup
-                  variant="surface"
-                  size="xs"
-                  spacing={0.5}
-                  value={[rankTab]}
-                  onValueChange={(values) => {
-                    const next = values[0];
-                    if (next === 'model' || next === 'source') setRankTab(next);
-                  }}
-                  aria-label={t('settings.usage.rank.dimensionLabel')}
+          {/* Model / Source distribution card — anchored to left card height on wide screens */}
+          <div className="min-w-0 @min-[40rem]:relative">
+            <Card
+              size="sm"
+              radius="compact"
+              variant="outline"
+              className="min-h-0 pb-0 @min-[40rem]:absolute @min-[40rem]:inset-0"
+            >
+              <CardHeader className="min-h-6 shrink-0 items-center">
+                <CardTitle>
+                  {rankTab === 'model'
+                    ? t('settings.usage.rank.modelsTitle')
+                    : t('settings.usage.rank.sourcesTitle')}
+                </CardTitle>
+                <CardAction>
+                  <ToggleGroup
+                    variant="surface"
+                    size="xs"
+                    spacing={0.5}
+                    value={[rankTab]}
+                    onValueChange={(values) => {
+                      const next = values[0];
+                      if (next === 'model' || next === 'source') {
+                        setRankTab(next);
+                        if (rankViewportRef.current) rankViewportRef.current.scrollTop = 0;
+                      }
+                    }}
+                    aria-label={t('settings.usage.rank.dimensionLabel')}
+                  >
+                    <ToggleGroupItem value="model">{t('settings.usage.rank.byModel')}</ToggleGroupItem>
+                    <ToggleGroupItem value="source">{t('settings.usage.rank.bySource')}</ToggleGroupItem>
+                  </ToggleGroup>
+                </CardAction>
+              </CardHeader>
+              <CardContent className="flex min-h-0 min-w-0 flex-1 flex-col px-0">
+                <ScrollArea
+                  viewportRef={rankViewportRef}
+                  size="default"
+                  className="max-h-60 min-h-0 flex-1 @min-[40rem]:max-h-none"
                 >
-                  <ToggleGroupItem value="model">{t('settings.usage.rank.byModel')}</ToggleGroupItem>
-                  <ToggleGroupItem value="source">{t('settings.usage.rank.bySource')}</ToggleGroupItem>
-                </ToggleGroup>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="flex min-w-0 flex-col gap-2">
-              {rankTab === 'model' ? (
-                activeModels.length === 0 ? (
-                  <p className="py-3 text-center text-xs text-muted-foreground">
-                    {t('settings.usage.rank.empty')}
-                  </p>
-                ) : (
-                  activeModels.slice(0, 8).map((row) => {
-                    const totalDenom = Math.max(1, activeBreakdown.totalTokens);
-                    const pct = activeBreakdown.totalTokens > 0
-                      ? (row.totalTokens / totalDenom) * 100
-                      : 0;
-                    const rowCacheRate = computeCacheHitRate(row);
-                    const Icon = PRESET_ICONS[normalizePreset(row.providerPreset)];
-                    const isActiveModel = modelFilter === row.modelId;
-
-                    return (
-                      <button
-                        key={`${row.providerPreset}:${row.modelId}`}
-                        type="button"
-                        onClick={() => setModelFilter(isActiveModel ? null : row.modelId)}
-                        className={cn(
-                          'flex w-full min-w-0 flex-col gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
-                          isActiveModel
-                            ? 'border-primary/40 bg-primary/8'
-                            : 'border-transparent hover:bg-accent',
-                        )}
-                      >
-                        <div className="flex min-w-0 items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                              {row.modelId}
-                            </span>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                            <span className="font-semibold text-foreground">
-                              {formatCompactTokens(row.totalTokens)}
-                            </span>
-                            <span className="w-9 text-right text-muted-foreground">
-                              {pct.toFixed(0)}%
-                            </span>
-                          </div>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full rounded-full bg-primary/75"
-                            style={{ width: `${Math.max(2, pct)}%` }}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-2 tabular-nums text-muted-foreground">
-                          <span>
-                            {t('settings.usage.tooltip.requests', {
-                              count: formatExactCount(row.requests, locale),
-                            })}
-                          </span>
-                          {rowCacheRate !== null && (
-                            <span>
-                              {t('settings.usage.rank.cacheHit', {
-                                rate: Math.round(rowCacheRate),
-                              })}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })
-                )
-              ) : activeSources.length === 0 ? (
-                <p className="py-3 text-center text-xs text-muted-foreground">
-                  {t('settings.usage.rank.empty')}
-                </p>
-              ) : (
-                activeSources.map((row) => {
-                  const totalDenom = Math.max(1, activeBreakdown.totalTokens);
-                  const pct = activeBreakdown.totalTokens > 0
-                    ? (row.totalTokens / totalDenom) * 100
-                    : 0;
-                  return (
-                    <div
-                      key={row.sourceKind}
-                      className="flex min-w-0 flex-col gap-1.5 rounded-lg px-2.5 py-2 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center justify-between gap-2">
-                        <span className="min-w-0 truncate font-medium text-foreground">
-                          {t(SOURCE_LABEL_KEYS[row.sourceKind])}
-                        </span>
-                        <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                          <span className="font-semibold text-foreground">
-                            {formatCompactTokens(row.totalTokens)}
-                          </span>
-                          <span className="w-9 text-right text-muted-foreground">
-                            {pct.toFixed(0)}%
-                          </span>
-                        </div>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary/75"
-                          style={{ width: `${Math.max(2, pct)}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 tabular-nums text-muted-foreground">
-                        <span>
-                          {t('settings.usage.tooltip.requests', {
-                            count: formatExactCount(row.requests, locale),
-                          })}
-                        </span>
-                        <span>{pct.toFixed(1)}%</span>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </CardContent>
-          </Card>
+                  <ScrollAreaContent
+                    className="flex min-h-full flex-col gap-1 px-3 pb-3 group-data-[has-overflow-y]/scroll-area:pr-4"
+                    style={{ minWidth: 0 }}
+                  >
+                    {rankTab === 'model' ? (
+                      activeModels.length === 0 ? (
+                        <p className="flex flex-1 items-center justify-center py-3 text-center text-xs text-muted-foreground">
+                          {t('settings.usage.rank.empty')}
+                        </p>
+                      ) : (
+                        activeModels.map((row) => renderModelRow(row))
+                      )
+                    ) : activeSources.length === 0 ? (
+                      <p className="flex flex-1 items-center justify-center py-3 text-center text-xs text-muted-foreground">
+                        {t('settings.usage.rank.empty')}
+                      </p>
+                    ) : (
+                      activeSources.map((row) => renderSourceRow(row))
+                    )}
+                  </ScrollAreaContent>
+                </ScrollArea>
+              </CardContent>
+            </Card>
+          </div>
           </div>
         )}
       </div>

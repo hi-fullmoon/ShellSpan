@@ -235,4 +235,55 @@ describe('AiUsageSettingsSection', () => {
     });
     expect(screen.getByRole('grid', { name: 'Daily token usage heatmap calendar' })).toBeInTheDocument();
   });
+
+  it('anchors the rank card to the breakdown card height with an internal ScrollArea for overflow', async () => {
+    const models = Array.from({ length: 10 }, (_, index) => ({
+      modelId: `model-${index + 1}`,
+      providerPreset: 'openai',
+      requests: 12 - index,
+      reportedRequests: 12 - index,
+      uncachedInputTokens: 50_000,
+      cacheReadTokens: 100_000,
+      cacheWriteTokens: 0,
+      outputTokens: 20_000,
+      reasoningTokens: 0,
+      totalTokens: 170_000 - index * 10_000,
+    }));
+
+    mockGetOverview.mockResolvedValue(
+      buildOverview({
+        byModel: models,
+        bySource: [
+          { sourceKind: 'main', requests: 20, reportedRequests: 20, totalTokens: 600_000 },
+          { sourceKind: 'title', requests: 4, reportedRequests: 4, totalTokens: 50_000 },
+        ],
+      }),
+    );
+
+    const { container } = render(
+      <TooltipProvider>
+        <AiUsageSettingsSection active />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('model-1')).toBeInTheDocument();
+    });
+
+    // All models render inside the card's ScrollArea without artificial min-height padding or truncation.
+    expect(screen.getByText('model-10')).toBeInTheDocument();
+    const breakdownGrid = container.querySelector('[data-usage-breakdown-grid]');
+    expect(breakdownGrid).toHaveClass('@min-[40rem]:grid-cols-2');
+    const anchoredCard = breakdownGrid?.querySelector('[class*="@min-[40rem]:absolute"]');
+    expect(anchoredCard).not.toBeNull();
+    expect(anchoredCard).toHaveClass('@min-[40rem]:inset-0', 'pb-0');
+
+    const scrollContent = anchoredCard?.querySelector('[data-slot="scroll-area-content"]');
+    expect(scrollContent).toHaveClass('px-3', 'pb-3', 'group-data-[has-overflow-y]/scroll-area:pr-4');
+
+    // Switching to By source keeps the same anchored card structure.
+    fireEvent.click(screen.getByRole('button', { name: 'By source' }));
+    expect(screen.getByText('Main session')).toBeInTheDocument();
+    expect(screen.getByText('Title generation')).toBeInTheDocument();
+  });
 });
