@@ -139,20 +139,6 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
 
 export type TerminalCommandBlocks = ReturnType<typeof createTerminalCommandBlocks>;
 
-export function terminalCommandLineRange(
-  terminal: Terminal,
-  block: TerminalCommandBlock,
-): { start: number; end: number } | null {
-  if (terminal.buffer.active.type !== 'normal') return null;
-  if (!block.prompt || block.prompt.isDisposed) return null;
-  const start = block.prompt.line;
-  if (block.output && !block.output.marker.isDisposed) {
-    const rawEnd = block.output.column === 0 ? block.output.marker.line - 1 : block.output.marker.line;
-    return { start, end: Math.max(start, rawEnd) };
-  }
-  return { start, end: start };
-}
-
 export function terminalCommandBlockRowRange(
   terminal: Terminal,
   block: TerminalCommandBlock,

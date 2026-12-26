@@ -24,7 +24,6 @@ import { TerminalSearch } from './terminal-search';
 import { TerminalResizeIndicator } from './terminal-resize-indicator';
 import { TerminalPastePreview } from './terminal-paste-preview';
 import { clearTerminalScreen, TerminalContentMenu } from './terminal-content-menu';
-import { TerminalCommandBlockOverlay } from './terminal-command-block-overlay';
 import { openTerminalTask, terminalTaskWorkspace, useTerminalTaskNavigation } from './agent-terminal-task-navigation';
 import { useAgentQuestionStore } from '@/stores/agentQuestionStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
@@ -1339,7 +1338,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         <TerminalContentMenu session={activeSession} terminal={terminal} onPaste={pasteText} onSearch={handleOpenSearch}>
           <div ref={paneRef} data-terminal-measure-session={activeSession?.sessionId} className="h-full w-full p-0" />
         </TerminalContentMenu>
-        {terminal && activeSessionId && activeSession?.currentDirectory && <TerminalCommandBlockOverlay terminal={terminal} sessionId={activeSessionId} />}
         {showResizeIndicator && terminal && (
           <TerminalResizeIndicator key={`resize:${activeSessionId}`} terminal={terminal} boundary={resizeBoundaryRef} />
         )}
