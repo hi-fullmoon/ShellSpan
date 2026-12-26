@@ -28,20 +28,6 @@ const logger = createLogger('appStore');
 
 const CURRENT_SHORTCUTS_VERSION = 2;
 
-// These actions were added to an existing persisted shortcut map. An older
-// customization takes precedence when a newly introduced default overlaps it.
-const SHORTCUT_MIGRATION_ACTIONS: readonly ShortcutAction[] = [
-  'openCommandPalette', 'newTerminalTab', 'newSftpConnection',
-  'findSftp', 'closeSftpTab', 'switchSftpTab', 'nextSftpTab', 'previousSftpTab',
-  'terminalZoomPane', 'terminalEqualizePanes', 'terminalSwapPane',
-  'terminalPreviousCommand', 'terminalNextCommand',
-  'openShortcuts', 'toggleAgentWorkspace', 'toggleAgentWorkspaceSidebar',
-  'terminalClearScreen', 'terminalSendToAi',
-  'terminalToggleBroadcast', 'terminalScrollToBottom',
-  'sftpRefresh', 'sftpNewFolder', 'sftpToggleHiddenFiles',
-  'sftpFocusPath', 'sftpParentDirectory', 'sftpOpenTerminalHere',
-];
-
 export const DEFAULT_SHORTCUTS: ShortcutBindings = {
   openWorkbench: 'mod+1',
   openTerminal: 'mod+2',
@@ -267,7 +253,7 @@ export const MIN_TERMINAL_SIDE_TAB_WIDTH = 128;
 export const MAX_TERMINAL_SIDE_TAB_WIDTH = 360;
 
 export function normalizeTerminalTabPosition(value: unknown): TerminalTabPosition {
-  return value === 'left' || value === 'right' ? 'left' : 'top';
+  return value === 'left' ? 'left' : 'top';
 }
 
 export function normalizeTerminalSideTabWidth(value: unknown): number {
@@ -341,11 +327,6 @@ function getDefaultPreferences(): AppPreferences {
 
 const defaults = getDefaultPreferences();
 
-const LEGACY_SHORTCUT_ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
-  toggleAgentWorkspace: 'toggleFocusMode',
-  toggleAgentWorkspaceSidebar: 'toggleFocusSidebar',
-};
-
 export function mergeShortcutBindings(
   value: unknown,
   storedVersion = 1,
@@ -356,12 +337,8 @@ export function mergeShortcutBindings(
   const merged = Object.fromEntries(
     (Object.entries(DEFAULT_SHORTCUTS) as Array<[ShortcutAction, string]>).map(
       ([action, fallback]) => {
-        const legacyKey = LEGACY_SHORTCUT_ACTION_KEYS[action];
-        const candidate = stored[action] !== undefined
-          ? stored[action]
-          : (legacyKey ? stored[legacyKey] : undefined);
-        const usable = typeof candidate === 'string'
-          && (candidate.length > 0 || SHORTCUT_MIGRATION_ACTIONS.includes(action));
+        const candidate = stored[action];
+        const usable = typeof candidate === 'string' && candidate.length > 0;
         return [action, usable ? candidate : fallback];
       },
     ),
@@ -392,14 +369,14 @@ export function mergeShortcutBindings(
     }
   }
 
-  for (const action of SHORTCUT_MIGRATION_ACTIONS) {
-    const legacyKey = LEGACY_SHORTCUT_ACTION_KEYS[action];
-    const raw = stored[action] !== undefined ? stored[action] : (legacyKey ? stored[legacyKey] : undefined);
+  for (const action of Object.keys(DEFAULT_SHORTCUTS) as ShortcutAction[]) {
+    const raw = stored[action];
     const hasValidStored = typeof raw === 'string' && raw.length > 0;
     if (!hasValidStored && findShortcutConflict(merged, action, merged[action])) {
       merged[action] = '';
     }
   }
+
   return merged;
 }
 
@@ -428,12 +405,9 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
   for (const [key, value] of entries) {
     try { prefs[key] = JSON.parse(value); } catch { prefs[key] = value; }
   }
-  const savedPetdex = prefs.petdexConfiguration;
-  if (savedPetdex && typeof savedPetdex === 'object') {
-    Object.assign(prefs, normalizePetdexMessagePreferences(savedPetdex));
-    if ('enabled' in savedPetdex && typeof savedPetdex.enabled === 'boolean') prefs.petdexEnabled = savedPetdex.enabled;
-    if ('categories' in savedPetdex) prefs.petdexCategories = savedPetdex.categories;
-  }
+  const savedPetdex = prefs.petdexConfiguration && typeof prefs.petdexConfiguration === 'object'
+    ? prefs.petdexConfiguration as Record<string, unknown>
+    : null;
 
   return {
     theme: (prefs.theme as ThemeMode) ?? defaults.theme,
@@ -455,12 +429,10 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
     startupUpdateCheck: (prefs.startupUpdateCheck as boolean) ?? defaults.startupUpdateCheck,
     showAgentWorkspace: typeof prefs.showAgentWorkspace === 'boolean'
       ? prefs.showAgentWorkspace
-      : typeof prefs.showFocusMode === 'boolean'
-        ? prefs.showFocusMode
-        : defaults.showAgentWorkspace,
-    petdexEnabled: (prefs.petdexEnabled as boolean) ?? defaults.petdexEnabled,
-    petdexCategories: normalizePetdexCategories(prefs.petdexCategories),
-    ...normalizePetdexMessagePreferences(prefs),
+      : defaults.showAgentWorkspace,
+    petdexEnabled: typeof savedPetdex?.enabled === 'boolean' ? savedPetdex.enabled : defaults.petdexEnabled,
+    petdexCategories: normalizePetdexCategories(savedPetdex?.categories),
+    ...normalizePetdexMessagePreferences(savedPetdex ?? {}),
     startupSection: (prefs.startupSection as AppSection) ?? defaults.startupSection,
     terminalFontSize: normalizeTerminalFontSize(prefs.terminalFontSize),
     terminalFontFamily: (prefs.terminalFontFamily as TerminalFontFamily) ?? defaults.terminalFontFamily,

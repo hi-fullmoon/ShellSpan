@@ -164,8 +164,14 @@ describe('appStore', () => {
     });
   });
 
-  it('migrates the legacy opt-in through the configuration command without debounced overwrites', async () => {
-    mocks.loadPreferences.mockResolvedValue([['petdexEnabled', 'true']]);
+  it('hydrates Petdex configuration through the configuration command without debounced overwrites', async () => {
+    mocks.loadPreferences.mockResolvedValue([['petdexConfiguration', JSON.stringify({
+      enabled: true,
+      categories: { ssh: true, sftp: true, ai: false },
+      petdexMessagesEnabled: false,
+      petdexMessageDetailsEnabled: false,
+      locale: 'zh-CN',
+    })]]);
 
     await useAppStore.getState().hydrateFromDb();
 
@@ -221,7 +227,13 @@ describe('appStore', () => {
   });
 
   it('fails closed when a persisted Petdex opt-in cannot reach the backend', async () => {
-    mocks.loadPreferences.mockResolvedValue([['petdexEnabled', 'true']]);
+    mocks.loadPreferences.mockResolvedValue([['petdexConfiguration', JSON.stringify({
+      enabled: true,
+      categories: { ssh: true, sftp: true, ai: false },
+      petdexMessagesEnabled: false,
+      petdexMessageDetailsEnabled: false,
+      locale: 'zh-CN',
+    })]]);
     mocks.configurePetdex.mockRejectedValueOnce(new Error('backend unavailable'));
 
     await useAppStore.getState().hydrateFromDb();
@@ -488,27 +500,5 @@ describe('appStore', () => {
         ['terminalSideTabCollapsed', 'false'],
       ]),
     );
-
-    vi.useRealTimers();
-    mocks.loadPreferences.mockResolvedValue([
-      ['terminalTabPosition', JSON.stringify('right')],
-    ]);
-
-    await useAppStore.getState().hydrateFromDb();
-
-    expect(useAppStore.getState().terminalTabPosition).toBe('left');
-  });
-
-  it('migrates legacy showFocusMode and toggleFocus* shortcuts during hydration', async () => {
-    mocks.loadPreferences.mockResolvedValue([
-      ['showFocusMode', JSON.stringify(true)],
-      ['shortcuts', JSON.stringify({ toggleFocusMode: 'mod+alt+f', toggleFocusSidebar: 'mod+alt+b' })],
-    ]);
-
-    await useAppStore.getState().hydrateFromDb();
-
-    expect(useAppStore.getState().showAgentWorkspace).toBe(true);
-    expect(useAppStore.getState().shortcuts.toggleAgentWorkspace).toBe('mod+alt+f');
-    expect(useAppStore.getState().shortcuts.toggleAgentWorkspaceSidebar).toBe('mod+alt+b');
   });
 });
