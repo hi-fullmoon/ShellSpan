@@ -898,8 +898,15 @@ pub(crate) async fn open_local_sandbox_terminal(
         let prior = agent_runtime
             .terminal_broker()
             .active_sandbox_transports_for_agent(&agent_session_id)?;
+        let mut closed_ids = std::collections::HashSet::new();
         for (existing_id, _) in prior {
+            closed_ids.insert(existing_id.clone());
             let _ = agent_runtime.close_terminal(&state, &existing_id).await;
+        }
+        if let Some(replaces_id) = replaces_session_id.as_deref() {
+            if !closed_ids.contains(replaces_id) {
+                let _ = agent_runtime.close_terminal(&state, replaces_id).await;
+            }
         }
         let state = state.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -1681,6 +1688,8 @@ fn create_local_session_blocking(
         };
         let (output_tx, output_rx) = bounded::<Vec<u8>>(LOCAL_OUTPUT_QUEUE_CAPACITY);
         let (child_exit_tx, child_exit_rx) = bounded::<()>(1);
+        #[cfg(unix)]
+        let child_pid = child.process_id();
         let mut child_killer = child.clone_killer();
         let child_handle = thread::spawn(move || {
             #[cfg(windows)]
@@ -1926,6 +1935,15 @@ fn create_local_session_blocking(
             };
             crossbeam_channel::select_biased! {
                 recv(shutdown_timeout) -> _ => {
+                    #[cfg(unix)]
+                    if !child_exited || !reader_closed {
+                        if let Some(pid) = child_pid {
+                            let pgid = pid as libc::pid_t;
+                            if pgid > 0 {
+                                let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+                            }
+                        }
+                    }
                     #[cfg(all(
                         feature = "native-input-acceptance",
                         debug_assertions,
@@ -3919,6 +3937,8 @@ pub(crate) async fn read_remote_file_for_edit(
 #[tauri::command]
 pub(crate) async fn write_remote_file(
     app: AppHandle,
+    db: State<'_, crate::db::Database>,
+    orphans: State<'_, crate::sftp_orphans::SftpOrphanRegistry>,
     credentials: State<'_, crate::keychain::CredentialManager>,
     mut request: WriteRemoteFileRequest,
     pool: State<'_, SftpPool>,
@@ -3933,6 +3953,8 @@ pub(crate) async fn write_remote_file(
         request.force,
         summarize_remote_connection_request(&request.connection)
     );
+    let db = db.inner().clone();
+    let orphans = orphans.inner().clone();
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
@@ -3961,6 +3983,8 @@ pub(crate) async fn write_remote_file(
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
+        let orphan_context =
+            crate::sftp_orphans::SftpOrphanContext::new(db, orphans, &request.connection);
         crate::connection::interactive_auth::with_prompt_scope(
             prompt_app,
             format!("sftp-edit-write-{}", uuid::Uuid::new_v4()),
@@ -3971,6 +3995,7 @@ pub(crate) async fn write_remote_file(
                     Some(&pool),
                     Some(&known_hosts),
                     task_cancel_flag,
+                    Some(&orphan_context),
                 )
             },
         )
@@ -4391,8 +4416,10 @@ fn expand_home_path(path: &str, home: &std::path::Path) -> std::path::PathBuf {
         )
 }
 
+const MAX_READ_TEXT_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
 #[tauri::command]
-pub(crate) fn read_text_file(app: AppHandle, path: String) -> Result<String, String> {
+pub(crate) async fn read_text_file(app: AppHandle, path: String) -> Result<String, String> {
     let resolved = if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
         let home = app
             .path()
@@ -4402,8 +4429,34 @@ pub(crate) fn read_text_file(app: AppHandle, path: String) -> Result<String, Str
     } else {
         std::path::PathBuf::from(&path)
     };
-    std::fs::read_to_string(&resolved)
-        .map_err(|e| format!("failed to read file {}: {e}", resolved.display()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let metadata = std::fs::metadata(&resolved)
+            .map_err(|e| format!("failed to inspect file {}: {e}", resolved.display()))?;
+        if metadata.len() > MAX_READ_TEXT_FILE_BYTES {
+            return Err(format!(
+                "file {} exceeds maximum readable size ({} bytes)",
+                resolved.display(),
+                MAX_READ_TEXT_FILE_BYTES
+            ));
+        }
+        let file = std::fs::File::open(&resolved)
+            .map_err(|e| format!("failed to read file {}: {e}", resolved.display()))?;
+        let mut bytes = Vec::with_capacity((metadata.len() as usize).min(64 * 1024));
+        std::io::Read::take(file, MAX_READ_TEXT_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("failed to read file {}: {e}", resolved.display()))?;
+        if bytes.len() as u64 > MAX_READ_TEXT_FILE_BYTES {
+            return Err(format!(
+                "file {} exceeds maximum readable size ({} bytes)",
+                resolved.display(),
+                MAX_READ_TEXT_FILE_BYTES
+            ));
+        }
+        String::from_utf8(bytes)
+            .map_err(|e| format!("file {} is not valid UTF-8: {e}", resolved.display()))
+    })
+    .await
+    .map_err(|e| format!("failed to join text file read task: {e}"))?
 }
 
 #[tauri::command]
@@ -5039,10 +5092,17 @@ fn list_local_directory_blocking(
 
     let parent_path = canonical.parent().map(portable_local_path);
 
+    const MAX_LOCAL_DIRECTORY_ENTRIES: usize = 100_000;
     let mut entries = Vec::new();
     for entry in
         fs::read_dir(&canonical).map_err(|error| format!("failed to read directory: {error}"))?
     {
+        if entries.len() >= MAX_LOCAL_DIRECTORY_ENTRIES {
+            return Err(format!(
+                "directory {} exceeds maximum listing limit ({MAX_LOCAL_DIRECTORY_ENTRIES} entries)",
+                canonical.display()
+            ));
+        }
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {

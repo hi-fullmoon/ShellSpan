@@ -360,11 +360,37 @@ impl SubAgentManager {
                 active_reapers: Arc::clone(&manager.active_reapers),
                 session_id: child_session_id.clone(),
             };
-            let Ok(Some(entry)) = manager.agents.get(&child_session_id) else {
-                return;
+            let (entry_weak, mut changes) = {
+                let Ok(Some(entry)) = manager.agents.get(&child_session_id) else {
+                    return;
+                };
+                let changes = entry.subscribe_changes();
+                (Arc::downgrade(&entry), changes)
             };
-            let mut changes = entry.subscribe_changes();
             while let Ok(snapshot) = manager.sessions.snapshot(&child_session_id) {
+                let Some(entry) = entry_weak.upgrade() else {
+                    break;
+                };
+                let current_matches = manager
+                    .agents
+                    .get(&child_session_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|current| Arc::ptr_eq(&current, &entry));
+                if !current_matches {
+                    drop(entry);
+                    break;
+                }
+                let disposed = entry
+                    .phase()
+                    .is_ok_and(|phase| phase == AgentLifecyclePhase::Disposed);
+                if disposed {
+                    drop(entry);
+                    let _ = manager
+                        .release_or_dispose_child(&child_session_id, continuable)
+                        .await;
+                    break;
+                }
                 let settled = !entry.is_driver_active()
                     && (snapshot.ended
                         || snapshot.status.is_terminal()
@@ -373,6 +399,7 @@ impl SubAgentManager {
                                 .sessions
                                 .has_ready_input(&child_session_id)
                                 .unwrap_or(false)));
+                drop(entry);
                 if settled {
                     if !continuable
                         && snapshot.status == AgentSessionStatus::Idle
@@ -404,9 +431,6 @@ impl SubAgentManager {
                     break;
                 }
                 if changes.changed().await.is_err() {
-                    let _ = manager
-                        .release_or_dispose_child(&child_session_id, continuable)
-                        .await;
                     break;
                 }
             }
@@ -635,7 +659,13 @@ impl SubAgentManager {
                 .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
             if fleets.len() >= 64 {
                 fleets.retain(|_, existing| {
-                    !matches!(existing.status.as_str(), "completed" | "failed" | "aborted")
+                    if matches!(existing.status.as_str(), "completed" | "failed" | "aborted") {
+                        return false;
+                    }
+                    if matches!(existing.status.as_str(), "planned" | "paused") {
+                        return self.sessions.is_session_active(&existing.parent_session_id);
+                    }
+                    true
                 });
             }
             fleets.insert(fleet_id, fleet);
@@ -1935,6 +1965,18 @@ impl SubAgentManager {
             &mut output,
         )?;
         Ok(output)
+    }
+
+    pub(super) fn forget_session(&self, session_id: &str) {
+        if let Ok(mut cancelled) = self.cancelled_children.lock() {
+            cancelled.remove(session_id);
+        }
+        if let Ok(mut fleets) = self.fleets.lock() {
+            fleets.retain(|_, existing| {
+                existing.parent_session_id != session_id
+                    || matches!(existing.status.as_str(), "running")
+            });
+        }
     }
 
     async fn cancel_tree(&self, child_session_id: &str) -> Result<(), String> {

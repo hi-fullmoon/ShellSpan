@@ -19,6 +19,7 @@ interface ConnectionImportDialogProps {
   candidates: ConnectionImportPreview[];
   importing: boolean;
   onClose: () => void;
+  onAfterClose?: () => void;
   onImport: (ids: string[]) => Promise<void>;
 }
 
@@ -27,6 +28,7 @@ export const ConnectionImportDialog: React.FC<ConnectionImportDialogProps> = ({
   candidates,
   importing,
   onClose,
+  onAfterClose,
   onImport,
 }) => {
   const { t } = useI18n();
@@ -35,11 +37,20 @@ export const ConnectionImportDialog: React.FC<ConnectionImportDialogProps> = ({
   React.useEffect(() => {
     if (open) {
       setSelected(new Set(candidates.filter((candidate) => !candidate.conflict).map((candidate) => candidate.id)));
+      return undefined;
     }
-  }, [candidates, open]);
+    if (!onAfterClose || candidates.length === 0) return undefined;
+    const timer = window.setTimeout(onAfterClose, 300);
+    return () => window.clearTimeout(timer);
+  }, [candidates, onAfterClose, open]);
 
   return (
-    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!next && !importing) onClose(); }}>
+    <Dialog
+      open={open}
+      disablePointerDismissal
+      onOpenChange={(next) => { if (!next && !importing) onClose(); }}
+      onOpenChangeComplete={(next) => { if (!next) onAfterClose?.(); }}
+    >
       <CompactDialogContent className="max-w-2xl" showCloseButton={!importing}>
         <CompactDialogHeader
           title={t('workbench.connections.importPreviewTitle')}

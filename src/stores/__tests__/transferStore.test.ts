@@ -801,4 +801,38 @@ describe('transferStore', () => {
     expect(cancelAttempt1).not.toHaveBeenCalled();
     expect(cancelAttempt2).toHaveBeenCalledTimes(1);
   });
+
+  it('releases retry and discard closures on completion/cancellation, caps terminal history, and prunes closed owners', () => {
+    const retry = vi.fn().mockResolvedValue(undefined);
+    const onDiscard = vi.fn();
+    useTransferStore.getState().addOperation({
+      ...operation,
+      operationId: 'op-complete',
+      ownerId: 'owner-a',
+      status: 'running',
+      retry,
+      onDiscard,
+    });
+    useTransferStore.getState().markOperationCompleted('op-complete');
+    const completed = useTransferStore.getState().operations.find((item) => item.operationId === 'op-complete');
+    expect(completed?.retry).toBeUndefined();
+    expect(completed?.onDiscard).toBeUndefined();
+
+    for (let i = 0; i < 60; i += 1) {
+      useTransferStore.getState().addOperation({
+        ...operation,
+        operationId: `delete-${i}`,
+        kind: 'delete',
+        ownerId: i % 2 === 0 ? 'owner-a' : 'owner-b',
+        status: 'running',
+        retry,
+      });
+      useTransferStore.getState().markOperationCompleted(`delete-${i}`);
+    }
+    expect(useTransferStore.getState().operations.length).toBeLessThanOrEqual(50);
+
+    cancelQueuedPathOperationsForOwner('owner-a');
+    expect(useTransferStore.getState().operations.some((item) => item.ownerId === 'owner-a')).toBe(false);
+    expect(useTransferStore.getState().operations.some((item) => item.ownerId === 'owner-b')).toBe(true);
+  });
 });

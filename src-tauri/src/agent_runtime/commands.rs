@@ -1897,10 +1897,17 @@ pub(crate) async fn agent_runtime_delete_session(
             let _ = runtime.close_terminal(&sessions, &transport_id).await;
         }
     }
+    let session_id = input.session_id.clone();
     let runtime = runtime.inner().clone();
-    tokio::task::spawn_blocking(move || runtime.delete_session(&input.session_id))
+    let result = tokio::task::spawn_blocking(move || runtime.delete_session(&session_id))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    if result.is_ok() {
+        if let Some(storage) = app.try_state::<crate::frontend_storage::FrontendStorage>() {
+            let _ = storage.delete_session_drafts(&input.session_id);
+        }
+    }
+    result
 }
 
 #[tauri::command]

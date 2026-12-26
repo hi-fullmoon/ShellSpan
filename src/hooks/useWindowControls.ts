@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
 export interface WindowControls {
@@ -9,7 +9,7 @@ export interface WindowControls {
 }
 
 export function useWindowControls(): WindowControls {
-  const window = getCurrentWebviewWindow();
+  const window = useMemo(() => getCurrentWebviewWindow(), []);
   const [isMaximized, setIsMaximized] = useState(false);
 
   const updateMaximized = useCallback(async (): Promise<void> => {
@@ -24,13 +24,19 @@ export function useWindowControls(): WindowControls {
   useEffect(() => {
     void updateMaximized();
 
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
     const setup = async (): Promise<void> => {
       try {
-        unlisten = await window.onResized(() => {
+        const stop = await window.onResized(() => {
           void updateMaximized();
         });
+        if (disposed) {
+          stop();
+        } else {
+          unlisten = stop;
+        }
       } catch {
         // ignore
       }
@@ -39,6 +45,7 @@ export function useWindowControls(): WindowControls {
     void setup();
 
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [updateMaximized, window]);

@@ -707,7 +707,9 @@ impl Database {
             std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
                 .map_err(|e| format!("failed to secure database file: {e}"))?;
         }
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
+        )
             .map_err(|e| format!("failed to set pragmas: {e}"))?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),

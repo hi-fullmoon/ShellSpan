@@ -33,6 +33,7 @@ import {
   rectangularSelection,
 } from '@codemirror/view';
 import {
+  clearCachedEditorState,
   getCachedEditorState,
   useCodeEditorDocumentStore,
 } from '@/stores/codeEditorDocumentStore';
@@ -457,8 +458,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   setFindOpenRef.current = setFindOpen;
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
-  const documentKeyRef = useRef(documentKey);
-  documentKeyRef.current = documentKey;
 
   const buildHandlersExtension = useCallback((): Extension => [
     keymap.of([
@@ -570,6 +569,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
     const cachedState = getCachedEditorState(documentKey);
     const canReuseCached = Boolean(cachedState && cachedState.doc.toString() === value);
+    if (cachedState && !canReuseCached) {
+      clearCachedEditorState(documentKey);
+    }
     const initialState = canReuseCached && cachedState
       ? cachedState
       : EditorState.create({
@@ -608,10 +610,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     }
 
     return () => {
-      const currentKey = documentKeyRef.current;
       useCodeEditorDocumentStore
         .getState()
-        .saveViewport(currentKey, view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft, view.state);
+        .saveViewport(documentKey, view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft, view.state);
       view.destroy();
       if (viewRef.current === view) {
         viewRef.current = null;

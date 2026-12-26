@@ -487,8 +487,8 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           ? await invokeListLocalDirectory(queue.destination)
           : await invokeListRemoteDirectory({
             ...getSftpPaneConnection(connection, queue.side), path: queue.destination,
-            requestKey: getBackendDirectoryListRequestKey(`${connection.id}:conflict:${queue.operationId}`),
-            requestId: nextDirectoryListRequestId(`${connection.id}:conflict:${queue.operationId}`),
+            requestKey: getBackendDirectoryListRequestKey(`${connection.id}:conflict`),
+            requestId: nextDirectoryListRequestId(`${connection.id}:conflict`),
           })).entries;
       if (queue.cancelled) return;
       const targetLocal = queue.side === 'local' ? leftIsLocal : rightIsLocal;

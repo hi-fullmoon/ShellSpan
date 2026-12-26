@@ -43,7 +43,19 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
   const [shouldRender, setShouldRender] = useState(
     () => pageNumber <= EAGER_RENDERED_PDF_PAGES || typeof IntersectionObserver === 'undefined',
   );
-  const [renderedSize, setRenderedSize] = useState<{ width: number; height: number } | null>(null);
+  const [baseSize, setBaseSize] = useState<{ width: number; height: number } | null>(null);
+
+  const attachCanvas = useCallback((node: HTMLCanvasElement | null) => {
+    canvasRef.current = node;
+    if (!node) return undefined;
+    return () => {
+      canvasRef.current = null;
+      void renderChainRef.current.finally(() => {
+        node.width = 0;
+        node.height = 0;
+      });
+    };
+  }, []);
 
   useEffect(() => {
     registerPageElement(pageNumber, containerRef.current);
@@ -51,7 +63,6 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
   }, [pageNumber, registerPageElement]);
 
   useEffect(() => {
-    if (shouldRender) return undefined;
     const element = containerRef.current;
     if (!element || typeof IntersectionObserver === 'undefined') {
       setShouldRender(true);
@@ -59,16 +70,16 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldRender(true);
-          observer.disconnect();
+        const latest = entries[entries.length - 1];
+        if (latest) {
+          setShouldRender(latest.isIntersecting);
         }
       },
-      { rootMargin: '400px 0px' },
+      { rootMargin: '800px 0px' },
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [shouldRender]);
+  }, []);
 
   useEffect(() => {
     if (!shouldRender) return undefined;
@@ -93,18 +104,21 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
         return;
       }
       const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+      const baseViewport = page.getViewport({ scale: BASE_PDF_SCALE });
       const cssViewport = page.getViewport({ scale: BASE_PDF_SCALE * zoom });
       const renderViewport = page.getViewport({ scale: BASE_PDF_SCALE * zoom * dpr });
+      const baseWidth = Math.max(1, baseViewport.width);
+      const baseHeight = Math.max(1, baseViewport.height);
       const cssWidth = Math.max(1, Math.floor(cssViewport.width));
       const cssHeight = Math.max(1, Math.floor(cssViewport.height));
       canvas.width = Math.max(1, Math.floor(renderViewport.width));
       canvas.height = Math.max(1, Math.floor(renderViewport.height));
       canvas.style.width = `${cssWidth}px`;
       canvas.style.height = `${cssHeight}px`;
-      setRenderedSize((current) =>
-        current && current.width === cssWidth && current.height === cssHeight
+      setBaseSize((current) =>
+        current && current.width === baseWidth && current.height === baseHeight
           ? current
-          : { width: cssWidth, height: cssHeight },
+          : { width: baseWidth, height: baseHeight },
       );
 
       renderTask = page.render({
@@ -129,23 +143,19 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
     };
   }, [document, pageNumber, shouldRender, zoom]);
 
-  const placeholderHeight = Math.round(720 * zoom);
-  const placeholderWidth = Math.round(520 * zoom);
+  const placeholderWidth = baseSize ? Math.max(1, Math.floor(baseSize.width * zoom)) : Math.round(520 * zoom);
+  const placeholderHeight = baseSize ? Math.max(1, Math.floor(baseSize.height * zoom)) : Math.round(720 * zoom);
 
   return (
     <div
       ref={containerRef}
       data-pdf-page-container={pageNumber}
-      style={
-        renderedSize
-          ? { minWidth: renderedSize.width, minHeight: renderedSize.height }
-          : { minWidth: placeholderWidth, minHeight: placeholderHeight }
-      }
+      style={{ minWidth: placeholderWidth, minHeight: placeholderHeight }}
       className="flex flex-col items-center justify-center gap-1"
     >
       {shouldRender ? (
         <canvas
-          ref={canvasRef}
+          ref={attachCanvas}
           data-slot="sftp-pdf-page"
           data-page-number={pageNumber}
           className="block rounded-md bg-white shadow-sm ring-1 ring-app-border/60"
@@ -232,6 +242,18 @@ export const SftpPdfPreview: React.FC<{
     let port: Worker | undefined;
     let worker: PDFWorker | undefined;
     let loadingTask: ReturnType<typeof getDocument> | undefined;
+    let workerDisposed = false;
+    const disposeWorker = () => {
+      if (workerDisposed) return;
+      workerDisposed = true;
+      if (port) port.onerror = null;
+      void loadingTask?.destroy().catch(() => undefined);
+      worker?.destroy();
+      port?.terminate();
+      loadingTask = undefined;
+      worker = undefined;
+      port = undefined;
+    };
     try {
       port = new Worker(workerUrl, { type: 'module' });
       worker = PDFWorker.create({ port });
@@ -249,6 +271,7 @@ export const SftpPdfPreview: React.FC<{
       });
 
       port.onerror = () => {
+        disposeWorker();
         if (mounted) setState({ status: 'error' });
       };
 
@@ -274,20 +297,18 @@ export const SftpPdfPreview: React.FC<{
           });
         })
         .catch(() => {
+          disposeWorker();
           if (mounted) setState({ status: 'error' });
         });
     } catch {
-      worker?.destroy();
-      port?.terminate();
+      disposeWorker();
       setState({ status: 'error' });
       return undefined;
     }
 
     return () => {
       mounted = false;
-      void loadingTask?.destroy().catch(() => undefined);
-      worker?.destroy();
-      port?.terminate();
+      disposeWorker();
     };
   }, [decoded]);
 

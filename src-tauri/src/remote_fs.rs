@@ -4419,17 +4419,33 @@ pub(crate) fn write_remote_file_blocking(
     _pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: Arc<AtomicBool>,
+    orphans: Option<&SftpOrphanContext>,
 ) -> Result<WriteFileResponse, RemoteFsError> {
     // Write uses a dedicated connection so saving large files never blocks the
     // shared browsing pool and errors here never evict healthy pooled sessions.
-    write_remote_file_inner(request, known_hosts, &cancel_flag)
+    let none_orphans = SftpOrphanContext::none();
+    write_remote_file_inner(
+        request,
+        known_hosts,
+        &cancel_flag,
+        orphans.unwrap_or(&none_orphans),
+    )
 }
 
 fn write_remote_file_inner(
     request: WriteRemoteFileRequest,
     known_hosts: Option<&Path>,
     cancel_flag: &AtomicBool,
+    orphans: &SftpOrphanContext,
 ) -> Result<WriteFileResponse, RemoteFsError> {
+    if request.content.len() as u64 > EDIT_REMOTE_FILE_SIZE_LIMIT {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote file content exceeds editable size limit ({} bytes)",
+                EDIT_REMOTE_FILE_SIZE_LIMIT
+            ),
+        });
+    }
     let validated_path = validate_remote_path(&request.path, false)?;
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
     let connected = connect_dedicated_sftp_cancellable(
@@ -4521,6 +4537,14 @@ fn write_remote_file_inner(
 
     let encoded =
         encode_editable_text_bytes(&request.content, request.line_ending, request.has_bom);
+    if encoded.len() as u64 > EDIT_REMOTE_FILE_SIZE_LIMIT {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote file content exceeds editable size limit ({} bytes)",
+                EDIT_REMOTE_FILE_SIZE_LIMIT
+            ),
+        });
+    }
     let new_sha256 = compute_sha256_hex(&encoded);
 
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
@@ -4537,17 +4561,20 @@ fn write_remote_file_inner(
         .map(|perm| perm & 0o777)
         .unwrap_or(0o644);
     let temp_path = unique_remote_hidden_path(&write_target_path, "edit");
-    let mut remote_file = connected
-        .sftp
-        .open_mode(
-            &temp_path,
-            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE,
-            0o600,
-            OpenType::File,
-        )
-        .map_err(|error| RemoteFsError::Other {
-            message: format!("failed to open remote temp file for writing: {error}"),
-        })?;
+    let temp_lease = orphans.track(&temp_path, SftpRemoteOrphanKind::File);
+    let mut remote_file = match connected.sftp.open_mode(
+        &temp_path,
+        OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUSIVE,
+        0o600,
+        OpenType::File,
+    ) {
+        Ok(file) => file,
+        Err(error) => {
+            return Err(RemoteFsError::Other {
+                message: format!("failed to open remote temp file for writing: {error}"),
+            });
+        }
+    };
 
     let write_result: Result<(), RemoteFsError> = (|| {
         for chunk in encoded.chunks(64 * 1024) {
@@ -4563,11 +4590,11 @@ fn write_remote_file_inner(
     })();
     drop(remote_file);
     if let Err(error) = write_result {
-        let _ = connected.sftp.unlink(&temp_path);
+        unlink_remote_temp_file(&connected.sftp, &temp_path, temp_lease);
         return Err(error);
     }
     if let Err(error) = ensure_remote_file_read_not_cancelled(cancel_flag) {
-        let _ = connected.sftp.unlink(&temp_path);
+        unlink_remote_temp_file(&connected.sftp, &temp_path, temp_lease);
         return Err(error);
     }
     if let Err(error) = connected.sftp.setstat(
@@ -4592,11 +4619,12 @@ fn write_remote_file_inner(
         &write_target_path,
         true,
         false,
-        &SftpOrphanContext::none(),
+        orphans,
     ) {
-        let _ = connected.sftp.unlink(&temp_path);
+        unlink_remote_temp_file(&connected.sftp, &temp_path, temp_lease);
         return Err(error);
     }
+    temp_lease.mark_resolved();
 
     let updated_modified_ms = connected
         .sftp

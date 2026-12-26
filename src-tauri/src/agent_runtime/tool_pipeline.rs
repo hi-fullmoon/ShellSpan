@@ -1334,6 +1334,30 @@ impl Drop for PendingExecutionGuard<'_> {
 type QuestionLeasePause = Arc<Mutex<Option<(Arc<Notify>, Arc<Notify>)>>>;
 
 #[derive(Clone)]
+pub(super) struct WeakTurnCleanupHandle {
+    ephemeral_terminal_results: Weak<Mutex<EphemeralTerminalResultStore>>,
+    session_allowlist: Weak<Mutex<HashMap<String, std::collections::HashSet<SessionAllowRule>>>>,
+}
+
+impl WeakTurnCleanupHandle {
+    pub(super) fn clear_ephemeral_terminal_results(&self, session_id: &str) {
+        if let Some(store) = self.ephemeral_terminal_results.upgrade() {
+            if let Ok(mut results) = store.lock() {
+                results.clear_session(session_id);
+            }
+        }
+    }
+
+    pub(super) fn clear_session_allowlist(&self, session_id: &str) {
+        if let Some(allowlist) = self.session_allowlist.upgrade() {
+            if let Ok(mut guard) = allowlist.lock() {
+                guard.remove(session_id);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct AgentToolPipeline {
     pub(crate) skills: super::skill_runtime::SkillRuntime,
     #[cfg(test)]
@@ -1830,9 +1854,10 @@ impl AgentToolPipeline {
         Ok(())
     }
 
-    pub(crate) fn clear_ephemeral_terminal_results(&self, session_id: &str) {
-        if let Ok(mut results) = self.ephemeral_terminal_results.lock() {
-            results.clear_session(session_id);
+    pub(super) fn downgrade_turn_cleanup(&self) -> WeakTurnCleanupHandle {
+        WeakTurnCleanupHandle {
+            ephemeral_terminal_results: Arc::downgrade(&self.ephemeral_terminal_results),
+            session_allowlist: Arc::downgrade(&self.session_allowlist),
         }
     }
 

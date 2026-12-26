@@ -412,7 +412,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             const latestHistory = historyRef.current;
             const stack = latestHistory.stack.slice(0, latestHistory.index + 1);
             if (stack[stack.length - 1] !== result.path) {
-              updateHistory({ stack: [...stack, result.path], index: stack.length });
+              const nextStack = [...stack, result.path].slice(-200);
+              updateHistory({ stack: nextStack, index: nextStack.length - 1 });
             }
           } else {
             const latestHistory = historyRef.current;

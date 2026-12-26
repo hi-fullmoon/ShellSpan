@@ -10,7 +10,6 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/compon
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { UnsavedChangesDialog } from '@/components/code-editor/unsaved-changes-dialog';
 import { useI18n } from '@/hooks/useI18n';
-import { useLastValue } from '@/hooks/useLastValue';
 import { usePlatform } from '@/hooks/usePlatform';
 import type {
   SftpPreviewEditActions,
@@ -493,16 +492,47 @@ const MediaPreview: React.FC<{
   noticeActions?: React.ReactNode;
 }> = ({ dataUrl, kind, name, noticeActions }) => {
   const [failed, setFailed] = useState(false);
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
   useEffect(() => setFailed(false), [dataUrl]);
+  useEffect(() => {
+    const element = mediaRef.current;
+    if (!element || !dataUrl || failed) return undefined;
+    element.setAttribute('src', dataUrl);
+    return () => {
+      try {
+        element.pause();
+      } catch {
+        // Ignore jsdom / detached media pause errors.
+      }
+      element.removeAttribute('src');
+      try {
+        element.load();
+      } catch {
+        // Ignore jsdom not-implemented load() errors.
+      }
+    };
+  }, [dataUrl, failed, kind]);
   if (failed) return <MediaUnavailable actions={noticeActions} />;
   if (!dataUrl) return null;
 
   return (
     <div className={cn(sftpPreviewContentClassName, 'flex items-center justify-center px-4 pt-2 pb-4')}>
       {kind === 'audio' ? (
-        <audio aria-label={name} className="w-full max-w-lg" controls src={dataUrl} onError={() => setFailed(true)} />
+        <audio
+          ref={(node) => { mediaRef.current = node; }}
+          aria-label={name}
+          className="w-full max-w-lg"
+          controls
+          onError={() => setFailed(true)}
+        />
       ) : (
-        <video aria-label={name} className="max-h-full max-w-full rounded-lg bg-black shadow-sm" controls src={dataUrl} onError={() => setFailed(true)} />
+        <video
+          ref={(node) => { mediaRef.current = node; }}
+          aria-label={name}
+          className="max-h-full max-w-full rounded-lg bg-black shadow-sm"
+          controls
+          onError={() => setFailed(true)}
+        />
       )}
     </div>
   );
@@ -829,7 +859,6 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
                 <TooltipContent>{t('sftp.preview.toggleWrap')}</TooltipContent>
               </Tooltip>
               <CopyButton
-                key={activeEdit.draftContent}
                 text={activeEdit.draftContent}
                 label={t('sftp.preview.copyContent')}
                 iconOnly
@@ -1153,7 +1182,11 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
     () => target ?? (content ? { path: content.path, name: content.name, size: content.size } : undefined),
     [content, target],
   );
-  const displayTarget = useLastValue(liveTarget);
+  const [retainedTarget, setRetainedTarget] = useState<SftpPreviewTarget | undefined>(liveTarget);
+  if (liveTarget !== undefined && liveTarget !== retainedTarget) {
+    setRetainedTarget(liveTarget);
+  }
+  const displayTarget = retainedTarget;
   const lookupDefaultIcon = fileActions?.getDefaultApplicationIcon;
   const previewPath = liveTarget?.path;
   const previewName = liveTarget?.name;
@@ -1185,7 +1218,23 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
     sessionLoadedRef.current = true;
   }
 
-  const displayContent = useLastValue(content);
+  const [retainedContent, setRetainedContent] = useState<ReadRemoteFileResponse | undefined>(content);
+  if (content !== undefined && content !== retainedContent) {
+    setRetainedContent(content);
+  }
+  const displayContent = retainedContent;
+
+  const clearRetainedPreview = useCallback(() => {
+    setRetainedContent(undefined);
+    setRetainedTarget(undefined);
+  }, []);
+
+  useEffect(() => {
+    if (open || liveTarget !== undefined || content !== undefined) return undefined;
+    if (retainedTarget === undefined && retainedContent === undefined) return undefined;
+    const timer = window.setTimeout(clearRetainedPreview, 300);
+    return () => window.clearTimeout(timer);
+  }, [clearRetainedPreview, content, liveTarget, open, retainedContent, retainedTarget]);
   const loading = target !== undefined && content === undefined && error === undefined;
   const hasPreviousContent = open
     && sessionLoadedRef.current
@@ -1285,6 +1334,11 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
       disablePointerDismissal={Boolean(activeEditSession?.dirty || activeEditSession?.saving)}
       onOpenChange={(next) => {
         if (!next) guardDirtyAction(onClose);
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next && liveTarget === undefined && content === undefined) {
+          clearRetainedPreview();
+        }
       }}
     >
       <SftpDialogContent

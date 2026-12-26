@@ -292,6 +292,19 @@ pub(crate) fn start_port_forward(
         }
     };
 
+    let report_error: Arc<dyn Fn(String) + Send + Sync> = {
+        let app = app.clone();
+        let manager = manager.clone();
+        let operation_id = operation_id.clone();
+        Arc::new(move |error: String| {
+            let category = classify_error(&error);
+            update_and_emit(&app, &manager, &operation_id, |runtime| {
+                runtime.last_error = Some(error);
+                runtime.error_category = Some(category);
+            });
+        })
+    };
+
     let start = || match config.kind {
         PortForwardKind::Local | PortForwardKind::Dynamic => local_forward_loop(
             &connection,
@@ -310,13 +323,7 @@ pub(crate) fn start_port_forward(
                 });
             },
             report,
-            |error| {
-                let category = classify_error(&error);
-                update_and_emit(&app, &manager, &operation_id, |runtime| {
-                    runtime.last_error = Some(error);
-                    runtime.error_category = Some(category);
-                });
-            },
+            Arc::clone(&report_error),
         ),
         PortForwardKind::Remote => remote_forward_loop(
             &connection,
@@ -334,13 +341,7 @@ pub(crate) fn start_port_forward(
                 });
             },
             report,
-            |error| {
-                let category = classify_error(&error);
-                update_and_emit(&app, &manager, &operation_id, |runtime| {
-                    runtime.last_error = Some(error);
-                    runtime.error_category = Some(category);
-                });
-            },
+            Arc::clone(&report_error),
         ),
     };
     let result = if interactive {
@@ -699,6 +700,34 @@ fn bridge_nonblocking_connection(
 ) -> Result<(), String> {
     tcp.set_nonblocking(true)
         .map_err(|error| format!("failed to configure scoped bridge: {error}"))?;
+    bridge_nonblocking_streams(
+        &mut channel,
+        &mut tcp,
+        |ch| match ch.send_eof() {
+            Ok(()) => Ok(true),
+            Err(error) if error.code() == ssh2::ErrorCode::Session(-37) => Ok(false),
+            Err(error) => Err(format!("scoped bridge SSH EOF failed: {error}")),
+        },
+        |stream| {
+            stream
+                .shutdown(std::net::Shutdown::Write)
+                .map_err(|error| format!("scoped bridge TCP shutdown failed: {error}"))
+        },
+        deadline,
+        cancelled,
+        counters,
+    )
+}
+
+fn bridge_nonblocking_streams<C: Read + Write, T: Read + Write>(
+    channel: &mut C,
+    tcp: &mut T,
+    mut send_channel_eof: impl FnMut(&mut C) -> Result<bool, String>,
+    mut shutdown_tcp_write: impl FnMut(&mut T) -> Result<(), String>,
+    deadline: Option<std::time::Instant>,
+    cancelled: impl Fn() -> bool,
+    counters: Option<(&AtomicU64, &AtomicU64)>,
+) -> Result<(), String> {
     let mut upload = [0_u8; 16 * 1024];
     let mut download = [0_u8; 16 * 1024];
     let (mut upload_start, mut upload_end) = (0, 0);
@@ -740,13 +769,9 @@ fn bridge_nonblocking_connection(
             }
         }
         if tcp_eof && upload_start == upload_end && !sent_eof {
-            match channel.send_eof() {
-                Ok(()) => {
-                    sent_eof = true;
-                    progressed = true;
-                }
-                Err(error) if error.code() == ssh2::ErrorCode::Session(-37) => {}
-                Err(error) => return Err(format!("scoped bridge SSH EOF failed: {error}")),
+            if send_channel_eof(channel)? {
+                sent_eof = true;
+                progressed = true;
             }
         }
         if !channel_eof && download_start == download_end {
@@ -777,8 +802,7 @@ fn bridge_nonblocking_connection(
             }
         }
         if channel_eof && download_start == download_end && !sent_shutdown {
-            tcp.shutdown(std::net::Shutdown::Write)
-                .map_err(|error| format!("scoped bridge TCP shutdown failed: {error}"))?;
+            shutdown_tcp_write(tcp)?;
             sent_shutdown = true;
             progressed = true;
         }
@@ -910,7 +934,7 @@ fn local_forward_loop(
     known_hosts_path: &Path,
     on_ready: impl FnOnce(),
     on_tick: impl Fn(),
-    on_error: impl Fn(String),
+    on_error: Arc<dyn Fn(String) + Send + Sync>,
 ) -> Result<(), String> {
     let session = open_forward_session(
         &connection.host,
@@ -945,51 +969,105 @@ fn local_forward_loop(
     }
 
     info!("Local forward 127.0.0.1:{local_port} -> {remote_host}:{remote_port}");
+    session.target.set_blocking(false);
     on_ready();
+
+    const MAX_FORWARD_CONNECTIONS: usize = 64;
+    const CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+    let opening = Arc::new(Mutex::new(()));
+    let mut clients: Vec<thread::JoinHandle<()>> = Vec::new();
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
             info!("Local forward {local_port} cancelled");
             break;
         }
+        clients.retain(|client| !client.is_finished());
 
-        match listener.accept() {
-            Ok((local, addr)) => {
-                info!("Local forward accepted {addr}");
-                match session
-                    .target
-                    .channel_direct_tcpip(&remote_host, remote_port, None)
-                {
-                    Ok(channel) => {
-                        let sent = bytes_sent.clone();
-                        let received = bytes_received.clone();
-                        thread::spawn(move || {
-                            if let Err(error) =
-                                bridge_single_connection(channel, local, sent, received)
-                            {
-                                warn!("Local forward connection ended with error: {error}");
+        if clients.len() < MAX_FORWARD_CONNECTIONS {
+            match listener.accept() {
+                Ok((local, addr)) => {
+                    info!("Local forward accepted {addr}");
+                    let session = session.target.clone();
+                    let remote_host = remote_host.clone();
+                    let opening = opening.clone();
+                    let cancel = cancel_flag.clone();
+                    let sent = bytes_sent.clone();
+                    let received = bytes_received.clone();
+                    let report_error = Arc::clone(&on_error);
+                    clients.push(thread::spawn(move || {
+                        let deadline = std::time::Instant::now() + CHANNEL_OPEN_TIMEOUT;
+                        let channel = {
+                            let Ok(_guard) = opening.lock() else {
+                                return;
+                            };
+                            let mut open_started = false;
+                            loop {
+                                if cancel.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                if std::time::Instant::now() >= deadline {
+                                    if open_started {
+                                        // Retire the transport so a partially opened direct-tcpip
+                                        // state machine in libssh2 is never reused.
+                                        cancel.store(true, Ordering::SeqCst);
+                                    }
+                                    let message = format!(
+                                        "direct-tcpip to {remote_host}:{remote_port} timed out"
+                                    );
+                                    warn!("{message}");
+                                    report_error(message);
+                                    return;
+                                }
+                                match session.channel_direct_tcpip(&remote_host, remote_port, None)
+                                {
+                                    Ok(channel) => break channel,
+                                    Err(error)
+                                        if error.code() == ssh2::ErrorCode::Session(-37) =>
+                                    {
+                                        open_started = true;
+                                        thread::sleep(Duration::from_millis(2));
+                                    }
+                                    Err(error) => {
+                                        let message = format!(
+                                            "direct-tcpip to {remote_host}:{remote_port} failed: {error}"
+                                        );
+                                        warn!("{message}");
+                                        report_error(message);
+                                        return;
+                                    }
+                                }
                             }
-                        });
-                    }
-                    Err(error) => {
-                        let message =
-                            format!("direct-tcpip to {remote_host}:{remote_port} failed: {error}");
-                        warn!("{message}");
-                        on_error(message);
-                    }
+                        };
+                        if let Err(error) = bridge_nonblocking_connection(
+                            channel,
+                            local,
+                            None,
+                            || cancel.load(Ordering::Relaxed),
+                            Some((&sent, &received)),
+                        ) {
+                            warn!("Local forward connection ended with error: {error}");
+                        }
+                    }));
+                    continue;
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => {
+                    let message = format!("Local forward accept error: {e}");
+                    warn!("{message}");
+                    on_error(message);
+                    thread::sleep(Duration::from_millis(500));
+                    continue;
                 }
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                on_tick();
-                thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => {
-                let message = format!("Local forward accept error: {e}");
-                warn!("{message}");
-                on_error(message);
-                thread::sleep(Duration::from_millis(500));
-            }
         }
+        on_tick();
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    cancel_flag.store(true, Ordering::SeqCst);
+    for client in clients {
+        let _ = client.join();
     }
 
     Ok(())
@@ -1008,7 +1086,7 @@ fn remote_forward_loop(
     known_hosts_path: &Path,
     on_ready: impl FnOnce(),
     on_tick: impl Fn(),
-    on_error: impl Fn(String),
+    on_error: Arc<dyn Fn(String) + Send + Sync>,
 ) -> Result<(), String> {
     let session = open_forward_session(
         &connection.host,
@@ -1036,107 +1114,71 @@ fn remote_forward_loop(
     info!("Remote forward {remote_host}:{remote_port} -> 127.0.0.1:{local_port}");
     on_ready();
 
+    const MAX_FORWARD_CONNECTIONS: usize = 64;
+    const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+    let mut clients: Vec<thread::JoinHandle<()>> = Vec::new();
+
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
             info!("Remote forward {remote_host}:{remote_port} cancelled");
             break;
         }
+        clients.retain(|client| !client.is_finished());
 
-        match listener.accept() {
-            Ok(channel) => {
-                info!("Remote forward accepted");
-                match TcpStream::connect(("127.0.0.1", local_port)) {
-                    Ok(local) => {
-                        let sent = bytes_sent.clone();
-                        let received = bytes_received.clone();
-                        thread::spawn(move || {
-                            if let Err(error) =
-                                bridge_single_connection(channel, local, sent, received)
-                            {
-                                warn!("Remote forward connection ended with error: {error}");
+        if clients.len() < MAX_FORWARD_CONNECTIONS {
+            match listener.accept() {
+                Ok(channel) => {
+                    info!("Remote forward accepted");
+                    let cancel = cancel_flag.clone();
+                    let sent = bytes_sent.clone();
+                    let received = bytes_received.clone();
+                    let report_error = Arc::clone(&on_error);
+                    clients.push(thread::spawn(move || {
+                        let target = std::net::SocketAddr::from(([127, 0, 0, 1], local_port));
+                        match TcpStream::connect_timeout(&target, LOCAL_CONNECT_TIMEOUT) {
+                            Ok(local) => {
+                                if let Err(error) = bridge_nonblocking_connection(
+                                    channel,
+                                    local,
+                                    None,
+                                    || cancel.load(Ordering::Relaxed),
+                                    Some((&sent, &received)),
+                                ) {
+                                    warn!("Remote forward connection ended with error: {error}");
+                                }
                             }
-                        });
-                    }
-                    Err(error) => {
-                        let message = format!("connect to 127.0.0.1:{local_port} failed: {error}");
+                            Err(error) => {
+                                let message =
+                                    format!("connect to 127.0.0.1:{local_port} failed: {error}");
+                                warn!("{message}");
+                                report_error(message);
+                            }
+                        }
+                    }));
+                    continue;
+                }
+                Err(e) => {
+                    let io_error: std::io::Error = e.into();
+                    if io_error.kind() != std::io::ErrorKind::WouldBlock {
+                        let message = format!("Remote forward accept error: {io_error}");
                         warn!("{message}");
                         on_error(message);
+                        thread::sleep(Duration::from_millis(500));
+                        continue;
                     }
                 }
             }
-            Err(e) => {
-                let io_error: std::io::Error = e.into();
-                if io_error.kind() == std::io::ErrorKind::WouldBlock {
-                    on_tick();
-                    thread::sleep(Duration::from_millis(100));
-                } else {
-                    let message = format!("Remote forward accept error: {io_error}");
-                    warn!("{message}");
-                    on_error(message);
-                    thread::sleep(Duration::from_millis(500));
-                }
-            }
         }
+        on_tick();
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    cancel_flag.store(true, Ordering::SeqCst);
+    for client in clients {
+        let _ = client.join();
     }
 
     Ok(())
-}
-
-// ---------- Bidirectional bridge ----------
-
-fn bridge_single_connection(
-    mut channel: ssh2::Channel,
-    mut tcp: TcpStream,
-    bytes_sent: Arc<AtomicU64>,
-    bytes_received: Arc<AtomicU64>,
-) -> Result<(), String> {
-    let mut tcp_clone = tcp
-        .try_clone()
-        .map_err(|e| format!("failed to clone tcp: {e}"))?;
-    let mut channel_stream = channel.stream(0);
-
-    let t1 = thread::spawn(move || copy_counted(&mut tcp_clone, &mut channel_stream, &bytes_sent));
-    let t2 = thread::spawn(move || copy_counted(&mut channel, &mut tcp, &bytes_received));
-
-    t1.join()
-        .map_err(|_| "port forward upload bridge panicked".to_string())??;
-    t2.join()
-        .map_err(|_| "port forward download bridge panicked".to_string())??;
-    Ok(())
-}
-
-fn copy_counted(
-    reader: &mut impl Read,
-    writer: &mut impl Write,
-    counter: &AtomicU64,
-) -> Result<(), String> {
-    let mut buffer = [0_u8; 16 * 1024];
-    loop {
-        let count = match reader.read(&mut buffer) {
-            Ok(count) => count,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            Err(error) => return Err(format!("forward read failed: {error}")),
-        };
-        if count == 0 {
-            writer.flush().ok();
-            return Ok(());
-        }
-        let mut written = 0;
-        while written < count {
-            match writer.write(&buffer[written..count]) {
-                Ok(0) => return Err("forward write returned zero bytes".to_string()),
-                Ok(size) => written += size,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => return Err(format!("forward write failed: {error}")),
-            }
-        }
-        counter.fetch_add(count as u64, Ordering::Relaxed);
-    }
 }
 
 #[cfg(test)]

@@ -1529,6 +1529,7 @@ impl AgentRuntime {
         &self,
         sessions: &crate::models::SessionManager,
     ) -> Result<usize, String> {
+        self.sessions.clear_publisher();
         self.native_engine.prepare_for_shutdown(sessions)
     }
 
@@ -1569,74 +1570,78 @@ impl AgentRuntime {
         &self,
         publisher: Arc<dyn Fn(&AgentSessionEvent) + Send + Sync>,
     ) -> Result<(), String> {
-        let native_engine = Arc::clone(&self.native_engine);
-        let sessions = self.sessions.clone();
-        let tools = self.tools.clone();
+        let native_engine = Arc::downgrade(&self.native_engine);
+        let sessions = self.sessions.downgrade();
+        let tools = self.tools.downgrade_turn_cleanup();
         self.sessions.set_publisher(Arc::new(move |event| {
             if matches!(event.payload, super::AgentSessionEventPayload::TurnStart) {
                 tools.clear_ephemeral_terminal_results(&event.session_id);
-                if let Ok(snapshot) = sessions.snapshot(&event.session_id) {
-                    if snapshot.header.execution_surface
-                        == super::AgentExecutionSurface::BoundTerminal
-                    {
-                        if let Some(target) = &snapshot.header.target {
-                            let effective_terminal = match resolve_effective_bound_terminal_id(
-                                native_engine.terminal_broker(),
-                                &event.session_id,
-                                target,
-                            ) {
-                                Ok(terminal_id) => terminal_id,
-                                Err(error) => {
-                                    log::warn!(
-                                        "Failed to resolve Agent terminal for the turn: {error}"
-                                    );
-                                    None
-                                }
-                            };
-                            if let Some(terminal_id) = effective_terminal {
-                                if native_engine
-                                    .terminal_turn_owner(&terminal_id)
-                                    .ok()
-                                    .flatten()
-                                    .as_deref()
-                                    != Some(&event.session_id)
-                                {
-                                    if let Err(error) =
-                                        native_engine.release_terminal_turn(&event.session_id)
-                                    {
+                if let (Some(sessions), Some(native_engine)) =
+                    (sessions.upgrade(), native_engine.upgrade())
+                {
+                    if let Ok(snapshot) = sessions.snapshot(&event.session_id) {
+                        if snapshot.header.execution_surface
+                            == super::AgentExecutionSurface::BoundTerminal
+                        {
+                            if let Some(target) = &snapshot.header.target {
+                                let effective_terminal = match resolve_effective_bound_terminal_id(
+                                    native_engine.terminal_broker(),
+                                    &event.session_id,
+                                    target,
+                                ) {
+                                    Ok(terminal_id) => terminal_id,
+                                    Err(error) => {
                                         log::warn!(
-                                            "Failed to clear previous Agent terminal turn guard: {error}"
+                                            "Failed to resolve Agent terminal for the turn: {error}"
+                                        );
+                                        None
+                                    }
+                                };
+                                if let Some(terminal_id) = effective_terminal {
+                                    if native_engine
+                                        .terminal_turn_owner(&terminal_id)
+                                        .ok()
+                                        .flatten()
+                                        .as_deref()
+                                        != Some(&event.session_id)
+                                    {
+                                        if let Err(error) =
+                                            native_engine.release_terminal_turn(&event.session_id)
+                                        {
+                                            log::warn!(
+                                                "Failed to clear previous Agent terminal turn guard: {error}"
+                                            );
+                                        }
+                                    }
+                                    let admitted =
+                                        terminal_turn_ancestors(&sessions, &snapshot).and_then(
+                                            |ancestors| {
+                                                if ancestors.is_empty() {
+                                                    native_engine.begin_terminal_turn(
+                                                        &terminal_id,
+                                                        &event.session_id,
+                                                    )
+                                                } else {
+                                                    native_engine.begin_delegated_terminal_turn(
+                                                        &terminal_id,
+                                                        &event.session_id,
+                                                        &ancestors,
+                                                    )
+                                                }
+                                            },
+                                        );
+                                    if let Err(error) = admitted {
+                                        log::warn!(
+                                            "Failed to lock Agent terminal for the turn: {error}"
                                         );
                                     }
-                                }
-                                let admitted =
-                                    terminal_turn_ancestors(&sessions, &snapshot).and_then(
-                                        |ancestors| {
-                                            if ancestors.is_empty() {
-                                                native_engine.begin_terminal_turn(
-                                                    &terminal_id,
-                                                    &event.session_id,
-                                                )
-                                            } else {
-                                                native_engine.begin_delegated_terminal_turn(
-                                                    &terminal_id,
-                                                    &event.session_id,
-                                                    &ancestors,
-                                                )
-                                            }
-                                        },
-                                    );
-                                if let Err(error) = admitted {
+                                } else if let Err(error) =
+                                    native_engine.release_terminal_turn(&event.session_id)
+                                {
                                     log::warn!(
-                                        "Failed to lock Agent terminal for the turn: {error}"
+                                        "Failed to clear previous Agent terminal turn guard: {error}"
                                     );
                                 }
-                            } else if let Err(error) =
-                                native_engine.release_terminal_turn(&event.session_id)
-                            {
-                                log::warn!(
-                                    "Failed to clear previous Agent terminal turn guard: {error}"
-                                );
                             }
                         }
                     }
@@ -1669,8 +1674,12 @@ impl AgentRuntime {
                     ) {
                         tools.clear_ephemeral_terminal_results(&event.session_id);
                     }
-                    if let Err(error) = native_engine.release_terminal_turn(&event.session_id) {
-                        log::warn!("Failed to release Agent terminal turn input guard: {error}");
+                    if let Some(native_engine) = native_engine.upgrade() {
+                        if let Err(error) = native_engine.release_terminal_turn(&event.session_id) {
+                            log::warn!(
+                                "Failed to release Agent terminal turn input guard: {error}"
+                            );
+                        }
                     }
                 }
             }
@@ -3629,6 +3638,8 @@ impl AgentRuntime {
                     }
                 }
                 let archived = self.sessions.archive(session_id)?;
+                self.tools.skills.invalidate_session_cache(session_id);
+                self.subagents.forget_session(session_id);
                 if let Some(entry) = entry {
                     entry.stop_admission()?;
                     entry.set_phase(AgentLifecyclePhase::Disposed)?;
@@ -3703,6 +3714,13 @@ impl AgentRuntime {
             }
         }
         self.native_engine.clear_session_sandbox_domains(session_id);
+        self.tools.skills.invalidate_session_cache(session_id);
+        self.subagents.forget_session(session_id);
+        if let Err(error) = self.artifacts.remove_session(session_id) {
+            log::warn!(
+                "Failed to remove deleted session artifacts session_id={session_id}: {error}"
+            );
+        }
         self.cleanup_images();
         Ok(())
     }

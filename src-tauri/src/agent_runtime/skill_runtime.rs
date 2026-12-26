@@ -802,6 +802,9 @@ impl SkillRuntime {
                     let (stamp_after, bound_scope_after) =
                         self.turn_cache_stamp(&entry.session_id)?;
                     if let Ok(mut guard) = self.turn_cache.lock() {
+                        if guard.len() >= 64 && !guard.contains_key(&entry.session_id) {
+                            guard.clear();
+                        }
                         guard.insert(
                             entry.session_id.clone(),
                             CachedTurnObservation {

@@ -11,6 +11,74 @@ include!("input_measurement.rs");
 include!("user_question_workflow.rs");
 
 #[test]
+fn archived_sessions_unload_events_and_reload_lazily_within_bound() {
+    let (root, store) = configured();
+    for idx in 1..=4 {
+        let id = format!("archived-{idx}");
+        let request = CreateAgentSessionRequest {
+            session_id: id.clone(),
+            task_id: format!("task-{idx}"),
+            goal: format!("goal {idx}"),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: None,
+            permission_mode: None,
+            execution_surface: crate::agent_runtime::AgentExecutionSurface::Direct,
+            success_criteria: Vec::new(),
+            capability_scope: None,
+            subagent: None,
+        };
+        store.create(request).unwrap();
+        let archived = store.archive(&id).unwrap();
+        assert!(archived.archived);
+        let inner = store.lock_configured().unwrap();
+        assert!(!inner.sessions[&id].events_loaded);
+        assert!(inner.sessions[&id].events.is_empty());
+        assert_eq!(inner.sessions[&id].event_count, archived.event_count);
+    }
+
+    let reopened = AgentSessionStore::default();
+    reopened.configure(root.path().to_path_buf()).unwrap();
+    let page = reopened
+        .list_page(AgentSessionListRequest {
+            cursor: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(page.sessions.len(), 4);
+    for item in &page.sessions {
+        assert!(item.archived);
+        assert!(item.event_count >= 3);
+    }
+    {
+        let inner = reopened.lock_configured().unwrap();
+        assert!(inner.sessions.values().all(|record| !record.events_loaded));
+    }
+
+    for idx in 1..=4 {
+        let id = format!("archived-{idx}");
+        let snap = reopened.snapshot(&id).unwrap();
+        assert_eq!(snap.header.session_id, id);
+        let events = reopened
+            .events_page(AgentSessionEventsRequest {
+                session_id: id,
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert!(!events.events.is_empty());
+    }
+    let resident_archived = reopened
+        .lock_configured()
+        .unwrap()
+        .sessions
+        .values()
+        .filter(|record| record.archived && record.events_loaded)
+        .count();
+    assert!(resident_archived <= MAX_RESIDENT_ARCHIVED_SESSIONS);
+}
+
+#[test]
 fn driver_metrics_and_snapshot_cache_follow_commits_and_replay() {
     let (root, store) = configured();
     create(&store);

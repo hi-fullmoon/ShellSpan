@@ -58,6 +58,9 @@ impl RouteLimiter {
                 return existing.clone();
             }
         }
+        if map.len() >= 64 && !map.contains_key(route_id) {
+            map.retain(|_, existing| Arc::strong_count(existing) > 1);
+        }
         let limiter = Arc::new(Self::new(max_concurrent, cap));
         map.insert(route_id.to_string(), limiter.clone());
         limiter

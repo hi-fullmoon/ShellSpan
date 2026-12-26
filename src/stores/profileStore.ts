@@ -25,6 +25,9 @@ import {
 } from '@/lib/ipc/tauri';
 import { generateId } from '@/lib/utils';
 import { useRecentProfilesStore } from './recentProfilesStore';
+import { useRemoteHealthStore } from './remoteHealthStore';
+import { useAppStore } from './appStore';
+import { usePortForwardStore } from './portForwardStore';
 import { useToastStore } from './toastStore';
 import { t } from '@/locales';
 import { createLogger } from '@/lib/logger';
@@ -569,6 +572,9 @@ export const useProfileStore = create<ProfileState>()((set, get) => ({
       profiles: state.profiles.filter((p) => p.id !== id),
     }));
     useRecentProfilesStore.getState().removeProfile(id);
+    useRemoteHealthStore.getState().clear(id);
+    useAppStore.getState().setTerminalTabTitleOverride(id, null);
+    usePortForwardStore.getState().clearFinished(id);
   },
 
   duplicateProfile: async (id) => {

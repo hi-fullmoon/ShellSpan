@@ -434,18 +434,57 @@ pub(crate) fn write_local_file_blocking(
         Err(error) => return Err(format!("failed to inspect local file: {error}")),
     };
 
+    if request.content.len() as u64 > EDIT_LOCAL_FILE_SIZE_LIMIT {
+        return Err(format!(
+            "local file content exceeds editable size limit ({} bytes)",
+            EDIT_LOCAL_FILE_SIZE_LIMIT
+        ));
+    }
+
     if !request.force {
         if let Some(expected_sha256) = request.expected_sha256.as_deref() {
             if let Some(meta) = existing_meta.as_ref() {
-                let existing_bytes = fs::read(&write_target).map_err(|error| {
+                let existing_len = meta.len();
+                if existing_len > EDIT_LOCAL_FILE_SIZE_LIMIT {
+                    return Ok(WriteFileResponse {
+                        status: "conflict".to_string(),
+                        path: response_path,
+                        size: existing_len,
+                        sha256: String::new(),
+                        modified_ms: metadata_modified_ms(meta),
+                    });
+                }
+                let mut file = fs::File::open(&write_target).map_err(|error| {
                     format!("failed to read local file for conflict check: {error}")
                 })?;
-                let current_sha256 = compute_sha256_hex(&existing_bytes);
+                let mut hasher = Sha256::new();
+                let mut buffer = [0_u8; 64 * 1024];
+                let mut read_total = 0_u64;
+                loop {
+                    let count = file.read(&mut buffer).map_err(|error| {
+                        format!("failed to read local file for conflict check: {error}")
+                    })?;
+                    if count == 0 {
+                        break;
+                    }
+                    read_total = read_total.saturating_add(count as u64);
+                    if read_total > EDIT_LOCAL_FILE_SIZE_LIMIT {
+                        return Ok(WriteFileResponse {
+                            status: "conflict".to_string(),
+                            path: response_path,
+                            size: read_total,
+                            sha256: String::new(),
+                            modified_ms: metadata_modified_ms(meta),
+                        });
+                    }
+                    hasher.update(&buffer[..count]);
+                }
+                let current_sha256 = hex::encode(hasher.finalize());
                 if current_sha256 != expected_sha256 {
                     return Ok(WriteFileResponse {
                         status: "conflict".to_string(),
                         path: response_path,
-                        size: existing_bytes.len() as u64,
+                        size: read_total,
                         sha256: current_sha256,
                         modified_ms: metadata_modified_ms(meta),
                     });
@@ -456,6 +495,12 @@ pub(crate) fn write_local_file_blocking(
 
     let encoded =
         encode_editable_text_bytes(&request.content, request.line_ending, request.has_bom);
+    if encoded.len() as u64 > EDIT_LOCAL_FILE_SIZE_LIMIT {
+        return Err(format!(
+            "local file content exceeds editable size limit ({} bytes)",
+            EDIT_LOCAL_FILE_SIZE_LIMIT
+        ));
+    }
     let new_sha256 = compute_sha256_hex(&encoded);
     let parent_dir = write_target
         .parent()

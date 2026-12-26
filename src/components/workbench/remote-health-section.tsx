@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useAppStore } from '@/stores/appStore';
 import {
   Clock3Icon,
   CpuIcon,
@@ -259,14 +260,19 @@ export function RemoteHealthSection(): React.JSX.Element {
     || entry?.phase === 'cancelling';
   const authorizationProfile = profiles.find((profile) => profile.id === authorizationProfileId);
 
+  const activeSection = useAppStore((state) => state.activeSection);
+  const workbenchVisible = activeSection === 'workbench';
+
   useEffect(() => {
     if (!selectedProfileId && profiles[0]) selectProfile(profiles[0].id);
   }, [profiles, selectProfile, selectedProfileId]);
 
   useEffect(() => {
+    if (!workbenchVisible || !remoteSnapshot) return undefined;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [remoteSnapshot, workbenchVisible]);
 
   useEffect(() => {
     if (!authorizationPending || !authorizationProfileId) return;

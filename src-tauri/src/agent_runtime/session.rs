@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -299,6 +299,46 @@ pub(crate) struct AgentSessionRecoveryNotice {
     pub(crate) recorded_at_unix_ms: u64,
 }
 
+const MAX_RESIDENT_ARCHIVED_SESSIONS: usize = 2;
+const MAX_RESIDENT_ENDED_SESSIONS: usize = 8;
+
+fn collect_event_image_hashes(event: &AgentSessionEvent, hashes: &mut HashSet<String>) {
+    match &event.payload {
+        AgentSessionEventPayload::InboxSpliced { messages, .. } => {
+            hashes.extend(
+                messages
+                    .iter()
+                    .flat_map(|message| &message.images)
+                    .map(|image| image.sha256.clone()),
+            );
+        }
+        AgentSessionEventPayload::UserMessage { message }
+        | AgentSessionEventPayload::SubagentRecoveryStarted { message, .. } => {
+            hashes.extend(message.images.iter().map(|image| image.sha256.clone()));
+        }
+        AgentSessionEventPayload::InboxItemUpdated {
+            images: Some(images),
+            ..
+        } => {
+            hashes.extend(images.iter().map(|image| image.sha256.clone()));
+        }
+        AgentSessionEventPayload::StepInputClaim {
+            turn_messages,
+            step_messages,
+            ..
+        } => {
+            hashes.extend(
+                turn_messages
+                    .iter()
+                    .chain(step_messages)
+                    .flat_map(|message| &message.images)
+                    .map(|image| image.sha256.clone()),
+            );
+        }
+        _ => {}
+    }
+}
+
 #[derive(Debug, Clone)]
 struct AgentSessionRecord {
     header: AgentSessionHeader,
@@ -307,6 +347,12 @@ struct AgentSessionRecord {
     storage_fault_at_seq: Option<u64>,
     archived: bool,
     events: Vec<AgentSessionEvent>,
+    event_count: u64,
+    last_event_unix_ms: u64,
+    events_loaded: bool,
+    last_accessed_tick: u64,
+    referenced_image_hashes: HashSet<String>,
+    writes_restricted: bool,
     inbox: AgentInbox,
     driver_metrics: super::driver_metrics::DriverMetrics,
     loop_progress: super::driver_progress::LoopProgress,
@@ -320,6 +366,10 @@ struct SessionRecordRollback {
     ended: bool,
     storage_fault_at_seq: Option<u64>,
     archived: bool,
+    event_count: u64,
+    last_event_unix_ms: u64,
+    referenced_image_hashes: HashSet<String>,
+    writes_restricted: bool,
     inbox: AgentInbox,
     driver_metrics: super::driver_metrics::DriverMetrics,
     loop_progress: super::driver_progress::LoopProgress,
@@ -336,6 +386,10 @@ impl SessionRecordRollback {
             ended: record.ended,
             storage_fault_at_seq: record.storage_fault_at_seq,
             archived: record.archived,
+            event_count: record.event_count,
+            last_event_unix_ms: record.last_event_unix_ms,
+            referenced_image_hashes: record.referenced_image_hashes.clone(),
+            writes_restricted: record.writes_restricted,
             inbox: record.inbox.clone(),
             driver_metrics: record.driver_metrics.clone(),
             loop_progress: record.loop_progress.clone(),
@@ -351,6 +405,10 @@ impl SessionRecordRollback {
         record.ended = self.ended;
         record.storage_fault_at_seq = self.storage_fault_at_seq;
         record.archived = self.archived;
+        record.event_count = self.event_count;
+        record.last_event_unix_ms = self.last_event_unix_ms;
+        record.referenced_image_hashes = self.referenced_image_hashes;
+        record.writes_restricted = self.writes_restricted;
         record.inbox = self.inbox;
         record.driver_metrics = self.driver_metrics;
         record.loop_progress = self.loop_progress;
@@ -413,6 +471,12 @@ impl AgentSessionRecord {
             driver_metrics: super::driver_metrics::DriverMetrics::default(),
             loop_progress: super::driver_progress::LoopProgress::default(),
             surface_generation: 0,
+            event_count: 0,
+            last_event_unix_ms: first.time_unix_ms,
+            events_loaded: true,
+            last_accessed_tick: 0,
+            referenced_image_hashes: HashSet::new(),
+            writes_restricted: false,
             snapshot_cache: Arc::new(OnceLock::new()),
         };
         for event in events {
@@ -423,7 +487,10 @@ impl AgentSessionRecord {
                 return Err("Agent session log contains data that was not redacted".into());
             }
             apply_event(&mut record, &event, None)?;
+            collect_event_image_hashes(&event, &mut record.referenced_image_hashes);
+            record.last_event_unix_ms = event.time_unix_ms;
             record.events.push(event);
+            record.event_count = record.events.len() as u64;
         }
         // Rebuild the Inbox from the committed log as the authoritative
         // restart path, rather than relying on the incremental candidate.
@@ -438,11 +505,15 @@ impl AgentSessionRecord {
             record.inbox = AgentInbox::replay(&record.events)?;
             derive_surface(&record.events)?;
         }
+        record.writes_restricted = super::recovery::execution_writes_restricted(&record.events);
         validate_record_final(&record)?;
         Ok(record)
     }
 
     fn snapshot(&self) -> Result<AgentSessionSnapshot, String> {
+        if !self.events_loaded {
+            return Err("Agent session events are not loaded".into());
+        }
         if let Some(cached) = self.snapshot_cache.get() {
             let mut snapshot = cached.clone();
             snapshot.event_count = self.events.len() as u64;
@@ -488,17 +559,37 @@ impl AgentSessionRecord {
         Ok(snapshot)
     }
 
+    fn unload_events(&mut self) {
+        if !self.events_loaded {
+            return;
+        }
+        self.event_count = self.events.len() as u64;
+        if let Some(last) = self.events.last() {
+            self.last_event_unix_ms = last.time_unix_ms;
+        }
+        self.events = Vec::new();
+        self.snapshot_cache = Arc::new(OnceLock::new());
+        self.events_loaded = false;
+    }
+
     fn list_item(&self) -> AgentSessionListItem {
         AgentSessionListItem {
             header: self.header.clone(),
             status: self.status,
             ended: self.ended,
             archived: self.archived,
-            event_count: self.events.len() as u64,
-            updated_at_unix_ms: self
-                .events
-                .last()
-                .map_or(self.header.created_at_unix_ms, |event| event.time_unix_ms),
+            event_count: if self.events_loaded {
+                self.events.len() as u64
+            } else {
+                self.event_count
+            },
+            updated_at_unix_ms: if self.events_loaded {
+                self.events
+                    .last()
+                    .map_or(self.header.created_at_unix_ms, |event| event.time_unix_ms)
+            } else {
+                self.last_event_unix_ms
+            },
             pending_turns: self.inbox.next_turn().len(),
             pending_step_messages: self.inbox.next_step().len(),
         }
@@ -583,6 +674,7 @@ struct AgentSessionStoreInner {
     petdex: super::petdex::PetdexActivities,
     orchestrated_sessions: HashMap<String, String>,
     session_changes: tokio::sync::broadcast::Sender<String>,
+    access_tick: u64,
     #[cfg(test)]
     append_failure: Option<fn(&AgentSessionEventPayload) -> bool>,
 }
@@ -601,6 +693,7 @@ impl Default for AgentSessionStoreInner {
             petdex: super::petdex::PetdexActivities::default(),
             orchestrated_sessions: HashMap::new(),
             session_changes,
+            access_tick: 0,
             #[cfg(test)]
             append_failure: None,
         }
@@ -632,6 +725,103 @@ fn enqueue_publish_locked(
 }
 
 impl AgentSessionStoreInner {
+    fn ensure_events_loaded_no_evict(&mut self, session_id: &str) -> Result<(), String> {
+        self.access_tick = self.access_tick.saturating_add(1);
+        let tick = self.access_tick;
+        let (needs_load, archived) = match self.sessions.get_mut(session_id) {
+            Some(record) => {
+                record.last_accessed_tick = tick;
+                (!record.events_loaded, record.archived)
+            }
+            None => return Ok(()),
+        };
+        if !needs_load {
+            return Ok(());
+        }
+        let dir = if archived {
+            self.archive_root
+                .as_ref()
+                .ok_or_else(|| "Agent session store is not configured".to_string())?
+        } else {
+            self.root
+                .as_ref()
+                .ok_or_else(|| "Agent session store is not configured".to_string())?
+        };
+        let path = session_path(dir, session_id);
+        let mut ignored_notices = Vec::new();
+        let events = read_log_repairing_bad_tail(&path, &mut ignored_notices)?;
+        if let Some(record) = self.sessions.get_mut(session_id) {
+            record.event_count = events.len() as u64;
+            if let Some(last) = events.last() {
+                record.last_event_unix_ms = last.time_unix_ms;
+            }
+            record.driver_metrics.turn_start = record.driver_metrics.turn_start.min(events.len());
+            record.events = events;
+            record.events_loaded = true;
+            record.last_accessed_tick = tick;
+            record.snapshot_cache = Arc::new(OnceLock::new());
+        }
+        Ok(())
+    }
+
+    fn ensure_events_loaded(&mut self, session_id: &str) -> Result<(), String> {
+        self.ensure_events_loaded_no_evict(session_id)?;
+        self.evict_cold_events(Some(session_id));
+        Ok(())
+    }
+
+    fn evict_cold_events(&mut self, keep_session_id: Option<&str>) {
+        let keep_archived = keep_session_id.is_some_and(|id| {
+            self.sessions
+                .get(id)
+                .is_some_and(|record| record.archived && record.events_loaded)
+        });
+        let archived_limit =
+            MAX_RESIDENT_ARCHIVED_SESSIONS.saturating_sub(usize::from(keep_archived));
+        let mut archived_resident: Vec<(String, u64)> = self
+            .sessions
+            .iter()
+            .filter(|(id, record)| {
+                record.archived && record.events_loaded && keep_session_id != Some(id.as_str())
+            })
+            .map(|(id, record)| (id.clone(), record.last_accessed_tick))
+            .collect();
+        if archived_resident.len() > archived_limit {
+            archived_resident.sort_by(|a, b| b.1.cmp(&a.1));
+            for (id, _) in archived_resident.into_iter().skip(archived_limit) {
+                if let Some(record) = self.sessions.get_mut(&id) {
+                    record.unload_events();
+                }
+            }
+        }
+
+        let keep_ended = keep_session_id.is_some_and(|id| {
+            self.sessions
+                .get(id)
+                .is_some_and(|record| !record.archived && record.ended && record.events_loaded)
+        });
+        let ended_limit = MAX_RESIDENT_ENDED_SESSIONS.saturating_sub(usize::from(keep_ended));
+        let mut ended_resident: Vec<(String, u64)> = self
+            .sessions
+            .iter()
+            .filter(|(id, record)| {
+                !record.archived
+                    && record.ended
+                    && record.events_loaded
+                    && keep_session_id != Some(id.as_str())
+            })
+            .map(|(id, record)| (id.clone(), record.last_accessed_tick))
+            .collect();
+        if ended_resident.len() > ended_limit {
+            ended_resident.sort_by(|a, b| b.1.cmp(&a.1));
+            for (id, _) in ended_resident.into_iter().skip(ended_limit) {
+                if let Some(record) = self.sessions.get_mut(&id) {
+                    record.unload_events();
+                }
+            }
+        }
+    }
+
     fn log_bytes(&mut self) -> Result<u64, String> {
         if let Some(bytes) = self.log_bytes {
             return Ok(bytes);
@@ -651,6 +841,50 @@ impl AgentSessionStoreInner {
 pub(crate) struct AgentSessionStore {
     inner: Arc<Mutex<AgentSessionStoreInner>>,
     artifacts: super::AgentArtifactStore,
+}
+
+#[derive(Clone)]
+pub(super) struct WeakAgentSessionStore {
+    inner: Weak<Mutex<AgentSessionStoreInner>>,
+    artifacts: super::AgentArtifactStore,
+}
+
+impl WeakAgentSessionStore {
+    pub(super) fn upgrade(&self) -> Option<AgentSessionStore> {
+        Some(AgentSessionStore {
+            inner: self.inner.upgrade()?,
+            artifacts: self.artifacts.clone(),
+        })
+    }
+}
+
+impl AgentSessionStore {
+    pub(super) fn downgrade(&self) -> WeakAgentSessionStore {
+        WeakAgentSessionStore {
+            inner: Arc::downgrade(&self.inner),
+            artifacts: self.artifacts.clone(),
+        }
+    }
+
+    pub(crate) fn clear_publisher(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.publisher = None;
+            inner.publish_queues.clear();
+        }
+    }
+
+    pub(super) fn is_session_active(&self, session_id: &str) -> bool {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| {
+                inner
+                    .sessions
+                    .get(session_id)
+                    .map(|r| !r.ended && !r.archived)
+            })
+            .unwrap_or(false)
+    }
 }
 
 impl Default for AgentSessionStore {
@@ -755,7 +989,7 @@ impl AgentSessionStore {
         }
         for record in archived.sessions.values_mut() {
             record.archived = true;
-            record.snapshot_cache = Arc::new(OnceLock::new());
+            record.unload_events();
         }
         for (session_id, record) in archived.sessions {
             if loaded.sessions.insert(session_id, record).is_some() {
@@ -770,6 +1004,7 @@ impl AgentSessionStore {
         inner.root = Some(root);
         inner.archive_root = Some(archive_root);
         inner.log_bytes = Some(log_bytes);
+        inner.evict_cold_events(None);
         Ok(())
     }
 
@@ -879,6 +1114,7 @@ impl AgentSessionStore {
         settle_orphaned_turn: bool,
     ) -> Result<AgentSessionSnapshot, String> {
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -897,15 +1133,19 @@ impl AgentSessionStore {
             if !visited.insert(parent.clone()) {
                 continue;
             }
-            for child in inner
+            let child_ids: Vec<String> = inner
                 .sessions
                 .values()
                 .filter(|child| child.header.parent_session_id.as_deref() == Some(&parent))
-            {
-                if !target_switch_settled(child)? {
+                .map(|child| child.header.session_id.clone())
+                .collect();
+            for child_id in child_ids {
+                inner.ensure_events_loaded_no_evict(&child_id)?;
+                if !target_switch_settled(&inner.sessions[&child_id])? {
+                    inner.evict_cold_events(Some(session_id));
                     return Err("terminal reconnect requires settled child Sessions".into());
                 }
-                descendants.push(child.header.session_id.clone());
+                descendants.push(child_id);
             }
         }
         let mut payloads = if settle_orphaned_turn {
@@ -924,6 +1164,7 @@ impl AgentSessionStore {
         ));
         let (events, publisher) = append_payloads_locked(&mut inner, session_id, payloads)?;
         let snapshot = inner.sessions[session_id].snapshot()?;
+        inner.evict_cold_events(Some(session_id));
         drop(inner);
         publish_events(publisher, &events);
         Ok(snapshot)
@@ -949,7 +1190,9 @@ impl AgentSessionStore {
         validate_create_request(&request)?;
 
         let mut inner = self.lock_configured()?;
-        if let Some(record) = inner.sessions.get(&request.session_id) {
+        if inner.sessions.contains_key(&request.session_id) {
+            inner.ensure_events_loaded(&request.session_id)?;
+            let record = &inner.sessions[&request.session_id];
             let proposed = create_session_events(&request, record.header.created_at_unix_ms)?;
             if proposed.first().map(|event| &event.payload)
                 == record.events.first().map(|event| &event.payload)
@@ -959,32 +1202,43 @@ impl AgentSessionStore {
             return Err("Agent session already exists with a different payload".into());
         }
         if let Some(source_id) = request.continued_from_session_id.as_deref() {
-            let source = inner
-                .sessions
-                .get(source_id)
-                .ok_or_else(|| "continuation source Session was not found".to_string())?;
+            if !inner.sessions.contains_key(source_id) {
+                return Err("continuation source Session was not found".to_string());
+            }
             if allow_target_switch {
+                inner.ensure_events_loaded(source_id)?;
+                let source = &inner.sessions[source_id];
                 if source.header.execution_surface != super::AgentExecutionSurface::BoundTerminal
                     || !target_switch_settled(source)?
                 {
                     return Err("target switch requires a settled source Session".into());
                 }
-                let mut descendants = vec![source_id];
+                let mut descendants = vec![source_id.to_string()];
                 let mut visited = HashSet::new();
                 while let Some(parent_id) = descendants.pop() {
-                    if !visited.insert(parent_id) {
+                    if !visited.insert(parent_id.clone()) {
                         continue;
                     }
-                    for child in inner.sessions.values().filter(|child| {
-                        child.header.parent_session_id.as_deref() == Some(parent_id)
-                    }) {
-                        if !target_switch_settled(child)? {
+                    let child_ids: Vec<String> = inner
+                        .sessions
+                        .values()
+                        .filter(|child| {
+                            child.header.parent_session_id.as_deref() == Some(parent_id.as_str())
+                        })
+                        .map(|child| child.header.session_id.clone())
+                        .collect();
+                    for child_id in child_ids {
+                        inner.ensure_events_loaded_no_evict(&child_id)?;
+                        if !target_switch_settled(&inner.sessions[&child_id])? {
+                            inner.evict_cold_events(Some(source_id));
                             return Err("target switch requires settled child Sessions".into());
                         }
-                        descendants.push(child.header.session_id.as_str());
+                        descendants.push(child_id);
                     }
                 }
+                inner.evict_cold_events(Some(source_id));
             }
+            let source = &inner.sessions[source_id];
             if source.header.subagent.is_some()
                 || !source
                     .header
@@ -1064,6 +1318,7 @@ impl AgentSessionStore {
         }
 
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(parent_session_id)?;
         let parent = inner
             .sessions
             .get(parent_session_id)
@@ -1164,6 +1419,7 @@ impl AgentSessionStore {
         validate_identifier(child_session_id, "childSessionId")?;
         validate_text(&summary, "subagent summary", false, MAX_AGENT_MESSAGE_BYTES)?;
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(parent_session_id)?;
         let parent = inner
             .sessions
             .get(parent_session_id)
@@ -1284,7 +1540,8 @@ impl AgentSessionStore {
         &self,
         parent_session_id: &str,
     ) -> Result<Option<u64>, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(parent_session_id)?;
         let parent = inner
             .sessions
             .get(parent_session_id)
@@ -1307,17 +1564,60 @@ impl AgentSessionStore {
         &self,
         child_session_id: &str,
     ) -> Result<Option<AgentSurfaceSnapshot>, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        let (continued_from, parent_to_load) = {
+            let child = inner
+                .sessions
+                .get(child_session_id)
+                .ok_or_else(|| "child Agent Session was not found".to_string())?;
+            if let Some(source_id) = child.header.continued_from_session_id.as_deref() {
+                (Some(source_id.to_string()), None)
+            } else {
+                let parent_id = child.header.subagent.as_ref().and_then(|subagent| {
+                    matches!(
+                        subagent.inheritance,
+                        super::AgentSubagentInheritance::SafePrefix {
+                            parent_through_seq: Some(_)
+                        }
+                    )
+                    .then(|| child.header.parent_session_id.clone())
+                    .flatten()
+                });
+                (None, parent_id)
+            }
+        };
+        if let Some(source_id) = continued_from {
+            let mut chain_ids = Vec::new();
+            let mut seen = HashSet::new();
+            let mut cursor = Some(source_id.clone());
+            while let Some(id) = cursor {
+                if !seen.insert(id.clone()) {
+                    return Err("continuation source chain contains a cycle".into());
+                }
+                let next = inner
+                    .sessions
+                    .get(&id)
+                    .ok_or_else(|| "continuation source Session was not found".to_string())?
+                    .header
+                    .continued_from_session_id
+                    .clone();
+                chain_ids.push(id);
+                cursor = next;
+            }
+            for id in chain_ids {
+                inner.ensure_events_loaded_no_evict(&id)?;
+            }
+            let surface = historical_continuation_surface(&inner.sessions, &source_id);
+            inner.evict_cold_events(None);
+            return Ok(Some(surface?));
+        }
+        if let Some(parent_id) = parent_to_load.as_deref() {
+            inner.ensure_events_loaded(parent_id)?;
+        }
         let child = inner
             .sessions
             .get(child_session_id)
             .ok_or_else(|| "child Agent Session was not found".to_string())?;
-        if let Some(source_id) = child.header.continued_from_session_id.as_deref() {
-            return Ok(Some(historical_continuation_surface(
-                &inner.sessions,
-                source_id,
-            )?));
-        }
         let Some(subagent) = &child.header.subagent else {
             return Ok(None);
         };
@@ -1437,7 +1737,8 @@ impl AgentSessionStore {
     ) -> Result<Vec<(String, String)>, String> {
         validate_identifier(session_id, "sessionId")?;
         validate_identifier(target_message_id, "targetMessageId")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -1472,7 +1773,8 @@ impl AgentSessionStore {
     ) -> Result<super::AgentSessionRewindPreview, String> {
         validate_identifier(session_id, "sessionId")?;
         validate_identifier(target_message_id, "targetMessageId")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -1553,7 +1855,8 @@ impl AgentSessionStore {
     }
 
     pub(crate) fn has_fleet(&self, session_id: &str) -> Result<bool, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -1964,7 +2267,8 @@ impl AgentSessionStore {
         turn_id: &str,
     ) -> Result<(), String> {
         validate_identifier(turn_id, "turnId")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -1977,7 +2281,8 @@ impl AgentSessionStore {
         request: &super::AgentChildRetryRequest,
         max_turns: usize,
     ) -> Result<bool, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(&request.child_session_id)?;
         let record = inner
             .sessions
             .get(&request.child_session_id)
@@ -1993,6 +2298,7 @@ impl AgentSessionStore {
         max_turns: usize,
     ) -> Result<AgentSessionSnapshot, String> {
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(&request.child_session_id)?;
         let record = inner
             .sessions
             .get(&request.child_session_id)
@@ -2073,6 +2379,7 @@ impl AgentSessionStore {
     ) -> Result<AgentSessionSnapshot, String> {
         validate_identifier(turn_id, "turnId")?;
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -2173,7 +2480,8 @@ impl AgentSessionStore {
         session_id: &str,
         submission_id: &str,
     ) -> Result<bool, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -2228,6 +2536,7 @@ impl AgentSessionStore {
             .remove(SUBMISSION_CONTENT_FINGERPRINT);
         validate_inbox_message(&message)?;
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -2369,6 +2678,7 @@ impl AgentSessionStore {
             _ => None,
         };
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(&input.session_id)?;
         let (record, committed) = inbox_mutation_target(
             &inner,
             &input,
@@ -2412,6 +2722,7 @@ impl AgentSessionStore {
             drop(inner);
             let prepared = prepare_images(&snapshot, &current, content, images)?;
             inner = self.lock_configured()?;
+            inner.ensure_events_loaded(&input.session_id)?;
             let (record, committed) = inbox_mutation_target(
                 &inner,
                 &input,
@@ -2591,6 +2902,7 @@ impl AgentSessionStore {
         let title = input.title.trim().to_string();
         validate_session_title(&title)?;
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(&input.session_id)?;
         let record = inner
             .sessions
             .get(&input.session_id)
@@ -2858,6 +3170,7 @@ impl AgentSessionStore {
     /// Never rewrite the old terminal event or reopen delegated/archived work.
     pub(crate) fn resume(&self, session_id: &str) -> Result<AgentSessionSnapshot, String> {
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -2881,6 +3194,7 @@ impl AgentSessionStore {
 
     pub(crate) fn cancel(&self, session_id: &str) -> Result<AgentSessionSnapshot, String> {
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -2912,6 +3226,7 @@ impl AgentSessionStore {
                 .get(session_id)
                 .expect("cancelled Session remains registered")
                 .snapshot()?;
+            inner.evict_cold_events(Some(session_id));
             drop(inner);
             publish_events(publisher, &events);
             return Ok(snapshot);
@@ -2954,6 +3269,7 @@ impl AgentSessionStore {
             .get(session_id)
             .expect("appended Session remains registered")
             .snapshot()?;
+        inner.evict_cold_events(Some(session_id));
         drop(inner);
         publish_events(publisher, &events);
         Ok(snapshot)
@@ -2976,6 +3292,7 @@ impl AgentSessionStore {
             validate_text(reason, "Session end reason", false, MAX_AGENT_MESSAGE_BYTES)?;
         }
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3021,6 +3338,7 @@ impl AgentSessionStore {
             .get(session_id)
             .expect("ended Session remains registered")
             .snapshot()?;
+        inner.evict_cold_events(Some(session_id));
         drop(inner);
         publish_events(publisher, &events);
         Ok(snapshot)
@@ -3042,6 +3360,7 @@ impl AgentSessionStore {
             MAX_AGENT_MESSAGE_BYTES,
         )?;
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3102,13 +3421,15 @@ impl AgentSessionStore {
             .get(session_id)
             .expect("terminated Session remains registered")
             .snapshot()?;
+        inner.evict_cold_events(Some(session_id));
         drop(inner);
         publish_events(publisher, &events);
         Ok(snapshot)
     }
 
     pub(crate) fn all_events(&self, session_id: &str) -> Result<Vec<AgentSessionEvent>, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         Ok(inner
             .sessions
             .get(session_id)
@@ -3125,7 +3446,8 @@ impl AgentSessionStore {
         session_id: &str,
         current: &AgentSessionTarget,
     ) -> Result<AgentSessionTarget, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3150,7 +3472,8 @@ impl AgentSessionStore {
         session_id: &str,
         read: impl FnOnce(&[AgentSessionEvent]) -> T,
     ) -> Result<T, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3163,7 +3486,8 @@ impl AgentSessionStore {
         session_id: &str,
         read: impl FnOnce(&[AgentSessionEvent]) -> T,
     ) -> Result<T, String> {
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3233,7 +3557,8 @@ impl AgentSessionStore {
 
     pub(crate) fn snapshot(&self, session_id: &str) -> Result<AgentSessionSnapshot, String> {
         validate_identifier(session_id, "sessionId")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         inner
             .sessions
             .get(session_id)
@@ -3273,7 +3598,8 @@ impl AgentSessionStore {
 
     pub(crate) fn model_surface(&self, session_id: &str) -> Result<AgentSurfaceSnapshot, String> {
         validate_identifier(session_id, "sessionId")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3289,7 +3615,8 @@ impl AgentSessionStore {
         session_id: &str,
     ) -> Result<HashSet<String>, String> {
         validate_identifier(session_id, "sessionId")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3319,41 +3646,8 @@ impl AgentSessionStore {
     pub(super) fn referenced_image_hashes(&self) -> Result<HashSet<String>, String> {
         let inner = self.lock_configured()?;
         let mut hashes = HashSet::new();
-        for event in inner.sessions.values().flat_map(|session| &session.events) {
-            match &event.payload {
-                AgentSessionEventPayload::InboxSpliced { messages, .. } => {
-                    hashes.extend(
-                        messages
-                            .iter()
-                            .flat_map(|message| &message.images)
-                            .map(|image| image.sha256.clone()),
-                    );
-                }
-                AgentSessionEventPayload::UserMessage { message }
-                | AgentSessionEventPayload::SubagentRecoveryStarted { message, .. } => {
-                    hashes.extend(message.images.iter().map(|image| image.sha256.clone()));
-                }
-                AgentSessionEventPayload::InboxItemUpdated {
-                    images: Some(images),
-                    ..
-                } => {
-                    hashes.extend(images.iter().map(|image| image.sha256.clone()));
-                }
-                AgentSessionEventPayload::StepInputClaim {
-                    turn_messages,
-                    step_messages,
-                    ..
-                } => {
-                    hashes.extend(
-                        turn_messages
-                            .iter()
-                            .chain(step_messages)
-                            .flat_map(|message| &message.images)
-                            .map(|image| image.sha256.clone()),
-                    );
-                }
-                _ => {}
-            }
+        for session in inner.sessions.values() {
+            hashes.extend(session.referenced_image_hashes.iter().cloned());
         }
         Ok(hashes)
     }
@@ -3361,6 +3655,7 @@ impl AgentSessionStore {
     pub(crate) fn archive(&self, session_id: &str) -> Result<AgentSessionSnapshot, String> {
         validate_identifier(session_id, "sessionId")?;
         let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(session_id)?;
         let record = inner
             .sessions
             .get(session_id)
@@ -3440,7 +3735,9 @@ impl AgentSessionStore {
                 .expect("archived Session remains registered");
             record.archived = true;
             record.snapshot_cache = Arc::new(OnceLock::new());
-            record.snapshot()
+            let snapshot = record.snapshot()?;
+            record.unload_events();
+            Ok(snapshot)
         })();
         drop(inner);
         // Publish the committed close even if moving the file failed, so the UI
@@ -3480,6 +3777,9 @@ impl AgentSessionStore {
         inner.log_bytes = Some(log_bytes.saturating_sub(removed_bytes));
         inner.sessions.remove(session_id);
         inner.publish_queues.remove(session_id);
+        inner
+            .orchestrated_sessions
+            .retain(|target, origin| target != session_id && origin != session_id);
         Ok(())
     }
 
@@ -3527,7 +3827,8 @@ impl AgentSessionStore {
     ) -> Result<AgentSessionEventPage, String> {
         validate_identifier(&request.session_id, "sessionId")?;
         validate_page_limit(request.limit, MAX_EVENT_PAGE_SIZE, "event")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(&request.session_id)?;
         let record = inner
             .sessions
             .get(&request.session_id)
@@ -3573,7 +3874,8 @@ impl AgentSessionStore {
         }
         validate_identifier(&request.session_id, "sessionId")?;
         validate_page_limit(request.limit, MAX_EVENT_PAGE_SIZE, "event")?;
-        let inner = self.lock_configured()?;
+        let mut inner = self.lock_configured()?;
+        inner.ensure_events_loaded(&request.session_id)?;
         let record = inner
             .sessions
             .get(&request.session_id)
@@ -3763,7 +4065,12 @@ fn execution_observation_only_locked<'a>(
         if !visited.insert(record.header.session_id.as_str()) {
             return Err("invalid Agent recovery lineage".into());
         }
-        if super::recovery::execution_writes_restricted(&record.events) {
+        let restricted = if record.events_loaded {
+            super::recovery::execution_writes_restricted(&record.events)
+        } else {
+            record.writes_restricted
+        };
+        if restricted {
             return Ok(true);
         }
         let Some(parent) = record.header.parent_session_id.as_ref() else {
@@ -3840,6 +4147,7 @@ fn append_payloads_locked(
         return Err("Agent Session append batch cannot be empty".into());
     }
     let root = inner.root.clone().expect("configured store has a root");
+    inner.ensure_events_loaded(session_id)?;
     let log_bytes = inner
         .log_bytes()
         .map_err(|error| format!("{JOURNAL_WRITE_FAILED}: {error}"))?;
@@ -3941,7 +4249,10 @@ fn append_payloads_locked(
                             AgentSessionEventPayload::SessionRewound { .. }
                         );
                         apply_event(&mut record, &event, Some(std::time::Instant::now()))?;
+                        collect_event_image_hashes(&event, &mut record.referenced_image_hashes);
+                        record.last_event_unix_ms = event.time_unix_ms;
                         record.events.push(event.clone());
+                        record.event_count = record.events.len() as u64;
                         if is_rewind {
                             recompute_record_after_rewind(&mut record)?;
                         }
@@ -3954,6 +4265,8 @@ fn append_payloads_locked(
                 if has_compaction_event {
                     derive_surface(&record.events)?;
                 }
+                record.writes_restricted =
+                    super::recovery::execution_writes_restricted(&record.events);
                 validate_record_final(&record)?;
             }
             let encoded = encoded_events(&appended)?;
@@ -4005,8 +4318,11 @@ fn append_payloads_locked(
             let live_now = std::time::Instant::now();
             for event in &appended {
                 observe_event(&mut record, event, Some(live_now));
+                collect_event_image_hashes(event, &mut record.referenced_image_hashes);
+                record.last_event_unix_ms = event.time_unix_ms;
             }
             record.events.extend(appended.iter().cloned());
+            record.event_count = record.events.len() as u64;
         }
         Ok(appended)
     })();

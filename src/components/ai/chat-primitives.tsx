@@ -704,12 +704,14 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   }, [followFilledTurn, pauseForSelection, positionReady, scrollToEnd]);
 
   useLayoutEffect(() => {
+    const currentAnchorIds = new Set<string>();
     for (const [index, child] of childItems.entries()) {
       if (!wantsScrollAnchor(child)) continue;
       const id = messageItemId(child, index);
       if (!observedAnchorItemsRef.current.has(id) && turnAnchorKey === undefined) setScrollMode('anchored');
-      observedAnchorItemsRef.current.add(id);
+      currentAnchorIds.add(id);
     }
+    observedAnchorItemsRef.current = currentAnchorIds;
     // data-scrollable is published by the primitive on a later frame. It can
     // describe the previous layout during a burst of Markdown updates.
     commitMessageLayout();

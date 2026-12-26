@@ -2558,6 +2558,20 @@ impl SessionManager {
         Ok(())
     }
 
+    pub(crate) fn release_closed_resources(&self, session_id: &str) {
+        let Ok(mut guard) = self.registry.lock() else {
+            return;
+        };
+        if let Some(managed) = guard.sessions.get_mut(session_id) {
+            managed.waker = None;
+            managed.output_state_sender = None;
+        }
+        guard.ssh_jump_hosts.remove(session_id);
+        guard.vim_bridges.remove(session_id);
+        guard.native_inflight.remove(session_id);
+        guard.worker_shutdowns.remove(session_id);
+    }
+
     pub(crate) fn remove(&self, session_id: &str) -> Result<(), String> {
         let mut guard = self
             .registry

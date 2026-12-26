@@ -8,6 +8,10 @@ import {
   useAgentWorkspaceStore,
 } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from '@/stores/codeEditorDocumentStore';
 import { hydrateLocalState, readLocalState, saveLocalState } from '@/lib/preferences/local-state';
 import * as tauriIpc from '@/lib/ipc/tauri';
 
@@ -180,6 +184,32 @@ describe('focusStore invariants and visibility helpers', () => {
     expect(useAgentWorkspaceStore.getState().activeLane).toBe('terminal');
     expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
     expect(useAgentWorkspaceStore.getState().targetSessionId).toBeNull();
+  });
+
+  it('closes replaced clean preview documents in codeEditorDocumentStore when previewing another file', () => {
+    useCodeEditorDocumentStore.getState().resetAll();
+    const firstKey = buildLocalDocumentKey('/tmp/first.ts');
+    useCodeEditorDocumentStore.getState().openOrSyncDocument(firstKey, {
+      path: '/tmp/first.ts',
+      name: 'first.ts',
+      content: 'export const first = 1;\n',
+      size: 24,
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      sha256: 'sha-1',
+      modifiedMs: 1,
+      lineEnding: 'lf',
+      hasBom: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+    });
+    useAgentWorkspaceStore.getState().openFileTab('/tmp/first.ts', 'first.ts', { preview: true });
+    expect(useCodeEditorDocumentStore.getState().documents[firstKey]).toBeDefined();
+
+    useAgentWorkspaceStore.getState().openFileTab('/tmp/second.ts', 'second.ts', { preview: true });
+    expect(useCodeEditorDocumentStore.getState().documents[firstKey]).toBeUndefined();
   });
 
   it('persists and hydrates the selected Agent Workspace conversation with lane alignment', async () => {

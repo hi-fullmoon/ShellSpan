@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -186,6 +186,76 @@ impl McpStdioPool {
             }
         }
         self.entries.insert(key, server);
+        notify_stdio_pool_reaper();
+    }
+}
+
+fn stdio_pool_reaper_signal() -> &'static (Mutex<bool>, Condvar) {
+    static SIGNAL: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+    SIGNAL.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+fn ensure_stdio_pool_reaper_started() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("mcp-stdio-pool-reaper".to_string())
+            .spawn(|| {
+                let (lock, condvar) = stdio_pool_reaper_signal();
+                loop {
+                    let has_entries = shared_stdio_pool()
+                        .lock()
+                        .map(|pool| !pool.entries.is_empty())
+                        .unwrap_or(false);
+                    if !has_entries {
+                        let Ok(mut pending) = lock.lock() else {
+                            break;
+                        };
+                        while !*pending {
+                            let Ok(next) = condvar.wait(pending) else {
+                                return;
+                            };
+                            pending = next;
+                        }
+                        *pending = false;
+                        continue;
+                    }
+                    let Ok(mut pending) = lock.lock() else {
+                        break;
+                    };
+                    let Ok((next, _)) = condvar.wait_timeout(pending, Duration::from_secs(30))
+                    else {
+                        break;
+                    };
+                    pending = next;
+                    *pending = false;
+                    drop(pending);
+                    if let Ok(mut pool) = shared_stdio_pool().lock() {
+                        pool.evict_expired(Instant::now());
+                    }
+                }
+            });
+    });
+}
+
+fn notify_stdio_pool_reaper() {
+    ensure_stdio_pool_reaper_started();
+    let (lock, condvar) = stdio_pool_reaper_signal();
+    if let Ok(mut pending) = lock.lock() {
+        *pending = true;
+        condvar.notify_one();
+    }
+}
+
+pub(crate) fn shutdown_pools() {
+    if let Ok(mut pool) = shared_stdio_pool().lock() {
+        pool.entries.clear();
+    }
+    if let Ok(mut pool) = shared_http_session_pool().lock() {
+        pool.entries.clear();
+    }
+    if let Ok(mut cache) = shared_discovered_metadata_cache().lock() {
+        cache.clear();
     }
 }
 

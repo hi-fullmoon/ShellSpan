@@ -82,7 +82,17 @@ function capabilityConfig(provider: Provider): AiProviderConfig {
     profile: resolveProviderProfile(provider), modelDefinition: provider.modelDefinition, requiresApiKey: false };
 }
 export function modelResolutionKey(provider: Provider): string { return JSON.stringify(capabilityConfig(provider)); }
-function publish(key: string, value: ModelResolution) { cache.set(key, value); listeners.forEach(listener => listener()); }
+const MAX_MODEL_RESOLUTION_CACHE_ENTRIES = 64;
+function publish(key: string, value: ModelResolution) {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > MAX_MODEL_RESOLUTION_CACHE_ENTRIES) {
+    const oldest = cache.keys().next();
+    if (oldest.done) break;
+    cache.delete(oldest.value);
+  }
+  listeners.forEach(listener => listener());
+}
 export function invalidateResolvedModelCache(): void {
   cacheVersion += 1;
   cache.clear();
@@ -118,7 +128,11 @@ export function useResolvedModel(provider: Provider | undefined): ModelResolutio
   );
   const state = useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); },
     () => key ? cache.get(key) ?? unresolved : unresolved);
-  useEffect(() => { if (provider) void loadResolvedModel(provider).catch(() => {}); }, [key, version]);
+  useEffect(() => {
+    if (provider && (!key || state.status === 'loading')) {
+      void loadResolvedModel(provider).catch(() => {});
+    }
+  }, [key, state.status, version]);
   return state;
 }
 export function providerCapabilities(provider: Provider) {

@@ -37,10 +37,16 @@ export function setCachedDirectoryListing(
   path: string,
   listing: RemoteDirectoryListing,
 ): void {
+  const now = Date.now();
+  for (const [existingKey, cached] of cache) {
+    if (now - cached.cachedAt > TTL_MS) {
+      cache.delete(existingKey);
+    }
+  }
   const key = cacheKey(scope, path);
   // Refresh insertion order so the oldest key is evicted first.
   cache.delete(key);
-  cache.set(key, { scope, listing, cachedAt: Date.now() });
+  cache.set(key, { scope, listing, cachedAt: now });
   if (cache.size > MAX_KEYS) {
     const oldest = cache.keys().next();
     if (!oldest.done) {
@@ -73,6 +79,27 @@ function scopeMatchesRouteKey(scope: string, routeKey: string): boolean {
 export function invalidateDirectoryListingCacheByRouteKey(routeKey: string): void {
   for (const [key, cached] of cache) {
     if (scopeMatchesRouteKey(cached.scope, routeKey)) {
+      cache.delete(key);
+    }
+  }
+}
+
+function scopeMatchesConnectionId(scope: string, connectionId: string, side?: 'local' | 'remote'): boolean {
+  try {
+    const parsed: unknown = JSON.parse(scope);
+    if (!Array.isArray(parsed) || parsed[0] !== connectionId) return false;
+    return side === undefined || parsed[1] === side;
+  } catch {
+    return false;
+  }
+}
+
+export function invalidateDirectoryListingCacheByConnectionId(
+  connectionId: string,
+  side?: 'local' | 'remote',
+): void {
+  for (const [key, cached] of cache) {
+    if (scopeMatchesConnectionId(cached.scope, connectionId, side)) {
       cache.delete(key);
     }
   }

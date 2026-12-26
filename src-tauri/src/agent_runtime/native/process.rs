@@ -137,8 +137,8 @@ impl CaptureBufferNative {
             limit,
             head_limit,
             tail_limit: limit - head_limit,
-            head: Vec::with_capacity(head_limit),
-            tail: Vec::with_capacity(limit - head_limit),
+            head: Vec::new(),
+            tail: Vec::new(),
             bytes_read: 0,
         }
     }

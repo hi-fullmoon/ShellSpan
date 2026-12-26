@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { generateId } from '@/lib/utils';
 import { sshRouteKey } from '@/lib/connections/ssh-route';
-import { nextDirectoryListRequestId } from '@/hooks/utils';
+import {
+  clearDirectoryListRequestIdsForConnection,
+  nextDirectoryListRequestId,
+} from '@/hooks/utils';
+import { invalidateDirectoryListingCacheByConnectionId } from '@/lib/sftp/directory-listing-cache';
 import type {
   ConnectionProfile,
   LocalFileEntry,
@@ -702,6 +706,7 @@ export const useSftpStore = create<SftpState>()((set) => ({
   setPaneLocal: (id, side) => {
     void usePortForwardStore.getState().stopOwnersByPrefix(`sftp:${id}:${side}:`);
     nextDirectoryListRequestId(`${id}:${side}`);
+    invalidateDirectoryListingCacheByConnectionId(id, side);
     set((state) => {
       const previous = state.connections.find((conn) => conn.id === id);
       const detachedCandidate = previous && getSftpPaneSource(previous, side) === 'remote'
@@ -822,6 +827,8 @@ export const useSftpStore = create<SftpState>()((set) => ({
 
   removeConnection: (id) => {
     void usePortForwardStore.getState().stopOwnersByPrefix(`sftp:${id}:`);
+    clearDirectoryListRequestIdsForConnection(id);
+    invalidateDirectoryListingCacheByConnectionId(id);
     set((state) => {
       const closing = state.connections.find((conn) => conn.id === id);
       const connections = state.connections.filter((conn) => conn.id !== id);

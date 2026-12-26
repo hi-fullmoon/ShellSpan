@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/hooks/useI18n';
-import { useLastValue } from '@/hooks/useLastValue';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -17,7 +16,14 @@ export const KeychainKeyPromptDialog: React.FC = () => {
   const keys = allKeys.filter((k) => k.kind === 'keyFile');
   const keyItems = keys.map((key) => ({ value: key.id, label: key.label }));
   const [selectedKeyId, setSelectedKeyId] = useState('');
-  const displayPending = useLastValue(pending);
+  const [displayRequest, setDisplayRequest] = useState<{ username: string; host: string }>();
+
+  if (
+    pending
+    && (displayRequest?.username !== pending.request.username || displayRequest?.host !== pending.request.host)
+  ) {
+    setDisplayRequest({ username: pending.request.username, host: pending.request.host });
+  }
 
   useEffect(() => {
     if (pending) {
@@ -25,7 +31,13 @@ export const KeychainKeyPromptDialog: React.FC = () => {
       if (!initialized) {
         void hydrate();
       }
+      return undefined;
     }
+    const timer = window.setTimeout(() => {
+      setSelectedKeyId('');
+      setDisplayRequest(undefined);
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [pending, initialized, hydrate]);
 
   const handleCancel = (): void => {
@@ -44,15 +56,21 @@ export const KeychainKeyPromptDialog: React.FC = () => {
       onOpenChange={(next) => {
         if (!next) handleCancel();
       }}
+      onOpenChangeComplete={(next) => {
+        if (!next && !pending) {
+          setSelectedKeyId('');
+          setDisplayRequest(undefined);
+        }
+      }}
     >
       <CompactDialogContent className="max-w-sm" showCloseButton={false}>
         <CompactDialogHeader
           title={t('dialog.keychainKeyPrompt.title')}
           description={
-            displayPending
+            displayRequest
               ? t('dialog.keychainKeyPrompt.description', {
-                  username: displayPending.request.username,
-                  host: displayPending.request.host,
+                  username: displayRequest.username,
+                  host: displayRequest.host,
                 })
               : undefined
           }

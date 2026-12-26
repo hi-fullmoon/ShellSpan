@@ -209,7 +209,14 @@ export function FileCheckpointRollbackDialog({
     try {
       const next = await invokePreviewFileCheckpoint(sessionId, checkpointId);
       if (seq !== previewRequestSeqRef.current) return;
-      previewCacheRef.current.set(checkpointId, next);
+      const cache = previewCacheRef.current;
+      cache.delete(checkpointId);
+      cache.set(checkpointId, next);
+      while (cache.size > 16) {
+        const oldest = cache.keys().next();
+        if (oldest.done) break;
+        cache.delete(oldest.value);
+      }
       setPreview(next);
     } catch (error) {
       if (seq !== previewRequestSeqRef.current) return;
@@ -288,8 +295,20 @@ export function FileCheckpointRollbackDialog({
     void loadPreview(activeId);
   }, [open, activeId, loadPreview]);
 
+  const clearClosedPreview = useCallback(() => {
+    previewCacheRef.current.clear();
+    setPreview(null);
+  }, []);
+
+  useEffect(() => {
+    if (open) return undefined;
+    const timer = window.setTimeout(clearClosedPreview, 300);
+    return () => window.clearTimeout(timer);
+  }, [clearClosedPreview, open]);
+
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
+    previewRequestSeqRef.current += 1;
     if (nextOpen) {
       previewCacheRef.current.clear();
       setPreview(null);
@@ -475,7 +494,14 @@ export function FileCheckpointRollbackDialog({
           <TooltipContent>{triggerLabel}</TooltipContent>
         </Tooltip>
       )}
-      <Dialog open={open} disablePointerDismissal onOpenChange={handleOpenChange}>
+      <Dialog
+        open={open}
+        disablePointerDismissal
+        onOpenChange={handleOpenChange}
+        onOpenChangeComplete={(nextOpen) => {
+          if (!nextOpen) clearClosedPreview();
+        }}
+      >
         <DialogContent
           data-slot="file-checkpoint-rollback-dialog"
           className="ai-checkpoint-rollback-dialog @container flex h-[min(86vh,820px)] w-[min(74rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden border-border/60 bg-card p-0 [&_[data-slot=dialog-close]]:size-8 sm:rounded-2xl"

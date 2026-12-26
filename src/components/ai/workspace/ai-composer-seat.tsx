@@ -276,13 +276,31 @@ export function AiComposerSeat({
   if (skillHistory.current.owner !== attachmentOwner) {
     skillHistory.current = { owner: attachmentOwner, selections: new Map() };
   }
-  if (message.skills?.length) skillHistory.current.selections.set(message.text, message.skills);
+  if (message.skills?.length) {
+    const selections = skillHistory.current.selections;
+    selections.delete(message.text);
+    selections.set(message.text, message.skills);
+    while (selections.size > 64) {
+      const oldest = selections.keys().next();
+      if (oldest.done) break;
+      selections.delete(oldest.value);
+    }
+  }
   const chatReferences = useRef({ owner: attachmentOwner, documents: new Map<string, (typeof message.documents)[number]>() });
   if (chatReferences.current.owner !== attachmentOwner) {
     chatReferences.current = { owner: attachmentOwner, documents: new Map() };
   }
   for (const document of message.documents) {
-    if (document.chatTitle !== undefined) chatReferences.current.documents.set(document.id, document);
+    if (document.chatTitle !== undefined) {
+      const docs = chatReferences.current.documents;
+      docs.delete(document.id);
+      docs.set(document.id, document);
+      while (docs.size > 16) {
+        const oldest = docs.keys().next();
+        if (oldest.done) break;
+        docs.delete(oldest.value);
+      }
+    }
   }
   const targetReferences = useRef<{
     owner: string;

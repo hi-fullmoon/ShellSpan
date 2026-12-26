@@ -26,3 +26,12 @@ export function isLatestDirectoryListRequest(key: string, requestId: number): bo
 export function getBackendDirectoryListRequestKey(key: string): string {
   return `${directoryListRequestEpoch}:${key}`;
 }
+
+export function clearDirectoryListRequestIdsForConnection(connectionId: string): void {
+  const prefix = `${connectionId}:`;
+  for (const key of directoryListRequestIds.keys()) {
+    if (key.startsWith(prefix)) {
+      directoryListRequestIds.delete(key);
+    }
+  }
+}

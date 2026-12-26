@@ -61,6 +61,27 @@ function classifyStartError(message: string): PortForwardErrorCategory {
   return 'other';
 }
 
+const MAX_FINISHED_RUNTIMES = 200;
+
+function pruneFinishedRuntimes(
+  runtimes: ManagedPortForwardRuntime[],
+): ManagedPortForwardRuntime[] {
+  let finishedCount = 0;
+  let pruned = false;
+  const next: ManagedPortForwardRuntime[] = [];
+  for (const runtime of runtimes) {
+    if (!ACTIVE_PORT_FORWARD_STATUSES.has(runtime.status)) {
+      finishedCount += 1;
+      if (finishedCount > MAX_FINISHED_RUNTIMES) {
+        pruned = true;
+        continue;
+      }
+    }
+    next.push(runtime);
+  }
+  return pruned ? next : runtimes;
+}
+
 function mergeRuntime(
   runtimes: ManagedPortForwardRuntime[],
   next: PortForwardRuntime,
@@ -70,9 +91,10 @@ function mergeRuntime(
     ...next,
     ownerIds: previous?.ownerIds ?? [],
   };
-  return previous
+  const updated = previous
     ? runtimes.map((runtime) => runtime.operationId === next.operationId ? merged : runtime)
     : [merged, ...runtimes];
+  return pruneFinishedRuntimes(updated);
 }
 
 async function prepareManualProfile(
@@ -114,16 +136,17 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
       const runtimes = await invokeListPortForwards();
       set((state) => ({
         initialized: true,
-        runtimes: [
+        runtimes: pruneFinishedRuntimes([
           ...runtimes.map((runtime) => ({
             ...runtime,
             ownerIds: state.runtimes.find((item) => item.operationId === runtime.operationId)
               ?.ownerIds ?? [],
           })),
-          ...state.runtimes.filter((item) => !runtimes.some(
-            (runtime) => runtime.operationId === item.operationId,
+          ...state.runtimes.filter((item) => (
+            ACTIVE_PORT_FORWARD_STATUSES.has(item.status)
+            && !runtimes.some((runtime) => runtime.operationId === item.operationId)
           )),
-        ],
+        ]),
       }));
     } catch (error) {
       logger.error('Failed to hydrate port forward state', error);

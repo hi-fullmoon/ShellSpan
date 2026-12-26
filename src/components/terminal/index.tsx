@@ -145,9 +145,6 @@ const Terminal: React.FC = () => {
         }))
       : 3,
   );
-  const usedGroupIdsRef = useRef(new Set(
-    split ? getTerminalGroups(split).map((group) => group.id) : [],
-  ));
   const restoredLayoutAppliedRef = useRef(false);
   const pinnedSessionKey = useMemo(
     () => sessions.filter((session) => session.pinned).map((session) => session.sessionId).join('\0'),
@@ -167,13 +164,12 @@ const Terminal: React.FC = () => {
 
   const createGroupId = useCallback((): TerminalGroupSlot => {
     const current = useTerminalStore.getState().workspaceSplit;
-    if (current) for (const group of getTerminalGroups(current)) usedGroupIdsRef.current.add(group.id);
+    const activeIds = new Set(current ? getTerminalGroups(current).map((group) => group.id) : []);
     let id = `group-${nextGroupIdRef.current}`;
-    while (usedGroupIdsRef.current.has(id)) {
+    while (activeIds.has(id)) {
       nextGroupIdRef.current += 1;
       id = `group-${nextGroupIdRef.current}`;
     }
-    usedGroupIdsRef.current.add(id);
     nextGroupIdRef.current += 1;
     return id;
   }, []);

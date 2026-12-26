@@ -382,6 +382,30 @@ export function AgentWorkspaceFileExplorer({
         dirsToReload.set(key, dirPathByKeyRef.current.get(key) ?? key);
       }
     }
+    const retainedKeys = new Set<string>([normalizedRoot, ...dirsToReload.keys()]);
+    for (const key of [...dirPathByKeyRef.current.keys()]) {
+      if (!retainedKeys.has(key)) {
+        dirPathByKeyRef.current.delete(key);
+      }
+    }
+    setEntriesByDir((prev) => {
+      let pruned = false;
+      const next: Record<string, readonly ExplorerEntry[]> = {};
+      for (const [key, value] of Object.entries(prev)) {
+        if (retainedKeys.has(key)) next[key] = value;
+        else pruned = true;
+      }
+      return pruned ? next : prev;
+    });
+    setDirErrors((prev) => {
+      let pruned = false;
+      const next: Record<string, string> = {};
+      for (const [key, value] of Object.entries(prev)) {
+        if (retainedKeys.has(key)) next[key] = value;
+        else pruned = true;
+      }
+      return pruned ? next : prev;
+    });
     for (const dir of dirsToReload.values()) {
       tasks.push(loadDirectory(dir, { force: true }));
     }
@@ -390,7 +414,7 @@ export function AgentWorkspaceFileExplorer({
         setManualRefreshing(false);
       }
     });
-  }, [activeFilePath, loadDirectory, rootPath]);
+  }, [activeFilePath, loadDirectory, normalizedRoot, rootPath]);
 
   const handleToggleDirectory = useCallback((entry: LocalFileEntry) => {
     const key = normalizeAgentWorkspaceSlashes(entry.path);

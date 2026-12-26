@@ -2,6 +2,8 @@ import hljs from 'highlight.js/lib/common';
 
 const MAX_HIGHLIGHT_LINE_LENGTH = 10_000;
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 4_000;
+const MAX_HIGHLIGHT_CACHE_BYTES = 4 * 1024 * 1024;
+const MAX_LANGUAGE_RESOLUTION_CACHE_ENTRIES = 128;
 const HIGHLIGHT_FRAME_BUDGET_MS = 6;
 const HIGHLIGHT_MAX_LINES_PER_FRAME = 60;
 
@@ -16,6 +18,11 @@ const EXTENSION_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
 
 const languageResolutionCache = new Map<string, string | null>();
 const lineHtmlCache = new Map<string, string>();
+let cachedLineHtmlBytes = 0;
+
+function estimateEntryBytes(key: string, value: string): number {
+  return (key.length + value.length) * 2;
+}
 
 interface HighlightJob {
   readonly language: string;
@@ -37,6 +44,10 @@ export function resolveDiffHighlightLanguage(path: string): string | null {
   if (cached !== undefined) return cached;
   const candidate = EXTENSION_LANGUAGE_ALIASES[extension] ?? extension;
   const resolved = hljs.getLanguage(candidate) ? candidate : null;
+  if (languageResolutionCache.size >= MAX_LANGUAGE_RESOLUTION_CACHE_ENTRIES) {
+    const oldest = languageResolutionCache.keys().next();
+    if (!oldest.done) languageResolutionCache.delete(oldest.value);
+  }
   languageResolutionCache.set(extension, resolved);
   return resolved;
 }
@@ -57,15 +68,25 @@ export function getCachedDiffLineHtml(language: string, text: string): string | 
 
 function putCachedDiffLineHtml(language: string, text: string, html: string): void {
   const key = cacheKey(language, text);
-  if (lineHtmlCache.has(key)) {
+  const nextBytes = estimateEntryBytes(key, html);
+  if (nextBytes > MAX_HIGHLIGHT_CACHE_BYTES) return;
+  const existing = lineHtmlCache.get(key);
+  if (existing !== undefined) {
+    cachedLineHtmlBytes = Math.max(0, cachedLineHtmlBytes - estimateEntryBytes(key, existing));
     lineHtmlCache.delete(key);
-  } else if (lineHtmlCache.size >= MAX_HIGHLIGHT_CACHE_ENTRIES) {
-    const oldestKey = lineHtmlCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      lineHtmlCache.delete(oldestKey);
-    }
+  }
+  while (
+    lineHtmlCache.size >= MAX_HIGHLIGHT_CACHE_ENTRIES
+    || cachedLineHtmlBytes + nextBytes > MAX_HIGHLIGHT_CACHE_BYTES
+  ) {
+    const oldest = lineHtmlCache.entries().next();
+    if (oldest.done) break;
+    const [oldestKey, oldestValue] = oldest.value;
+    cachedLineHtmlBytes = Math.max(0, cachedLineHtmlBytes - estimateEntryBytes(oldestKey, oldestValue));
+    lineHtmlCache.delete(oldestKey);
   }
   lineHtmlCache.set(key, html);
+  cachedLineHtmlBytes += nextBytes;
 }
 
 export function highlightDiffLineSync(language: string, text: string): string | null {
@@ -193,6 +214,7 @@ export function scheduleDiffLinesHighlight(
 
 export function clearDiffHighlightCacheForTests(): void {
   lineHtmlCache.clear();
+  cachedLineHtmlBytes = 0;
   languageResolutionCache.clear();
   for (const job of pendingJobs) {
     job.cancelled = true;

@@ -51,6 +51,10 @@ export function resolveCodeHighlightLanguage(language: string): string | null {
     const alias = HIGHLIGHT_LANGUAGE_ALIASES[normalized];
     resolved = alias && hljs.getLanguage(alias) ? alias : null;
   }
+  if (languageResolutionCache.size >= 128) {
+    const oldest = languageResolutionCache.keys().next();
+    if (!oldest.done) languageResolutionCache.delete(oldest.value);
+  }
   languageResolutionCache.set(normalized, resolved);
   return resolved;
 }

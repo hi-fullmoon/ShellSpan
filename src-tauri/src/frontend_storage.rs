@@ -171,6 +171,7 @@ impl FrontendStorage {
         connection
             .execute_batch(
                 "PRAGMA journal_mode=WAL;
+            PRAGMA journal_size_limit=67108864;
             CREATE TABLE IF NOT EXISTS ui_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS image_drafts (
                 owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, session_id TEXT,
@@ -321,15 +322,44 @@ impl FrontendStorage {
             }
         }
         for (draft, raw) in input.writes.into_iter().zip(encoded) {
-            transaction.execute("INSERT INTO image_drafts VALUES (?1,?2,?3,?4,?5) ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision,session_id=excluded.session_id,origin_owner=excluded.origin_owner,value=excluded.value",
-                params![draft.owner, draft.revision as i64, draft.operation.as_ref().map(|operation| &operation.session_id), draft.origin_owner, raw]).map_err(|e| e.to_string())?;
+            transaction
+                .execute(
+                    "INSERT OR REPLACE INTO image_drafts (owner, revision, session_id, origin_owner, value) VALUES (?1,?2,?3,?4,?5)",
+                    params![
+                        draft.owner,
+                        draft.revision as i64,
+                        draft.operation.as_ref().map(|operation| &operation.session_id),
+                        draft.origin_owner,
+                        raw
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
         }
         for key in input.deletes {
             transaction
                 .execute("DELETE FROM image_drafts WHERE owner=?1", [key])
                 .map_err(|e| e.to_string())?;
         }
+        transaction
+            .execute(
+                "DELETE FROM image_drafts WHERE session_id IS NULL AND rowid IN (
+                    SELECT rowid FROM image_drafts WHERE session_id IS NULL ORDER BY rowid DESC LIMIT -1 OFFSET 64
+                )",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
         transaction.commit().map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn delete_session_drafts(&self, session_id: &str) -> Result<usize, String> {
+        let connection = self.0.lock().map_err(|_| "Frontend storage unavailable")?;
+        let owner = format!("agent:{session_id}");
+        connection
+            .execute(
+                "DELETE FROM image_drafts WHERE session_id=?1 OR owner=?2 OR origin_owner=?2",
+                params![session_id, owner],
+            )
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) fn compact(&self, db_path: &Path) -> Result<u64, String> {

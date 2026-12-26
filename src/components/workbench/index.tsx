@@ -86,6 +86,15 @@ const Workbench: React.FC<WorkbenchProps> = ({
     closeHostKeyDialog: closeSftpHostKeyDialog,
   } = useSftpConnectionOpener();
 
+  const handleAfterFormClose = useCallback(() => {
+    setEditing(undefined);
+    setInitialValues(undefined);
+  }, []);
+
+  const handleAfterImportClose = useCallback(() => {
+    setImportCandidates((prev) => (prev.length === 0 ? prev : []));
+  }, []);
+
   const profiles = useProfileStore((state) => state.profiles);
   const profilesInitialized = useProfileStore((state) => state.initialized);
   const addProfile = useProfileStore((state) => state.addProfile);
@@ -430,6 +439,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
       <ConnectionFormDrawer
         open={formOpen}
         onClose={() => setFormOpen(false)}
+        onAfterClose={handleAfterFormClose}
         onSubmit={handleSubmit}
         onConnect={handleSubmitAndConnect}
         initial={editing}
@@ -460,6 +470,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
         candidates={importCandidates}
         importing={importing}
         onClose={() => setImportDialogOpen(false)}
+        onAfterClose={handleAfterImportClose}
         onImport={handleImportSelected}
       />
     </div>

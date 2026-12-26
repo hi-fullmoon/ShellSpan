@@ -270,6 +270,9 @@ pub(crate) fn emit_closed(
     if let Some(recorder) = app.try_state::<terminal_recorder::TerminalRecorder>() {
         recorder.close(session_id);
     }
+    if let Some(sessions) = app.try_state::<models::SessionManager>() {
+        sessions.release_closed_resources(session_id);
+    }
     if let Some(runtime) = app.try_state::<agent_runtime::AgentRuntime>() {
         let broker_reason = match reason_kind {
             ClosedReasonKind::LocalClose => {

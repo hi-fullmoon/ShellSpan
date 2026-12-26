@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EyeIcon,
   EyeOffIcon,
@@ -67,6 +67,7 @@ export type ConnectionFormDrawerTab = 'general' | 'agentSecurity';
 export interface ConnectionFormDrawerProps {
   open: boolean;
   onClose: () => void;
+  onAfterClose?: () => void;
   onSubmit: (profile: Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>) => void | Promise<void>;
   onConnect: (
     profile: Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>,
@@ -191,6 +192,7 @@ function hasConnectionBindingChanges(form: FormState, saved: FormState): boolean
 export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
   open,
   onClose,
+  onAfterClose,
   onSubmit,
   onConnect,
   initial,
@@ -242,6 +244,27 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       preflightRunRef.current += 1;
     }
   }, [initial, initialTab, initialValues, open]);
+
+  const clearClosedFormState = useCallback(() => {
+    setForm((prev) => (prev === EMPTY_FORM ? prev : EMPTY_FORM));
+    setSavedFormSnapshot((prev) => (prev === null ? prev : null));
+    setErrors((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    onAfterClose?.();
+  }, [onAfterClose]);
+
+  const hasPendingClosedCleanup = !open && (
+    form !== EMPTY_FORM
+    || savedFormSnapshot !== null
+    || Object.keys(errors).length > 0
+    || initial !== undefined
+    || initialValues !== undefined
+  );
+
+  useEffect(() => {
+    if (!hasPendingClosedCleanup) return undefined;
+    const timer = window.setTimeout(clearClosedFormState, 300);
+    return () => window.clearTimeout(timer);
+  }, [clearClosedFormState, hasPendingClosedCleanup]);
 
   useEffect(() => {
     if (open && !initialized) {
@@ -666,8 +689,11 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
     <>
     <Drawer
       open={open}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen && !open) clearClosedFormState();
       }}
     >
       <DrawerContent

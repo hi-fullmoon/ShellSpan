@@ -399,6 +399,40 @@ impl AgentArtifactStore {
         Ok((copied, bytes))
     }
 
+    pub(crate) fn remove_session(&self, session_id: &str) -> Result<usize, String> {
+        validate_identifier(session_id, "sessionId")?;
+        let Ok(root) = self.root() else {
+            return Ok(0);
+        };
+        let session_dir = root.join(session_id);
+        let meta = match fs::symlink_metadata(&session_dir) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => {
+                return Err(format!(
+                    "failed to inspect Agent session artifact directory: {error}"
+                ));
+            }
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Ok(0);
+        }
+        let mut removed = 0usize;
+        if let Ok(entries) = fs::read_dir(&session_dir) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|ft| ft.is_file()) {
+                    removed += 1;
+                }
+            }
+        }
+        fs::remove_dir_all(&session_dir)
+            .map_err(|error| format!("failed to remove Agent session artifacts: {error}"))?;
+        if let Ok(mut state) = self.state.lock() {
+            state.quota = None;
+        }
+        Ok(removed)
+    }
+
     pub(crate) fn cleanup_unreferenced(
         &self,
         referenced: &HashSet<(String, String)>,

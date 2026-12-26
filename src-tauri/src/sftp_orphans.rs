@@ -20,6 +20,7 @@ const ALLOWED_ORPHAN_PREFIXES: &[&str] = &[
     ".shellspan-copy-",
     ".shellspan-copy-backup-",
     ".shellspan-tree-",
+    ".shellspan-edit-",
 ];
 
 pub(crate) fn normalize_sftp_orphan_path(remote_path: &str) -> String {
@@ -133,10 +134,11 @@ impl SftpOrphanRegistry {
             return None;
         }
         {
-            let last_sweep = self
+            let mut last_sweep = self
                 .last_sweep
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            last_sweep.retain(|_, previous| now.saturating_duration_since(*previous) < cooldown);
             if let Some(previous) = last_sweep.get(host_key) {
                 if now.saturating_duration_since(*previous) < cooldown {
                     return None;
@@ -159,12 +161,16 @@ struct HostSweepGuard {
 impl Drop for HostSweepGuard {
     fn drop(&mut self) {
         {
+            let now = Instant::now();
             let mut last_sweep = self
                 .registry
                 .last_sweep
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            last_sweep.insert(self.host_key.clone(), Instant::now());
+            last_sweep.retain(|_, previous| {
+                now.saturating_duration_since(*previous) < ORPHAN_SWEEP_COOLDOWN
+            });
+            last_sweep.insert(self.host_key.clone(), now);
         }
         let mut in_flight = self
             .registry

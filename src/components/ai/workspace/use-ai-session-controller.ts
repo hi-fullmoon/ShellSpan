@@ -7,6 +7,7 @@ import {
 import {
   ensureManagedSandboxTerminal,
   syncManagedSandboxTerminalTitles,
+  useSandboxSessionTitleStore,
   useSessionSandboxDomainsStore,
 } from '@/lib/terminal/sandbox-terminal';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from '@/components/terminal/agent-terminal-lease-state';
@@ -2555,11 +2556,14 @@ export function useAiSessionController({
       adapter.evict?.(sessionId);
       forgetSessionVisits(sessionId);
       useSessionSandboxDomainsStore.getState().clearSessionDomains(sessionId);
+      useSandboxSessionTitleStore.getState().removeSessionTitle(sessionId);
+      delete scrollAnchorsRef.current[sessionRouteKey('agent', sessionId)];
       setSessions((current) => current.filter((session) => session.id !== sessionId));
       if (agentWorkspaceMode && useAgentWorkspaceStore.getState().conversationSessionId === sessionId) {
         useAgentWorkspaceStore.getState().setConversation(null);
       }
       if (viewRef.current?.summary.id === sessionId || openedSessionId === sessionId) newSession();
+      useAiDraftStore.getState().saveDraft(sessionRouteKey('agent', sessionId), '');
     };
     window.addEventListener('shellspan:ai-session-deleted', onSessionDeleted);
     return () => window.removeEventListener('shellspan:ai-session-deleted', onSessionDeleted);

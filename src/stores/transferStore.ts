@@ -11,6 +11,32 @@ import type {
 
 const logger = createLogger('transfer');
 const retryingOperationIds = new Set<string>();
+const MAX_TERMINAL_OPERATIONS = 50;
+
+function isTerminalOperation(operation: TransferOperation): boolean {
+  return (
+    operation.status === 'completed' ||
+    operation.status === 'cancelled' ||
+    operation.status === 'failed'
+  );
+}
+
+function pruneTerminalOperations(operations: TransferOperation[]): TransferOperation[] {
+  let terminalCount = 0;
+  let pruned = false;
+  const next: TransferOperation[] = [];
+  for (const operation of operations) {
+    if (isTerminalOperation(operation) && !(operation.status === 'failed' && operation.onDiscard)) {
+      terminalCount += 1;
+      if (terminalCount > MAX_TERMINAL_OPERATIONS) {
+        pruned = true;
+        continue;
+      }
+    }
+    next.push(operation);
+  }
+  return pruned ? next : operations;
+}
 
 export type TransferOperationKind = 'upload' | 'download' | 'delete' | 'remote-copy';
 
@@ -252,10 +278,18 @@ export const useTransferStore = create<TransferState>()((set) => ({
   markOperationFailed: (operationId, error) => {
     logger.error(`Transfer failed: ${operationId}`, error);
     set((state) => ({
-      operations: state.operations.map((operation) =>
-        operation.operationId === operationId
-          ? { ...operation, status: 'failed', phase: undefined, error, errorCategory: classifyError(error).category }
-          : operation,
+      operations: pruneTerminalOperations(
+        state.operations.map((operation) =>
+          operation.operationId === operationId
+            ? {
+                ...operation,
+                status: 'failed',
+                phase: undefined,
+                error,
+                errorCategory: classifyError(error).category,
+              }
+            : operation,
+        ),
       ),
       pathOccupancyRevision: state.pathOccupancyRevision + 1,
     }));
@@ -285,18 +319,22 @@ export const useTransferStore = create<TransferState>()((set) => ({
   markOperationCompleted: (operationId) => {
     logger.info(`Transfer completed: ${operationId}`);
     set((state) => ({
-      operations: state.operations.map((operation) =>
-        operation.operationId === operationId
-          ? {
-              ...operation,
-              status: 'completed',
-              phase: undefined,
-              completedSteps: operation.totalSteps,
-              processedBytes: operation.totalBytes,
-              error: undefined,
-              errorCategory: undefined,
-            }
-          : operation,
+      operations: pruneTerminalOperations(
+        state.operations.map((operation) =>
+          operation.operationId === operationId
+            ? {
+                ...operation,
+                status: 'completed',
+                phase: undefined,
+                completedSteps: operation.totalSteps,
+                processedBytes: operation.totalBytes,
+                error: undefined,
+                errorCategory: undefined,
+                retry: undefined,
+                onDiscard: undefined,
+              }
+            : operation,
+        ),
       ),
       pathOccupancyRevision: state.pathOccupancyRevision + 1,
     }));
@@ -304,10 +342,20 @@ export const useTransferStore = create<TransferState>()((set) => ({
   markOperationCancelled: (operationId) => {
     logger.info(`Transfer cancelled: ${operationId}`);
     set((state) => ({
-      operations: state.operations.map((operation) =>
-        operation.operationId === operationId
-          ? { ...operation, status: 'cancelled', phase: undefined, error: undefined, errorCategory: undefined }
-          : operation,
+      operations: pruneTerminalOperations(
+        state.operations.map((operation) =>
+          operation.operationId === operationId
+            ? {
+                ...operation,
+                status: 'cancelled',
+                phase: undefined,
+                error: undefined,
+                errorCategory: undefined,
+                retry: undefined,
+                onDiscard: undefined,
+              }
+            : operation,
+        ),
       ),
       pathOccupancyRevision: state.pathOccupancyRevision + 1,
     }));
@@ -609,6 +657,29 @@ export function cancelQueuedPathOperationsForOwner(ownerId: string): void {
     closedPathOwners.delete(oldest.value);
   }
   cancelQueuedPathOperations((request) => request.ownerId === ownerId);
+  useTransferStore.setState((state) => {
+    let changed = false;
+    const operations: TransferOperation[] = [];
+    for (const operation of state.operations) {
+      if (operation.ownerId !== ownerId || !isTerminalOperation(operation)) {
+        operations.push(operation);
+        continue;
+      }
+      if (operation.status === 'failed' && operation.onDiscard) {
+        if (operation.retry !== undefined || operation.cancel !== undefined) {
+          changed = true;
+          operations.push({ ...operation, retry: undefined, cancel: undefined });
+        } else {
+          operations.push(operation);
+        }
+        continue;
+      }
+      changed = true;
+    }
+    return changed
+      ? { operations, pathOccupancyRevision: state.pathOccupancyRevision + 1 }
+      : state;
+  });
   const handlers = pathOwnerCancellationHandlers.get(ownerId);
   if (!handlers) return;
   for (const handler of [...handlers]) handler();

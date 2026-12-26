@@ -525,21 +525,29 @@ fn collect_with_timeout(
 ) -> RemoteHealthSnapshotResult {
     let worker_request = request.clone();
     let worker_cancel_flag = cancel_flag.clone();
+    let started_at = Instant::now();
+    let timeout = Duration::from_millis(request.timeout_ms);
+    let scoped_cancel = tokio_util::sync::CancellationToken::new();
+    let worker_scoped_cancel = scoped_cancel.clone();
+    let deadline = started_at + timeout;
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let outcome = collect_blocking(worker_request, known_hosts_path, worker_cancel_flag);
+        let outcome =
+            crate::connection::with_scoped_connection_io(worker_scoped_cancel, deadline, || {
+                collect_blocking(worker_request, known_hosts_path, worker_cancel_flag)
+            });
         let _ = sender.send(outcome);
     });
 
-    let started_at = Instant::now();
-    let timeout = Duration::from_millis(request.timeout_ms);
     let outcome = loop {
         if cancelled(&cancel_flag) {
+            scoped_cancel.cancel();
             break CollectionOutcome::Cancelled;
         }
         let elapsed = started_at.elapsed();
         if elapsed >= timeout {
             cancel_flag.store(true, Ordering::SeqCst);
+            scoped_cancel.cancel();
             break CollectionOutcome::Failed("__timeout__".to_string());
         }
         let wait = WORKER_POLL_INTERVAL.min(timeout.saturating_sub(elapsed));
@@ -547,9 +555,10 @@ fn collect_with_timeout(
             Ok(outcome) => break outcome,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
+                scoped_cancel.cancel();
                 break CollectionOutcome::Failed(
                     "remote health collection worker stopped unexpectedly".to_string(),
-                )
+                );
             }
         }
     };

@@ -49,8 +49,15 @@ export function createComposerMarkdown() {
     read,
     paint(editor: LexicalEditor) {
       if (typeof Highlight === 'undefined' || typeof CSS === 'undefined' || !CSS.highlights) return;
-      root = editor.getRootElement();
-      if (!root) return;
+      const nextRoot = editor.getRootElement();
+      if (root && root !== nextRoot) {
+        owners.delete(root);
+      }
+      root = nextRoot;
+      if (!root) {
+        publishHighlights();
+        return;
+      }
       const ranges = new Map<MarkdownHighlightKind, Range[]>();
       const current = read($getRoot().getTextContent());
       let offset = 0;

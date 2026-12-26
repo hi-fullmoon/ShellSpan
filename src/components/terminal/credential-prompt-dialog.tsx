@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/hooks/useI18n';
-import { useLastValue } from '@/hooks/useLastValue';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -13,12 +12,25 @@ export const CredentialPromptDialog: React.FC = () => {
   const pending = usePasswordPromptStore((state) => state.pending);
   const resolvePassword = usePasswordPromptStore((state) => state.resolvePassword);
   const [password, setPassword] = useState('');
-  const displayPending = useLastValue(pending);
+  const [displayRequest, setDisplayRequest] = useState<{ username: string; host: string }>();
+
+  if (
+    pending
+    && (displayRequest?.username !== pending.request.username || displayRequest?.host !== pending.request.host)
+  ) {
+    setDisplayRequest({ username: pending.request.username, host: pending.request.host });
+  }
 
   useEffect(() => {
     if (pending) {
       setPassword('');
+      return undefined;
     }
+    const timer = window.setTimeout(() => {
+      setPassword('');
+      setDisplayRequest(undefined);
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [pending]);
 
   const handleCancel = (): void => {
@@ -37,15 +49,21 @@ export const CredentialPromptDialog: React.FC = () => {
       onOpenChange={(next) => {
         if (!next) handleCancel();
       }}
+      onOpenChangeComplete={(next) => {
+        if (!next && !pending) {
+          setPassword('');
+          setDisplayRequest(undefined);
+        }
+      }}
     >
       <CompactDialogContent className="max-w-sm" showCloseButton={false}>
         <CompactDialogHeader
           title={t('dialog.credentialPrompt.title')}
           description={
-            displayPending
+            displayRequest
               ? t('dialog.credentialPrompt.description', {
-                  username: displayPending.request.username,
-                  host: displayPending.request.host,
+                  username: displayRequest.username,
+                  host: displayRequest.host,
                 })
               : undefined
           }

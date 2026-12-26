@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { useTerminalStore } from './terminalStore';
 import { useAppStore } from './appStore';
 import { useWorkbenchWorkspaceStore } from './workbenchWorkspaceStore';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from './codeEditorDocumentStore';
 import { onLocalStateHydrated, readLocalState, saveLocalState } from '@/lib/preferences/local-state';
 import {
   resolveAgentWorkspaceSessionLane,
@@ -831,6 +835,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
     const id = agentWorkspaceFileTabId(trimmedPath);
     const resolvedTitle = title?.trim() || extractFileTabTitle(trimmedPath);
     const isPreview = options?.preview === true;
+    let replacedPreviewPath: string | null = null;
     set((state) => {
       const withoutLauncherTabs = state.rightPaneTab === 'launcher'
         ? state.companionTabs.filter((tab) => tab.id !== AGENT_WORKSPACE_LAUNCHER_TAB_ID)
@@ -862,7 +867,11 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         rightPaneTabOrder = appendOrderKey(stripped.rightPaneTabOrder, id);
       } else if (isPreview) {
         if (existingPreviewIndex >= 0) {
-          const replacedId = stripped.companionTabs[existingPreviewIndex].id;
+          const replacedTab = stripped.companionTabs[existingPreviewIndex];
+          const replacedId = replacedTab.id;
+          if (replacedTab.kind === 'file' && replacedTab.path !== trimmedPath) {
+            replacedPreviewPath = replacedTab.path;
+          }
           const nextTab: AgentWorkspaceCompanionFileTab = {
             id,
             kind: 'file',
@@ -909,6 +918,19 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         rightPaneTabRevealNonce: state.rightPaneTabRevealNonce + 1,
       };
     });
+    if (replacedPreviewPath) {
+      const stillOpen = useAgentWorkspaceStore
+        .getState()
+        .companionTabs.some((tab) => tab.kind === 'file' && tab.path === replacedPreviewPath);
+      if (!stillOpen) {
+        const key = buildLocalDocumentKey(replacedPreviewPath);
+        const docStore = useCodeEditorDocumentStore.getState();
+        const existingDoc = docStore.documents[key];
+        if (existingDoc && !existingDoc.dirty) {
+          docStore.closeDocument(key);
+        }
+      }
+    }
   },
 
   pinFileTab: (tabId) => set((state) => {

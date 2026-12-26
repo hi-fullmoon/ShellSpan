@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { invokeOpenLocalSandboxTerminal, isTauriRuntime } from '@/lib/ipc/tauri';
+import { invokeCloseSession, invokeOpenLocalSandboxTerminal, isTauriRuntime } from '@/lib/ipc/tauri';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAppStore } from '@/stores/appStore';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
@@ -54,6 +54,7 @@ export type SandboxTerminalVisualState = 'running' | 'drifted' | 'disabled' | 'd
 interface SandboxSessionTitlesState {
   readonly titlesBySession: Readonly<Record<string, string>>;
   readonly setSessionTitle: (agentSessionId: string, title: string) => void;
+  readonly removeSessionTitle: (agentSessionId: string) => void;
   readonly clearAll: () => void;
 }
 
@@ -64,6 +65,12 @@ export const useSandboxSessionTitleStore = create<SandboxSessionTitlesState>()((
       ? state
       : { titlesBySession: { ...state.titlesBySession, [agentSessionId]: title } }
   )),
+  removeSessionTitle: (agentSessionId) => set((state) => {
+    if (!(agentSessionId in state.titlesBySession)) return state;
+    const next = { ...state.titlesBySession };
+    delete next[agentSessionId];
+    return { titlesBySession: next };
+  }),
   clearAll: () => set({ titlesBySession: {} }),
 }));
 
@@ -334,6 +341,9 @@ export async function ensureManagedSandboxTerminal(
     });
     if (options?.replacesSessionId) {
       store.removeSession(options.replacesSessionId);
+      if (options.replacesSessionId !== titledSummary.sessionId) {
+        void invokeCloseSession(options.replacesSessionId).catch(() => undefined);
+      }
     }
     useAgentPermissionStore.getState().setConversationSurface(titledSummary.sessionId, {
       agentSessionId,

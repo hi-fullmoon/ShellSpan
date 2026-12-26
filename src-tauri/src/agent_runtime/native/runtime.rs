@@ -1377,6 +1377,7 @@ impl NativeToolEngine {
         if let Err(error) = self.terminal_broker.shutdown() {
             errors.push(error);
         }
+        super::mcp::shutdown_pools();
         if errors.is_empty() {
             Ok(cancelled)
         } else {

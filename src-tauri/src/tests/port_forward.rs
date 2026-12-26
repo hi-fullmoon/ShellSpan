@@ -58,13 +58,51 @@ fn local_listener_surfaces_port_conflict_before_worker_start() {
 }
 
 #[test]
-fn counted_copy_records_bytes_without_payload_history() {
-    let mut input = &b"traffic-content-is-not-retained"[..];
-    let mut output = Vec::new();
-    let counter = AtomicU64::new(0);
-    copy_counted(&mut input, &mut output, &counter).unwrap();
-    assert_eq!(output, b"traffic-content-is-not-retained");
-    assert_eq!(counter.load(Ordering::Relaxed), output.len() as u64);
+fn nonblocking_bridge_records_bytes_and_stops_immediately_on_cancel() {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let (mut local_peer, mut local_bridge) = connected_loopback_pair(deadline).unwrap();
+    let (mut remote_peer, mut remote_bridge) = connected_loopback_pair(deadline).unwrap();
+    local_bridge.set_nonblocking(true).unwrap();
+    remote_bridge.set_nonblocking(true).unwrap();
+
+    let sent = Arc::new(AtomicU64::new(0));
+    let received = Arc::new(AtomicU64::new(0));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let sent_clone = Arc::clone(&sent);
+    let received_clone = Arc::clone(&received);
+    let cancel_clone = Arc::clone(&cancel);
+
+    let worker = thread::spawn(move || {
+        bridge_nonblocking_streams(
+            &mut remote_bridge,
+            &mut local_bridge,
+            |stream| {
+                stream
+                    .shutdown(std::net::Shutdown::Write)
+                    .map_err(|e| e.to_string())?;
+                Ok(true)
+            },
+            |stream| {
+                stream
+                    .shutdown(std::net::Shutdown::Write)
+                    .map_err(|e| e.to_string())
+            },
+            None,
+            || cancel_clone.load(Ordering::Relaxed),
+            Some((&sent_clone, &received_clone)),
+        )
+    });
+
+    let payload = b"traffic-content-is-not-retained";
+    local_peer.write_all(payload).unwrap();
+    let mut got = vec![0_u8; payload.len()];
+    remote_peer.read_exact(&mut got).unwrap();
+    assert_eq!(&got, payload);
+    assert_eq!(sent.load(Ordering::Relaxed), payload.len() as u64);
+
+    // Even while both peers remain open and idle, flipping cancel terminates the bridge promptly.
+    cancel.store(true, Ordering::Relaxed);
+    worker.join().unwrap().unwrap();
 }
 
 #[test]
@@ -262,7 +300,7 @@ fn assert_isolated_local_port_forward(kind: PortForwardKind) {
             &worker_known_hosts_path,
             || ready_tx.send(()).expect("report ready"),
             || {},
-            |_| {},
+            Arc::new(|_| {}),
         )
     });
 
@@ -396,7 +434,7 @@ fn isolated_ssh_sftp_end_to_end_remote_port_forward() {
             &worker_known_hosts_path,
             || ready_tx.send(()).expect("report remote forward ready"),
             || {},
-            |_| {},
+            Arc::new(|_| {}),
         )
     });
     if let Err(ready_error) = ready_rx.recv_timeout(Duration::from_secs(15)) {

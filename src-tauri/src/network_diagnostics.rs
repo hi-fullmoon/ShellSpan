@@ -762,15 +762,21 @@ fn detect_system_proxies() -> Vec<DetectedProxyEntry> {
     entries
 }
 
-fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    crate::ensure_rustls_provider();
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .connect_timeout(timeout)
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent(concat!("ShellSpan/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| format!("failed to build HTTP client: {error}"))
+fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            crate::ensure_rustls_provider();
+            reqwest::Client::builder()
+                .pool_max_idle_per_host(0)
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .user_agent(concat!("ShellSpan/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|error| format!("failed to build HTTP client: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn describe_reqwest_error(error: &reqwest::Error) -> String {
@@ -801,7 +807,7 @@ async fn fetch_egress_ip(cancel: Option<Arc<CancelSignal>>) -> NetworkEgressIpRe
         };
     }
 
-    let client = match build_http_client(EGRESS_IP_TIMEOUT) {
+    let client = match shared_http_client() {
         Ok(c) => c,
         Err(err) => {
             return NetworkEgressIpResult {
@@ -832,7 +838,7 @@ async fn fetch_egress_ip(cancel: Option<Arc<CancelSignal>>) -> NetworkEgressIpRe
         }
 
         let started = Instant::now();
-        let send_fut = client.get(endpoint).send();
+        let send_fut = client.get(endpoint).timeout(EGRESS_IP_TIMEOUT).send();
         let response = match cancel.as_deref() {
             Some(signal) => match await_or_cancel(signal, send_fut).await {
                 Some(res) => res,
@@ -1120,7 +1126,7 @@ async fn run_http_probe(
         };
     }
 
-    let client = match build_http_client(timeout) {
+    let client = match shared_http_client() {
         Ok(c) => c,
         Err(err) => {
             return HttpProbeResult {
@@ -1135,7 +1141,9 @@ async fn run_http_probe(
     };
 
     let started = Instant::now();
-    let Some(mut response) = await_or_cancel(cancel, client.head(http_url).send()).await else {
+    let Some(mut response) =
+        await_or_cancel(cancel, client.head(http_url).timeout(timeout).send()).await
+    else {
         return HttpProbeResult {
             status: NetworkCheckStatus::Cancelled,
             latency_ms: started.elapsed().as_millis() as u64,
@@ -1147,7 +1155,9 @@ async fn run_http_probe(
     };
     if let Ok(ref resp) = response {
         if matches!(resp.status().as_u16(), 405 | 501) {
-            let Some(fallback) = await_or_cancel(cancel, client.get(http_url).send()).await else {
+            let Some(fallback) =
+                await_or_cancel(cancel, client.get(http_url).timeout(timeout).send()).await
+            else {
                 return HttpProbeResult {
                     status: NetworkCheckStatus::Cancelled,
                     latency_ms: started.elapsed().as_millis() as u64,

@@ -16,6 +16,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
     const clickedToast = event.target.closest('[data-sonner-toast]')
     const id = clickedToast?.getAttribute('data-testid')
     if (!id) return
+    shownRef.current.delete(id)
     toast.dismiss(id)
     removeToast(id)
   }
@@ -24,17 +25,21 @@ const Toaster = ({ ...props }: ToasterProps) => {
     for (const t of toasts) {
       if (shownRef.current.has(t.id)) continue
       shownRef.current.add(t.id)
+      const dismissToast = () => {
+        shownRef.current.delete(t.id)
+        removeToast(t.id)
+      }
       const options = {
         id: t.id,
         testId: t.id,
         duration: t.duration,
-        onDismiss: () => removeToast(t.id),
-        onAutoClose: () => removeToast(t.id),
+        onDismiss: dismissToast,
+        onAutoClose: dismissToast,
         action: t.action ? {
           label: t.action.label,
           onClick: () => {
             t.action?.onClick()
-            removeToast(t.id)
+            dismissToast()
           },
         } : undefined,
       }
