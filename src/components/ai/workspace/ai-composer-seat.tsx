@@ -27,7 +27,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
 import { formatFileMention } from '@/lib/ai/file-reference-grammar';
 import { invokeListLocalDirectory, invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
-import { isLocalImagePath, readLocalImageFile } from '@/lib/ai/prepare-image-files';
+import { isImageFile, isLocalImagePath, readLocalImageFile } from '@/lib/ai/prepare-image-files';
 import { imageErrorKey } from '@/lib/ai/image-error';
 import { useToast } from '@/hooks/useToast';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
@@ -467,8 +467,8 @@ export function AiComposerSeat({
   };
   const addBrowserFiles = (files: readonly File[]) => {
     if (!attachmentsEnabled) return;
-    const images = files.filter(file => file.type.startsWith('image/'));
-    const imported = files.filter(file => !file.type.startsWith('image/'));
+    const images = files.filter(isImageFile);
+    const imported = files.filter(file => !isImageFile(file));
     if (images.length && !onPasteImages) { toast.error(t('ai.workspace.images.error.model')); return; }
     const addImages = () => {
       if (images.length && attachmentOwnerRef.current === attachmentOwner) void onPasteImages?.(images);
@@ -501,6 +501,9 @@ export function AiComposerSeat({
       if (attachmentOwnerRef.current !== attachmentOwner) return;
       if (paths.some(path => !isDocumentName(path) && !isLocalImagePath(path))) {
         toast.error(t('ai.workspace.documents.error.format')); return;
+      }
+      if (!onPasteImages && paths.some(isLocalImagePath)) {
+        toast.error(t('ai.workspace.images.error.model')); return;
       }
       return addDroppedPaths(paths);
     }).catch(error => toast.error(String(error)));
@@ -790,9 +793,9 @@ export function AiComposerSeat({
                 const files = Array.from(event.clipboardData.files);
                 if (!files.length) {
                   for (const item of Array.from(event.clipboardData.items)) {
-                    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
+                    if (item.kind !== 'file') continue;
                     const file = item.getAsFile();
-                    if (file) files.push(file);
+                    if (file && isImageFile(file)) files.push(file);
                   }
                 }
                 if (!files.length) return;

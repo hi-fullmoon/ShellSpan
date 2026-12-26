@@ -261,6 +261,51 @@ fn image_error(error: impl std::fmt::Display) -> String {
     format!("IMAGE_INVALID: {error}")
 }
 
+fn validate_jpeg_headers(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 4 || bytes[..2] != [0xff, 0xd8] {
+        return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
+    }
+    // Four-component (CMYK/YCCK) JPEGs have no unambiguous sRGB interpretation here.
+    let mut offset = 2;
+    let mut seen_sos = false;
+    while offset + 2 <= bytes.len() && bytes[offset] == 0xff {
+        let marker = bytes[offset + 1];
+        if marker == 0xda {
+            seen_sos = true;
+            break;
+        }
+        if marker == 0xd9 || marker == 0x00 {
+            return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
+        }
+        if marker == 0xff {
+            offset += 1;
+            continue;
+        }
+        // Standalone markers (TEM, RST0..RST7, SOI) carry no 2-byte length field.
+        if marker == 0x01 || matches!(marker, 0xd0..=0xd8) {
+            offset += 2;
+            continue;
+        }
+        if offset + 4 > bytes.len() {
+            return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
+        }
+        let len = u16::from_be_bytes(bytes[offset + 2..offset + 4].try_into().unwrap()) as usize;
+        if len < 2 || offset + 2 + len > bytes.len() {
+            return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
+        }
+        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
+            && (len < 8 || bytes[offset + 9] > 3)
+        {
+            return Err("IMAGE_COLOR_PROFILE_UNSUPPORTED".into());
+        }
+        offset += 2 + len;
+    }
+    if !seen_sos {
+        return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
+    }
+    Ok(())
+}
+
 /// Bound decoding and reject animation; convert supported ICC profiles to sRGB before resizing.
 /// Unprofiled RGB/gray samples default to sRGB. Apply EXIF orientation and remove metadata only
 /// after colour conversion; the persisted representation remains an 8-bit RGBA PNG.
@@ -269,11 +314,14 @@ fn normalize(
     token: &CancellationToken,
 ) -> Result<(ImageRef, Vec<u8>), String> {
     cancelled(token)?;
-    if !VISION.source_mime_types.contains(&upload.media_type)
-        || upload.data.is_empty()
-        || upload.data.len() > VISION.max_source_bytes.div_ceil(3) * 4
-    {
-        return Err("IMAGE_SOURCE_LIMIT_OR_MIME".into());
+    if !VISION.source_mime_types.contains(&upload.media_type) {
+        return Err("IMAGE_MIME_UNSUPPORTED".into());
+    }
+    if upload.data.is_empty() {
+        return Err("IMAGE_INVALID: empty image payload".into());
+    }
+    if upload.data.len() > VISION.max_source_bytes.div_ceil(3) * 4 {
+        return Err("IMAGE_SOURCE_LIMIT".into());
     }
     let bytes = STANDARD.decode(&upload.data).map_err(image_error)?;
     if bytes.len() > VISION.max_source_bytes || STANDARD.encode(&bytes) != upload.data {
@@ -287,40 +335,33 @@ fn normalize(
     {
         return Err("IMAGE_MIME_MISMATCH".into());
     }
-    if (format == ImageFormat::Jpeg && !bytes.ends_with(&[0xff, 0xd9]))
-        || (format == ImageFormat::Gif && bytes.last() != Some(&0x3b))
-        || (format == ImageFormat::WebP
-            && (bytes.len() < 12
-                || u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8 != bytes.len()))
-    {
-        return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
-    }
-    if format == ImageFormat::Jpeg {
-        // Four-component (CMYK/YCCK) JPEGs have no unambiguous sRGB interpretation here.
-        let mut offset = 2;
-        while offset + 4 <= bytes.len() && bytes[offset] == 0xff {
-            let marker = bytes[offset + 1];
-            if marker == 0xda || marker == 0xd9 {
-                break;
-            }
-            if marker == 0xff {
-                offset += 1;
-                continue;
-            }
-            let len =
-                u16::from_be_bytes(bytes[offset + 2..offset + 4].try_into().unwrap()) as usize;
-            if len < 2 || offset + 2 + len > bytes.len() {
-                return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
-            }
-            if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf)
-                && (len < 8 || bytes[offset + 9] > 3)
-            {
-                return Err("IMAGE_COLOR_PROFILE_UNSUPPORTED".into());
-            }
-            offset += 2 + len;
+    if format == ImageFormat::Gif {
+        let trimmed_end = bytes
+            .iter()
+            .rposition(|&b| b != 0)
+            .map_or(0, |index| index + 1);
+        if trimmed_end == 0 || bytes[trimmed_end - 1] != 0x3b {
+            return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
         }
     }
-    let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
+    let decode_bytes: &[u8] = if format == ImageFormat::WebP {
+        if bytes.len() < 12 {
+            return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
+        }
+        let riff_end = (u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize)
+            .checked_add(8)
+            .ok_or("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING")?;
+        if riff_end > bytes.len() {
+            return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
+        }
+        &bytes[..riff_end]
+    } else {
+        &bytes
+    };
+    if format == ImageFormat::Jpeg {
+        validate_jpeg_headers(decode_bytes)?;
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(decode_bytes), format);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(VISION.max_source_dimension);
     limits.max_image_height = Some(VISION.max_source_dimension);
@@ -338,10 +379,10 @@ fn normalize(
     let profile = decoder.icc_profile().map_err(color::error)?;
     let profile = profile.as_deref().map(color::parse).transpose()?;
     if format == ImageFormat::Png {
-        color::validate_png(&bytes, profile.is_some(), token)?;
+        color::validate_png(decode_bytes, profile.is_some(), token)?;
     }
     if format == ImageFormat::WebP
-        && image::codecs::webp::WebPDecoder::new(Cursor::new(&bytes))
+        && image::codecs::webp::WebPDecoder::new(Cursor::new(decode_bytes))
             .map_err(image_error)?
             .has_animation()
     {
@@ -349,7 +390,7 @@ fn normalize(
     }
     if format == ImageFormat::Gif {
         let mut gif =
-            image::codecs::gif::GifDecoder::new(Cursor::new(&bytes)).map_err(image_error)?;
+            image::codecs::gif::GifDecoder::new(Cursor::new(decode_bytes)).map_err(image_error)?;
         gif.set_limits(limits).map_err(image_error)?;
         let mut frames = gif.into_frames();
         frames

@@ -56,6 +56,15 @@ describe('composer attachments', () => {
     await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toContain('Unsupported format'));
     expect(screen.getByRole('textbox').textContent).toBe('');
   });
+  it('shows the model unsupported error when picking an image without vision support', async () => {
+    state.pickFiles.mockResolvedValue(['/photos/example.png']);
+    const user = userEvent.setup();
+    render(<AiComposerSeat phase="active" status="idle" />);
+    await user.click(screen.getByRole('button', { name: 'Add file or folder' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Add file' }));
+    await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toContain('Images cannot be sent to this model yet'));
+    expect(state.previewFile).not.toHaveBeenCalled();
+  });
   it('adds a dropped folder and shows the drop target', async () => {
     state.listDirectory.mockResolvedValue({ path: '/project/docs space', entries: [] });
     const { container } = render(<AiComposerSeat phase="active" status="idle" onListFileReferences={async () => ({

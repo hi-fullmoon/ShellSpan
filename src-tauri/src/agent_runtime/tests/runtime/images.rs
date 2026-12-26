@@ -769,3 +769,103 @@ async fn inbox_steer_image_submission_keeps_attachment_in_the_next_model_step() 
     assert_eq!(steered[0].turn_id, original.turn_id);
     assert_ne!(steered[0].step_id, original.step_id);
 }
+
+#[test]
+fn image_real_world_jpeg_webp_gif_trailing_bytes_normalize_and_errors_stay_accurate() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ImageStore::default();
+    store.configure(dir.path()).unwrap();
+
+    // WeChat / mobile JPEGs frequently append trailing bytes after FF D9 or omit the final EOI.
+    let mut jpeg = upload(ImageFormat::Jpeg);
+    let original_jpeg = base64::engine::general_purpose::STANDARD
+        .decode(&jpeg.data)
+        .unwrap();
+    let mut trailing_jpeg = original_jpeg.clone();
+    trailing_jpeg.extend_from_slice(b"wechat-trailing-footer\x91\x46\x12\xec");
+    jpeg.data = base64::engine::general_purpose::STANDARD.encode(&trailing_jpeg);
+    let refs = store
+        .import(std::slice::from_ref(&jpeg), &CancellationToken::new())
+        .unwrap();
+    assert_eq!((refs[0].width, refs[0].height), (12, 8));
+    let persisted = store.read(&refs[0]).unwrap();
+    assert!(!persisted.windows(6).any(|w| w == b"wechat"));
+
+    let mut missing_eoi_jpeg = upload(ImageFormat::Jpeg);
+    missing_eoi_jpeg.data =
+        base64::engine::general_purpose::STANDARD.encode(&original_jpeg[..original_jpeg.len() - 2]);
+    let refs = store
+        .import(&[missing_eoi_jpeg], &CancellationToken::new())
+        .unwrap();
+    assert_eq!((refs[0].width, refs[0].height), (12, 8));
+
+    // Truncated JPEG header (before SOS) is still rejected.
+    let sos = original_jpeg
+        .windows(2)
+        .position(|pair| pair == [0xff, 0xda])
+        .unwrap();
+    let mut truncated_jpeg = upload(ImageFormat::Jpeg);
+    truncated_jpeg.data = base64::engine::general_purpose::STANDARD.encode(&original_jpeg[..sos]);
+    assert!(store
+        .import(&[truncated_jpeg], &CancellationToken::new())
+        .is_err());
+
+    // WebP with trailing padding is accepted and stripped; truncated WebP is rejected.
+    let mut webp = upload(ImageFormat::WebP);
+    let original_webp = base64::engine::general_purpose::STANDARD
+        .decode(&webp.data)
+        .unwrap();
+    let mut padded_webp = original_webp.clone();
+    padded_webp.extend_from_slice(&[0x00, 0x00]);
+    webp.data = base64::engine::general_purpose::STANDARD.encode(&padded_webp);
+    let refs = store.import(&[webp], &CancellationToken::new()).unwrap();
+    assert_eq!((refs[0].width, refs[0].height), (12, 8));
+
+    let mut truncated_webp = upload(ImageFormat::WebP);
+    truncated_webp.data =
+        base64::engine::general_purpose::STANDARD.encode(&original_webp[..original_webp.len() - 4]);
+    assert_eq!(
+        store
+            .import(&[truncated_webp], &CancellationToken::new())
+            .unwrap_err(),
+        "IMAGE_CONTAINER_TRUNCATED_OR_TRAILING"
+    );
+
+    // Static GIF with trailing zero padding is accepted; truncated GIF without trailer is rejected.
+    let mut gif = upload(ImageFormat::Gif);
+    let original_gif = base64::engine::general_purpose::STANDARD
+        .decode(&gif.data)
+        .unwrap();
+    let mut padded_gif = original_gif.clone();
+    padded_gif.extend_from_slice(&[0x00, 0x00]);
+    gif.data = base64::engine::general_purpose::STANDARD.encode(&padded_gif);
+    let refs = store.import(&[gif], &CancellationToken::new()).unwrap();
+    assert_eq!((refs[0].width, refs[0].height), (12, 8));
+
+    let mut truncated_gif = upload(ImageFormat::Gif);
+    truncated_gif.data =
+        base64::engine::general_purpose::STANDARD.encode(&original_gif[..original_gif.len() - 1]);
+    assert_eq!(
+        store
+            .import(&[truncated_gif], &CancellationToken::new())
+            .unwrap_err(),
+        "IMAGE_CONTAINER_TRUNCATED_OR_TRAILING"
+    );
+
+    // Unsupported MIME returns IMAGE_MIME_UNSUPPORTED (not a size limit error).
+    let mut unsupported_mime = upload(ImageFormat::Png);
+    unsupported_mime.media_type = "image/tiff".into();
+    assert_eq!(
+        store
+            .import(&[unsupported_mime], &CancellationToken::new())
+            .unwrap_err(),
+        "IMAGE_MIME_UNSUPPORTED"
+    );
+
+    let mut empty_payload = upload(ImageFormat::Png);
+    empty_payload.data.clear();
+    assert!(store
+        .import(&[empty_payload], &CancellationToken::new())
+        .unwrap_err()
+        .starts_with("IMAGE_INVALID"));
+}

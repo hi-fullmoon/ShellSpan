@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { DOCUMENT_LIMITS, IMAGE_ACCEPT, documentErrorKey } from '@/lib/ai/document-import';
 import { decodeDocumentMessage, encodeDocumentMessage } from '@/lib/ai/document-message';
 import { imageErrorKey } from '@/lib/ai/image-error';
-import { prepareImageFiles, readLocalImageFile } from '@/lib/ai/prepare-image-files';
+import { isImageFile, prepareImageFiles, readLocalImageFile } from '@/lib/ai/prepare-image-files';
 import type { AiInboxItem } from '@/lib/ai/session-adapter';
 import { IMAGE_LIMITS } from '@/lib/ai/vision-contract';
 import { invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
@@ -156,16 +156,20 @@ export function AiQueueEditComposer({ item, current, sessionId, mutation, onUpda
         maxLength={source.documents.length ? DOCUMENT_LIMITS.maxDraftCharacters - source.documents.reduce((sum, document) => sum + document.text.length, 0) : undefined}
         onPaste={event => {
           const transfer = event.clipboardData;
-          const pasted = Array.from(transfer.files).filter(file => file.type.startsWith('image/'));
+          const pasted = Array.from(transfer.files).filter(isImageFile);
           if (!pasted.length) {
             for (const entry of Array.from(transfer.items)) {
-              if (entry.kind !== 'file' || !entry.type.startsWith('image/')) continue;
+              if (entry.kind !== 'file') continue;
               const file = entry.getAsFile();
-              if (file) pasted.push(file);
+              if (file && isImageFile(file)) pasted.push(file);
             }
           }
           if (!pasted.length) return;
           event.preventDefault();
+          if (!allowImageAdd) {
+            toast.error(t('ai.workspace.images.error.model'));
+            return;
+          }
           void addFiles(async () => pasted);
         }} />
       {hasAttachments && (
