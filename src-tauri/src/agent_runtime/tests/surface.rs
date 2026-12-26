@@ -682,7 +682,7 @@
                         status: AgentCompactionStatus::Completed,
                         surface_generation: 1,
                         replaced_through_seq: 3,
-                        compaction_id: None,
+                        compaction_id: "cmp-surface-1".into(),
                         duration_ms: None,
                         reason: None,
                         post_compaction_context: None,

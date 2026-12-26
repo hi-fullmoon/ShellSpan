@@ -667,15 +667,33 @@ pub(super) fn validate_context_and_compaction_payload(
                 return Err("artifact sha256 is invalid".into());
             }
         }
+        Payload::ContextMicroCompacted {
+            cutoff_seq,
+            replacements,
+            ..
+        } => {
+            require_scope(event, true, true)?;
+            if *cutoff_seq >= event.seq {
+                return Err("micro-compaction cutoffSeq must precede the event".into());
+            }
+            if replacements.is_empty() || replacements.len() > 512 {
+                return Err("micro-compaction replacements count is out of bounds".into());
+            }
+            for item in replacements {
+                if item.target_seq > *cutoff_seq {
+                    return Err("micro-compaction replacement exceeds cutoffSeq".into());
+                }
+                validate_identifier(&item.call_id, "micro-compaction callId")?;
+                validate_text(&item.content, "micro-compaction content", false, 16 * 1024)?;
+            }
+        }
         Payload::CompactionStart {
             reason,
             compaction_id,
         } => {
             require_scope(event, true, true)?;
             validate_text(reason, "compaction reason", false, MAX_LABEL_BYTES)?;
-            if let Some(id) = compaction_id {
-                validate_identifier(id, "compaction ID")?;
-            }
+            validate_identifier(compaction_id, "compaction ID")?;
         }
         Payload::CompactionSummary { summary, .. } => {
             require_scope(event, true, true)?;
@@ -693,9 +711,7 @@ pub(super) fn validate_context_and_compaction_payload(
             ..
         } => {
             require_scope(event, true, true)?;
-            if let Some(id) = compaction_id {
-                validate_identifier(id, "compaction ID")?;
-            }
+            validate_identifier(compaction_id, "compaction ID")?;
             if let Some(reason) = reason {
                 validate_text(reason, "compaction result reason", false, MAX_LABEL_BYTES)?;
             }

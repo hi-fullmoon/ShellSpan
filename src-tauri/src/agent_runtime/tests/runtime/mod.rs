@@ -5467,7 +5467,7 @@ async fn restart_preserves_waiting_recovery_gate_when_step_has_input_claim() {
             Some("step-1".into()),
             AgentSessionEventPayload::CompactionStart {
                 reason: "budgetPressure".into(),
-                compaction_id: Some("compact-1".into()),
+                compaction_id: "compact-1".into(),
             },
         )
         .unwrap();
@@ -6031,7 +6031,7 @@ async fn cold_session_stop_cancels_and_awaits_in_flight_compaction_before_ending
             Some("manual-compact-step-1".into()),
             AgentSessionEventPayload::CompactionStart {
                 reason: "manualCompact".into(),
-                compaction_id: Some("compact-cold-1".into()),
+                compaction_id: "compact-cold-1".into(),
             },
         )
         .unwrap();
@@ -6071,7 +6071,7 @@ async fn cold_session_stop_cancels_and_awaits_in_flight_compaction_before_ending
                     surface_generation: 1,
                     replaced_through_seq: turn_end_seq,
                     status: crate::agent_runtime::AgentCompactionStatus::Cancelled,
-                    compaction_id: Some("compact-cold-1".into()),
+                    compaction_id: "compact-cold-1".into(),
                     duration_ms: None,
                     reason: Some("cancelled".into()),
                     post_compaction_context: None,

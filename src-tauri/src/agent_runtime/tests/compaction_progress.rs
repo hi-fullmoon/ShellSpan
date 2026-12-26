@@ -142,7 +142,7 @@ async fn compaction_progress_is_published_before_work_and_records_real_outcomes(
             .iter()
             .find_map(|event| match &event.payload {
                 AgentSessionEventPayload::CompactionStart { compaction_id, .. } => {
-                    compaction_id.as_ref()
+                    Some(compaction_id)
                 }
                 _ => None,
             })
@@ -161,7 +161,7 @@ async fn compaction_progress_is_published_before_work_and_records_real_outcomes(
             })
             .collect::<Vec<_>>();
         assert_eq!(ends.len(), 1);
-        assert_eq!(ends[0].0.as_ref(), Some(start));
+        assert_eq!(ends[0].0, start);
         assert!(u128::from(ends[0].1.unwrap()) <= wall.elapsed().as_millis());
         assert_eq!(wire_name(ends[0].2), outcome);
         assert_eq!(ends[0].3.is_some(), outcome != "completed");
@@ -245,7 +245,7 @@ fn dropped_compaction_closes_its_progress_and_restart_requires_explicit_resume()
             Some("crashed".into()),
             AgentSessionEventPayload::CompactionStart {
                 reason: "budgetPressure".into(),
-                compaction_id: Some("interrupted".into()),
+                compaction_id: "interrupted".into(),
             },
         )
         .unwrap();

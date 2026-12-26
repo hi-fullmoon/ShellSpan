@@ -82,6 +82,7 @@
         "tool/execution",
         "tool/result",
         "context/artifact",
+        "context/micro_compacted",
         "compaction/start",
         "step/preparation_abandoned",
         "compaction/summary",
@@ -3086,6 +3087,72 @@
       "if": {
         "properties": {
           "type": {
+            "const": "context/micro_compacted"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cutoffSeq",
+              "savedBytes",
+              "replacements"
+            ],
+            "properties": {
+              "cutoffSeq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "savedBytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "replacements": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 512,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "targetSeq",
+                    "callId",
+                    "content"
+                  ],
+                  "properties": {
+                    "targetSeq": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "callId": {
+                      "$ref": "#/$defs/identifier"
+                    },
+                    "content": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
             "const": "compaction/start"
           }
         },
@@ -3102,7 +3169,8 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "reason"
+              "reason",
+              "compactionId"
             ],
             "properties": {
               "reason": {
@@ -3181,7 +3249,8 @@
             "required": [
               "surfaceGeneration",
               "replacedThroughSeq",
-              "status"
+              "status",
+              "compactionId"
             ],
             "properties": {
               "surfaceGeneration": {
@@ -4634,11 +4703,17 @@
         "localRoot": {
           "type": "string"
         },
+        "sourceRoot": {
+          "type": "string"
+        },
         "remoteSandboxRequired": {
           "type": "boolean"
         },
-        "windowsSandboxRequired": {
-          "type": "boolean"
+        "localSandboxRequired": {
+          "enum": [
+            "windowsAppContainer",
+            "macNono"
+          ]
         }
       }
     },

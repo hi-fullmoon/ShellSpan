@@ -6195,6 +6195,7 @@ fn validate_event_payload(event: &AgentSessionEvent) -> Result<(), String> {
         | Payload::ToolExecution { .. }
         | Payload::ToolResult { .. } => validation::validate_tool_payload(event),
         Payload::ContextArtifact { .. }
+        | Payload::ContextMicroCompacted { .. }
         | Payload::CompactionStart { .. }
         | Payload::CompactionSummary { .. }
         | Payload::CompactionEnd { .. } => {

@@ -586,7 +586,7 @@ impl CompactionOperation {
             Some(step_id.into()),
             AgentSessionEventPayload::CompactionStart {
                 reason: bounded_with_marker(redact_sensitive_text(reason), 4 * 1024),
-                compaction_id: Some(operation.id.clone()),
+                compaction_id: operation.id.clone(),
             },
         )?;
         operation.closed = false;
@@ -614,7 +614,7 @@ impl CompactionOperation {
                 surface_generation: self.generation,
                 replaced_through_seq: self.boundary,
                 status,
-                compaction_id: Some(self.id.clone()),
+                compaction_id: self.id.clone(),
                 duration_ms: Some(self.duration_ms()),
                 reason: reason
                     .map(|text| bounded_with_marker(redact_sensitive_text(text), 4 * 1024)),
@@ -1146,7 +1146,7 @@ impl AgentCompactionManager {
                         surface_generation: generation,
                         replaced_through_seq: boundary,
                         status: AgentCompactionStatus::Completed,
-                        compaction_id: Some(operation.id.clone()),
+                        compaction_id: operation.id.clone(),
                         duration_ms: Some(operation.duration_ms()),
                         reason: None,
                         post_compaction_context,
@@ -1399,38 +1399,22 @@ fn is_completed_turn_boundary(events: &[AgentSessionEvent], boundary: u64) -> bo
 
 pub(super) fn has_compaction_in_flight(events: &[AgentSessionEvent]) -> bool {
     let mut open = HashSet::new();
-    let mut legacy = 0usize;
     for event in events {
         match &event.payload {
-            AgentSessionEventPayload::CompactionStart {
-                compaction_id: Some(id),
-                ..
-            } => {
-                open.insert(id);
+            AgentSessionEventPayload::CompactionStart { compaction_id, .. } => {
+                open.insert(compaction_id);
             }
-            AgentSessionEventPayload::CompactionEnd {
-                compaction_id: Some(id),
-                ..
-            } => {
-                open.remove(id);
+            AgentSessionEventPayload::CompactionEnd { compaction_id, .. } => {
+                open.remove(compaction_id);
             }
-            AgentSessionEventPayload::CompactionStart {
-                compaction_id: None,
-                ..
-            } => legacy += 1,
-            AgentSessionEventPayload::CompactionEnd {
-                compaction_id: None,
-                ..
-            } => legacy = legacy.saturating_sub(1),
             AgentSessionEventPayload::SessionResumed {}
             | AgentSessionEventPayload::SubagentRecoveryStarted { .. } => {
                 open.clear();
-                legacy = 0;
             }
             _ => {}
         }
     }
-    !open.is_empty() || legacy > 0
+    !open.is_empty()
 }
 
 fn first_unresolved_recovery_seq(events: &[AgentSessionEvent]) -> Option<u64> {

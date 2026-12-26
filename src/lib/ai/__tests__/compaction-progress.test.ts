@@ -36,18 +36,6 @@ it.each(['completed', 'failed', 'cancelled'] as const)('replays real %s progress
   expect(compactions(projectAgentChatNodes([end]))[0]).toMatchObject({ state, durationMs: end.data.durationMs, startedAtUnixMs: null });
 });
 
-it('does not infer fast durations from legacy atomic compaction events', () => {
-  const events: AgentSessionEvent[] = traces.completed.map(event => {
-    if (event.type === 'compaction/start') return { ...event, data: { reason: event.data.reason } };
-    if (event.type === 'compaction/end') return { ...event, data: {
-      status: event.data.status, surfaceGeneration: event.data.surfaceGeneration,
-      replacedThroughSeq: event.data.replacedThroughSeq,
-    } };
-    return event;
-  });
-  expect(compactions(projectAgentChatNodes(events))).toEqual([]);
-});
-
 it('projects pre- and post-compaction estimated token counts only on completed compactions with both values', () => {
   const events: AgentSessionEvent[] = traces.completed.map(event => event.type === 'compaction/end'
     ? {
