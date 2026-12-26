@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '@/stores/appStore';
 import {
   AGENT_WORKSPACE_CHANGES_TAB_ID,
@@ -8,6 +8,8 @@ import {
   useAgentWorkspaceStore,
 } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import { hydrateLocalState, readLocalState, saveLocalState } from '@/lib/preferences/local-state';
+import * as tauriIpc from '@/lib/ipc/tauri';
 
 describe('focusStore invariants and visibility helpers', () => {
   beforeEach(() => {
@@ -36,7 +38,9 @@ describe('focusStore invariants and visibility helpers', () => {
   });
 
   afterEach(() => {
-    useAgentWorkspaceStore.setState({ enabled: false, rightPaneMaximized: false });
+    vi.restoreAllMocks();
+    saveLocalState('shellspan.agentWorkspace.conversationSessionId', '');
+    useAgentWorkspaceStore.setState({ enabled: false, rightPaneMaximized: false, conversationSessionId: null });
     useAppStore.setState({ showAgentWorkspace: false });
   });
 
@@ -176,5 +180,79 @@ describe('focusStore invariants and visibility helpers', () => {
     expect(useAgentWorkspaceStore.getState().activeLane).toBe('terminal');
     expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
     expect(useAgentWorkspaceStore.getState().targetSessionId).toBeNull();
+  });
+
+  it('persists and hydrates the selected Agent Workspace conversation with lane alignment', async () => {
+    useAgentWorkspaceStore.getState().setConversation('agent-workspace-project-42');
+    expect(readLocalState('shellspan.agentWorkspace.conversationSessionId')).toBe('agent-workspace-project-42');
+
+    // Non-agent-workspace IDs are normalized out instead of persisted.
+    useAgentWorkspaceStore.getState().setConversation('ask-workbench-ignore');
+    expect(readLocalState('shellspan.agentWorkspace.conversationSessionId')).toBe('');
+
+    // Explicit project/terminal entry persists the selected session; null clears it.
+    useAgentWorkspaceStore.getState().enterForProject(undefined, 'agent-workspace-project-99');
+    expect(readLocalState('shellspan.agentWorkspace.conversationSessionId')).toBe('agent-workspace-project-99');
+
+    useAgentWorkspaceStore.getState().setConversation(null);
+    expect(readLocalState('shellspan.agentWorkspace.conversationSessionId')).toBe('');
+
+    // Hydrating matching lane and conversation restores both.
+    const loadSpy = vi.spyOn(tauriIpc, 'invokeLoadUiPreferences');
+    const tauriSpy = vi.spyOn(tauriIpc, 'isTauriRuntime');
+    loadSpy.mockResolvedValueOnce([
+      ['shellspan.agentWorkspace.activeLane', 'project'],
+      ['shellspan.agentWorkspace.conversationSessionId', 'agent-workspace-project-hydrated'],
+    ]);
+    tauriSpy.mockReturnValueOnce(true);
+    await hydrateLocalState();
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('agent-workspace-project-hydrated');
+
+    // Hydrating mismatched lane + conversation keeps the lane and drops the stale conversation.
+    loadSpy.mockResolvedValueOnce([
+      ['shellspan.agentWorkspace.activeLane', 'terminal'],
+      ['shellspan.agentWorkspace.conversationSessionId', 'agent-workspace-project-wrong-lane'],
+    ]);
+    tauriSpy.mockReturnValueOnce(true);
+    await hydrateLocalState();
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('terminal');
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBeNull();
+
+    // Hydrating only a conversation infers its lane.
+    loadSpy.mockResolvedValueOnce([
+      ['shellspan.agentWorkspace.conversationSessionId', 'agent-workspace-agent-offline-7'],
+    ]);
+    tauriSpy.mockReturnValueOnce(true);
+    await hydrateLocalState();
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('terminal');
+    expect(useAgentWorkspaceStore.getState().hasExplicitLane).toBe(true);
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('agent-workspace-agent-offline-7');
+  });
+
+  it('keeps the right terminal pane closed on cold start when restoring an offline terminal conversation', () => {
+    useAgentWorkspaceStore.setState({
+      enabled: false,
+      hasOpened: false,
+      activeLane: 'terminal',
+      hasExplicitLane: true,
+      terminalOpen: true,
+      terminalOpenByLane: { project: false, terminal: true },
+      targetSessionId: null,
+      conversationSessionId: 'agent-workspace-agent-offline-9',
+    });
+
+    useAgentWorkspaceStore.getState().enter();
+
+    const next = useAgentWorkspaceStore.getState();
+    expect(next.enabled).toBe(true);
+    expect(next.activeLane).toBe('terminal');
+    expect(next.targetSessionId).toBeNull();
+    expect(next.terminalOpen).toBe(false);
+    expect(next.conversationSessionId).toBe('agent-workspace-agent-offline-9');
+
+    useAgentWorkspaceStore.getState().leave();
+    useAgentWorkspaceStore.getState().enter();
+    expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
   });
 });

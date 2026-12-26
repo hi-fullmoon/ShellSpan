@@ -463,6 +463,7 @@ export function useAiSessionController({
       ? useAgentWorkspaceStore.getState().conversationSessionId
       : null,
   ).current;
+  const initialPersistedRestoreRef = useRef<string | null>(initialAgentWorkspaceSessionId);
   const agentWorkspaceRestored = useRef(false);
   const activeTerminalId = useTerminalStore((state) => (
     scope !== 'terminal'
@@ -1657,6 +1658,22 @@ export function useAiSessionController({
     let established = false;
     const canPublish = (): boolean => alive && submissionContextRef.current === context && (Boolean(openedSessionId)
       || (automaticRestore.current === restore && (established || restore.eligible)));
+    const resetStaleRestoredSession = (staleSessionId: string): void => {
+      initialPersistedRestoreRef.current = null;
+      if (useAgentWorkspaceStore.getState().conversationSessionId === staleSessionId) {
+        useAgentWorkspaceStore.getState().setConversation(null);
+      }
+      resetComposer(undefined, false, undefined, true);
+      setOpenFailedSessionId(null);
+      setOpenedSessionId(null);
+      setView(null);
+      viewRef.current = null;
+      setNavigation((current) => ({
+        ...current,
+        route: { kind: 'conversation', sessionId: null },
+        returnFocus: null,
+      }));
+    };
     const open = async (): Promise<void> => {
       let sessionId = openedSessionId;
       if (!sessionId && !agentWorkspaceMode && scope === 'terminal' && activeTerminal?.ptyInfo?.sandboxBinding?.agentSessionId) {
@@ -1690,8 +1707,10 @@ export function useAiSessionController({
           && isTopLevelAiSession(summary, summaries))?.id ?? null;
       }
       if (!canPublish() || !sessionId) return;
+      const isPersistedRestore = agentWorkspaceMode && initialPersistedRestoreRef.current === sessionId;
+      let validatedPersistedRestore = !isPersistedRestore;
       const publish = (next: AiSessionView): void => {
-        if (!canPublish()) return;
+        if (!canPublish() || !validatedPersistedRestore) return;
         const current = viewRef.current;
         if (
           current
@@ -1706,13 +1725,34 @@ export function useAiSessionController({
         setView(next);
       };
       unsubscribe = adapter.subscribe(sessionId, publish);
-      publish(await adapter.open(sessionId));
+      const opened = await adapter.open(sessionId);
+      if (!canPublish()) return;
+      if (isPersistedRestore) {
+        initialPersistedRestoreRef.current = null;
+        if (
+          opened.summary.archived
+          || opened.snapshot.value.archived
+          || !belongsToAiWorkspace(opened.summary, scope, agentWorkspaceMode)
+        ) {
+          unsubscribe();
+          unsubscribe = () => undefined;
+          resetStaleRestoredSession(sessionId);
+          return;
+        }
+        validatedPersistedRestore = true;
+      }
+      publish(opened);
     };
     void open().catch((error: unknown) => {
-      if (canPublish()) {
-        if (openedSessionId) setOpenFailedSessionId(openedSessionId);
-        dispatch({ type: 'error.reported', error: normalizeAiSessionError(error) });
+      if (!canPublish()) return;
+      if (agentWorkspaceMode && openedSessionId && initialPersistedRestoreRef.current === openedSessionId) {
+        unsubscribe();
+        unsubscribe = () => undefined;
+        resetStaleRestoredSession(openedSessionId);
+        return;
       }
+      if (openedSessionId) setOpenFailedSessionId(openedSessionId);
+      dispatch({ type: 'error.reported', error: normalizeAiSessionError(error) });
     }).finally(() => {
       if (!alive || automaticRestore.current !== restore) return;
       if (retainedConversation && activeTerminalId && submissionContextRef.current === context && !viewRef.current) {
@@ -1734,6 +1774,7 @@ export function useAiSessionController({
     dispatch,
     agentWorkspaceMode,
     openedSessionId,
+    resetComposer,
     restoreTerminalKey,
     scope,
     skillNavigation,
@@ -2282,6 +2323,7 @@ export function useAiSessionController({
 
   const openSession = useCallback((summary: AiSessionSummary): void => {
     if (!belongsToAiWorkspace(summary, scope, agentWorkspaceMode, sessionsRef.current)) return;
+    initialPersistedRestoreRef.current = null;
     if (scope === 'terminal' && summary.targetId?.startsWith('terminal-')) {
       const boundTerminalId = summary.targetId.slice('terminal-'.length);
       const terminalStore = useTerminalStore.getState();
@@ -2322,6 +2364,7 @@ export function useAiSessionController({
   }, [activeTerminalId, adapter, claimWorkspace, agentWorkspaceMode, resetComposer, scope]);
 
   const newSession = useCallback((): void => {
+    initialPersistedRestoreRef.current = null;
     claimWorkspace();
     setHistoricalSources([]);
     setHistoricalContinuationError(null);

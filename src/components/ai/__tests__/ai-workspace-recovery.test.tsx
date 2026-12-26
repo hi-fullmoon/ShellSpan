@@ -8,6 +8,7 @@ import { useAiSessionController, type AiSessionControllerAdapter } from '../work
 import type { AiSessionView } from '@/lib/ai/session-adapter';
 import { initI18n } from '@/locales';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useAppStore } from '@/stores/appStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import { useTerminalStore } from '@/stores/terminalStore';
@@ -346,4 +347,109 @@ it.each(['model', 'permission'] as const)('ignores late %s failures after leavin
   await act(async () => { reject(Error('earlier settings error')); await changing; });
   expect(result.current.composer.lastError).toBeNull();
   expect(result.current.settingsBusy).toBe(false);
+});
+
+it('restores a persisted Agent Workspace project conversation on mount', async () => {
+  const remembered = {
+    ...view('agent-workspace-project-remembered'),
+    summary: {
+      ...view('agent-workspace-project-remembered').summary,
+      scopeKey: 'workbench-ai',
+      targetId: 'workbench-ai',
+      workspaceRoot: '/work/bijie-report',
+    },
+  };
+  useAgentWorkspaceStore.setState({
+    enabled: true,
+    hasOpened: true,
+    activeLane: 'project',
+    hasExplicitLane: true,
+    conversationSessionId: remembered.summary.id,
+  });
+  const agent = adapter({
+    list: vi.fn(async () => ({ sessions: [remembered.summary] })),
+    open: vi.fn(async () => remembered),
+  });
+
+  const { result } = renderHook(() => useAiSessionController({
+    scope: 'workbench',
+    agentWorkspaceMode: true,
+    active: true,
+    adapter: agent,
+  }));
+
+  await waitFor(() => expect(result.current.view?.summary.id).toBe(remembered.summary.id));
+  expect(agent.open).toHaveBeenCalledWith(remembered.summary.id);
+  expect(result.current.composer.lastError).toBeNull();
+  expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe(remembered.summary.id);
+  useAgentWorkspaceStore.getState().setConversation(null);
+});
+
+it('silently clears a missing persisted Agent Workspace conversation instead of showing an error', async () => {
+  const missingId = 'agent-workspace-project-deleted';
+  useAgentWorkspaceStore.setState({
+    enabled: true,
+    hasOpened: true,
+    activeLane: 'project',
+    hasExplicitLane: true,
+    conversationSessionId: missingId,
+  });
+  const agent = adapter({
+    list: vi.fn(async () => ({ sessions: [] })),
+    open: vi.fn(async () => { throw new Error('session not found'); }),
+  });
+
+  const { result } = renderHook(() => useAiSessionController({
+    scope: 'workbench',
+    agentWorkspaceMode: true,
+    active: true,
+    adapter: agent,
+  }));
+
+  await waitFor(() => expect(useAgentWorkspaceStore.getState().conversationSessionId).toBeNull());
+  expect(result.current.view).toBeNull();
+  expect(result.current.composer.sessionId).toBeNull();
+  expect(result.current.composer.lastError).toBeNull();
+});
+
+it('silently clears an archived persisted Agent Workspace conversation on startup restore', async () => {
+  const archivedView = {
+    ...view('agent-workspace-project-archived'),
+    summary: {
+      ...view('agent-workspace-project-archived').summary,
+      scopeKey: 'workbench-ai',
+      targetId: 'workbench-ai',
+      archived: true,
+    },
+    snapshot: {
+      kind: 'agent' as const,
+      value: {
+        ...view('agent-workspace-project-archived').snapshot.value,
+        archived: true,
+      },
+    },
+  };
+  useAgentWorkspaceStore.setState({
+    enabled: true,
+    hasOpened: true,
+    activeLane: 'project',
+    hasExplicitLane: true,
+    conversationSessionId: archivedView.summary.id,
+  });
+  const agent = adapter({
+    list: vi.fn(async () => ({ sessions: [archivedView.summary] })),
+    open: vi.fn(async () => archivedView),
+  });
+
+  const { result } = renderHook(() => useAiSessionController({
+    scope: 'workbench',
+    agentWorkspaceMode: true,
+    active: true,
+    adapter: agent,
+  }));
+
+  await waitFor(() => expect(useAgentWorkspaceStore.getState().conversationSessionId).toBeNull());
+  expect(result.current.view).toBeNull();
+  expect(result.current.composer.sessionId).toBeNull();
+  expect(result.current.composer.lastError).toBeNull();
 });

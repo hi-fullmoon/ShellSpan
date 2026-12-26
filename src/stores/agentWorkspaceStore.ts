@@ -3,7 +3,10 @@ import { useTerminalStore } from './terminalStore';
 import { useAppStore } from './appStore';
 import { useWorkbenchWorkspaceStore } from './workbenchWorkspaceStore';
 import { onLocalStateHydrated, readLocalState, saveLocalState } from '@/lib/preferences/local-state';
-import type { AgentWorkspaceSessionLane } from '@/lib/ai/session-ownership';
+import {
+  resolveAgentWorkspaceSessionLane,
+  type AgentWorkspaceSessionLane,
+} from '@/lib/ai/session-ownership';
 
 const SPLIT_KEY = 'shellspan.agentWorkspace.split';
 const LEGACY_SPLIT_KEY = 'shellspan.focus.split';
@@ -15,6 +18,7 @@ const FILE_EXPLORER_WIDTH_KEY = 'shellspan.agentWorkspace.fileExplorerWidth';
 const LEGACY_FILE_EXPLORER_WIDTH_KEY = 'shellspan.focus.fileExplorerWidth';
 const ACTIVE_LANE_KEY = 'shellspan.agentWorkspace.activeLane';
 const LEGACY_ACTIVE_LANE_KEY = 'shellspan.focus.activeLane';
+const CONVERSATION_SESSION_ID_KEY = 'shellspan.agentWorkspace.conversationSessionId';
 
 const DEFAULT_SIDEBAR_WIDTH = 256;
 export const AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH = 200;
@@ -88,6 +92,53 @@ function savedActiveLane(): AgentWorkspaceSessionLane | null {
   } catch {
     return null;
   }
+}
+
+function normalizePersistedConversationSessionId(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return resolveAgentWorkspaceSessionLane(trimmed) !== null ? trimmed : null;
+}
+
+function savedConversationSessionId(): string | null {
+  try {
+    return normalizePersistedConversationSessionId(readLocalState(CONVERSATION_SESSION_ID_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function persistConversationSessionId(sessionId: string | null): void {
+  const next = normalizePersistedConversationSessionId(sessionId) ?? '';
+  try {
+    if ((readLocalState(CONVERSATION_SESSION_ID_KEY) ?? '') === next) return;
+  } catch {
+    // Proceed to persist when read fails in partial test mocks.
+  }
+  persistAgentWorkspaceValue(CONVERSATION_SESSION_ID_KEY, next);
+}
+
+function resolvePersistedLaneAndConversation(): {
+  readonly lane: AgentWorkspaceSessionLane | null;
+  readonly conversationSessionId: string | null;
+} {
+  const lane = savedActiveLane();
+  const conversation = savedConversationSessionId();
+  const conversationLane = conversation ? resolveAgentWorkspaceSessionLane(conversation) : null;
+  if (lane) {
+    return {
+      lane,
+      conversationSessionId: conversationLane === lane ? conversation : null,
+    };
+  }
+  if (conversation && conversationLane) {
+    return {
+      lane: conversationLane,
+      conversationSessionId: conversation,
+    };
+  }
+  return { lane: null, conversationSessionId: null };
 }
 
 export type AgentWorkspaceRightPaneTab = 'terminal' | 'changes' | 'file' | 'launcher';
@@ -321,7 +372,8 @@ export function isAgentWorkspaceAgentVisible(
   return state.enabled && !state.rightPaneMaximized;
 }
 
-const persistedLane = savedActiveLane();
+const persistedSelection = resolvePersistedLaneAndConversation();
+const persistedLane = persistedSelection.lane;
 
 /** Viewing another terminal in the companion pane never changes the active session's bound terminal. */
 export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) => ({
@@ -345,7 +397,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
   recentFilePaths: [],
   changesTarget: null,
   targetSessionId: null,
-  conversationSessionId: null,
+  conversationSessionId: persistedSelection.conversationSessionId,
   split: savedSplit(),
 
   enter: () => {
@@ -376,11 +428,24 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
         state.companionTabs,
         state.activeCompanionTabId,
       );
+      const nextTarget = state.hasOpened && targetStillLive
+        ? state.targetSessionId
+        : current?.sessionId ?? null;
+      const restoredOfflineTerminalSession = !state.hasOpened
+        && nextLane === 'terminal'
+        && nextTarget === null
+        && Boolean(
+          state.conversationSessionId
+          && resolveAgentWorkspaceSessionLane(state.conversationSessionId) === 'terminal',
+        );
       return {
         enabled: true,
         hasOpened: true,
         activeLane: nextLane,
-        terminalOpen: state.terminalOpenByLane[nextLane],
+        terminalOpen: restoredOfflineTerminalSession ? false : state.terminalOpenByLane[nextLane],
+        ...(restoredOfflineTerminalSession
+          ? { terminalOpenByLane: { ...state.terminalOpenByLane, terminal: false } }
+          : {}),
         rightPaneMaximized: false,
         rightPaneTab: resolved.rightPaneTab,
         activeCompanionTabId: resolved.activeCompanionTabId,
@@ -389,9 +454,7 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
           state.companionTabs,
           workspace.sessions.map((session) => session.sessionId),
         ),
-        targetSessionId: state.hasOpened && targetStillLive
-          ? state.targetSessionId
-          : current?.sessionId ?? null,
+        targetSessionId: nextTarget,
       };
     });
     useAppStore.getState().setActiveSection('terminal');
@@ -417,6 +480,9 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
     const nextRightPaneTab = resolvedProject.rightPaneTab;
     if (current.activeLane !== 'project' || !current.hasExplicitLane) {
       persistAgentWorkspaceValue(ACTIVE_LANE_KEY, 'project');
+    }
+    if (sessionId !== undefined) {
+      persistConversationSessionId(sessionId);
     }
     if (
       !current.enabled
@@ -475,6 +541,9 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
     const prev = get();
     if (prev.activeLane !== 'terminal' || !prev.hasExplicitLane) {
       persistAgentWorkspaceValue(ACTIVE_LANE_KEY, 'terminal');
+    }
+    if (sessionId !== undefined) {
+      persistConversationSessionId(sessionId);
     }
     set((state) => {
       const targetStillLive = Boolean(
@@ -1184,14 +1253,17 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
     return true;
   },
 
-  setConversation: (conversationSessionId) => set((state) => (
-    state.conversationSessionId === conversationSessionId
-      ? state
-      : {
-          conversationSessionId,
-          ...(state.rightPaneMaximized ? { rightPaneMaximized: false } : {}),
-        }
-  )),
+  setConversation: (conversationSessionId) => {
+    persistConversationSessionId(conversationSessionId);
+    set((state) => (
+      state.conversationSessionId === conversationSessionId
+        ? state
+        : {
+            conversationSessionId,
+            ...(state.rightPaneMaximized ? { rightPaneMaximized: false } : {}),
+          }
+    ));
+  },
 
   setSplit: (value) => {
     if (!Number.isFinite(value)) return;
@@ -1202,12 +1274,13 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
 }));
 
 onLocalStateHydrated(() => {
-  const lane = savedActiveLane();
+  const { lane, conversationSessionId } = resolvePersistedLaneAndConversation();
   useAgentWorkspaceStore.setState((state) => ({
     split: savedSplit(),
     sidebarOpen: savedSidebarOpen(),
     sidebarWidth: savedSidebarWidth(),
     fileExplorerWidth: savedFileExplorerWidth(),
+    conversationSessionId,
     ...(lane ? {
       activeLane: lane,
       hasExplicitLane: true,
