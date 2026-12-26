@@ -333,6 +333,35 @@ describe('appStore', () => {
     expect(mergeShortcutBindings(partialCustom, 2)).toEqual(partialCustom);
   });
 
+  it('persists shortcutsVersion so v2 customizations back to legacy bindings survive restart', async () => {
+    await useAppStore.getState().hydrateFromDb();
+    vi.useFakeTimers();
+
+    useAppStore.getState().setShortcut('openCommandPalette', 'mod+shift+p');
+    useAppStore.getState().setShortcut('newTerminalTab', 'mod+k');
+    useAppStore.getState().setShortcut('newSftpConnection', 'mod+k');
+
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(mocks.savePreferences).toHaveBeenCalledTimes(1);
+    const savedEntries = mocks.savePreferences.mock.calls[0][0] as [string, string][];
+    expect(savedEntries).toEqual(
+      expect.arrayContaining([
+        ['shortcutsVersion', '2'],
+      ]),
+    );
+
+    useAppStore.setState(initialState, true);
+    mocks.loadPreferences.mockResolvedValueOnce(savedEntries);
+    await useAppStore.getState().hydrateFromDb();
+
+    expect(useAppStore.getState().shortcuts).toMatchObject({
+      openCommandPalette: 'mod+shift+p',
+      newTerminalTab: 'mod+k',
+      newSftpConnection: 'mod+k',
+    });
+  });
+
   it('updates terminal preferences', () => {
     useAppStore.getState().setTerminalFontSize(16);
     useAppStore.getState().setTerminalFontFamily('consolas');

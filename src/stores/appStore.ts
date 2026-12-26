@@ -245,7 +245,7 @@ const PREFERENCE_KEYS: readonly (keyof PersistedAppPreferences)[] = [
   'sftpDownloadDirectory', 'sftpCompletionNotification',
   'notificationsEnabled', 'notificationTriggerPolicy',
   'aiNotifyApproval', 'aiNotifyQuestion', 'aiNotifySudo', 'aiNotifyCompleted', 'aiNotifyFailed',
-  'terminalHideSingleTabBar', 'terminalTabPosition', 'terminalSideTabWidth', 'terminalSideTabCollapsed', 'sftpHideSingleTabBar', 'shortcutHoldHints', 'shortcuts',
+  'terminalHideSingleTabBar', 'terminalTabPosition', 'terminalSideTabWidth', 'terminalSideTabCollapsed', 'sftpHideSingleTabBar', 'shortcutHoldHints', 'shortcutsVersion', 'shortcuts',
 ];
 
 export const DEFAULT_TERMINAL_SIDE_TAB_WIDTH = 176;

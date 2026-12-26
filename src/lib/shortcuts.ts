@@ -15,7 +15,8 @@ function shortcutKey(key: string, shifted: boolean): string {
 function overlappingChord(binding: string): string {
   const parts = binding.toLowerCase().split('+');
   const key = shortcutKey(parts.pop() ?? '', parts.includes('shift'));
-  // A portable mod chord accepts Control too, including on macOS.
+  // Fold ctrl into mod for conflict detection so persisted bindings stay
+  // conflict-free across platforms (on Windows/Linux, mod maps to Control).
   return [...new Set(parts.map((part) => part === 'ctrl' ? 'mod' : part))].sort().concat(key).join('+');
 }
 
@@ -125,6 +126,10 @@ export function shortcutFromKeyboardEvent(
   platform: Platform = getPlatform(),
 ): string | null {
   if (!event.key || MODIFIER_KEYS.has(event.key)) return null;
+  // The binding format cannot express Control + Meta simultaneously, and
+  // Windows/Linux do not bind standalone Meta (Win/Super) chords.
+  if (event.ctrlKey && event.metaKey) return null;
+  if ((platform === 'windows' || platform === 'linux') && event.metaKey) return null;
 
   const key = shortcutKey(event.key, event.shiftKey);
   const parts: string[] = [];

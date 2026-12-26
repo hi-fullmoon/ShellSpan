@@ -21,9 +21,10 @@ describe('shortcuts', () => {
     expect(eventMatchesShortcut(event, 'mod+shift+}')).toBe(true);
     expect(findShortcutConflict({ ...DEFAULT_SHORTCUTS, closeSftpTab: 'ctrl+shift+}' }, 'findSftp', 'mod+shift+]')).toBe('closeSftpTab');
   });
-  it('normalizes Command and Control to a portable modifier', () => {
-    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: '2', metaKey: true }))).toBe('mod+2');
-    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true }))).toBe('mod+2');
+  it('normalizes Command on macOS and Control on Windows/Linux to a portable modifier', () => {
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: '2', metaKey: true }), false, 'macos')).toBe('mod+2');
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true }), false, 'windows')).toBe('mod+2');
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true }), false, 'linux')).toBe('mod+2');
   });
 
   it('requires a modifier and ignores modifier-only presses', () => {
@@ -39,11 +40,13 @@ describe('shortcuts', () => {
   it('treats the ctrl token as literal Control, distinct from mod', () => {
     const ctrlB = new KeyboardEvent('keydown', { key: 'b', ctrlKey: true });
     const metaB = new KeyboardEvent('keydown', { key: 'b', metaKey: true });
-    expect(eventMatchesShortcut(ctrlB, 'ctrl+b')).toBe(true);
-    expect(eventMatchesShortcut(metaB, 'ctrl+b')).toBe(false);
-    // mod still folds both modifiers.
-    expect(eventMatchesShortcut(ctrlB, 'mod+b')).toBe(true);
-    expect(eventMatchesShortcut(metaB, 'mod+b')).toBe(true);
+    expect(eventMatchesShortcut(ctrlB, 'ctrl+b', 'macos')).toBe(true);
+    expect(eventMatchesShortcut(metaB, 'ctrl+b', 'macos')).toBe(false);
+    expect(eventMatchesShortcut(ctrlB, 'ctrl+b', 'windows')).toBe(true);
+    expect(eventMatchesShortcut(metaB, 'ctrl+b', 'windows')).toBe(false);
+    // On unknown ('other') platforms, mod falls back to accepting either modifier.
+    expect(eventMatchesShortcut(ctrlB, 'mod+b', 'other')).toBe(true);
+    expect(eventMatchesShortcut(metaB, 'mod+b', 'other')).toBe(true);
   });
 
   it('keeps mod and ctrl distinct per platform so macOS Control shell keys are never hijacked', () => {
@@ -71,12 +74,24 @@ describe('shortcuts', () => {
     expect(shortcutFromKeyboardEvent(metaK, false, 'macos')).toBe('mod+k');
     expect(shortcutFromKeyboardEvent(ctrlK, false, 'macos')).toBe('ctrl+k');
     expect(shortcutFromKeyboardEvent(ctrlK, false, 'windows')).toBe('mod+k');
+    expect(shortcutFromKeyboardEvent(ctrlK, false, 'linux')).toBe('mod+k');
+
+    // Reject Meta-only chords on Windows/Linux and simultaneous Ctrl+Meta chords
+    // so every recorded binding matches what actually triggers.
+    const ctrlMetaK = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, metaKey: true });
+    expect(shortcutFromKeyboardEvent(metaK, false, 'windows')).toBeNull();
+    expect(shortcutFromKeyboardEvent(metaK, true, 'windows')).toBeNull();
+    expect(shortcutFromKeyboardEvent(metaK, false, 'linux')).toBeNull();
+    expect(shortcutFromKeyboardEvent(ctrlMetaK, false, 'macos')).toBeNull();
+    expect(shortcutFromKeyboardEvent(ctrlMetaK, false, 'windows')).toBeNull();
+    expect(shortcutFromKeyboardEvent(ctrlMetaK, false, 'linux')).toBeNull();
   });
 
   it('records a literal Control chord when preserveCtrl is set', () => {
-    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }), true)).toBe('ctrl+b');
-    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: true }), true)).toBe('mod+b');
-    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }))).toBe('mod+b');
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }), true, 'windows')).toBe('ctrl+b');
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }), false, 'windows')).toBe('mod+b');
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: true }), true, 'macos')).toBe('mod+b');
+    expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }), true, 'macos')).toBe('ctrl+b');
   });
 
   it('renders the ctrl token as a Ctrl label on every platform', () => {
