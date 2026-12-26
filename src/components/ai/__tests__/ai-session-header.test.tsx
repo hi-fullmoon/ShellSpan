@@ -78,6 +78,69 @@ describe('AiSessionHeader', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('collapses multiple secondary actions into a more-actions menu while keeping single secondary actions direct', async () => {
+    const user = userEvent.setup();
+    const onOpenWorkspace = vi.fn();
+    const onExportMarkdown = vi.fn();
+    const overflowActions = [{
+      id: 'open-agent-workspace',
+      dataSlot: 'ai-open-agent-workspace',
+      label: 'Open terminal in Agent Workspace',
+      icon: <span aria-hidden="true" />,
+      onSelect: onOpenWorkspace,
+    }];
+
+    const { rerender } = render(
+      <AiSessionHeader
+        title="New conversation"
+        context="Terminal"
+        status="idle"
+        onNewSession={vi.fn()}
+        onHistory={vi.fn()}
+        overflowActions={overflowActions}
+      />,
+    );
+
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'New conversation',
+      'Conversation history',
+      'Open terminal in Agent Workspace',
+    ]);
+    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
+
+    rerender(
+      <AiSessionHeader
+        title="Active conversation"
+        context="Terminal"
+        status="idle"
+        onNewSession={vi.fn()}
+        onHistory={vi.fn()}
+        overflowActions={overflowActions}
+        onExportMarkdown={onExportMarkdown}
+      />,
+    );
+
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'New conversation',
+      'Conversation history',
+      'More actions',
+    ]);
+    const moreButton = screen.getByRole('button', { name: 'More actions' });
+    await user.click(moreButton);
+
+    const openItem = await screen.findByRole('menuitem', { name: 'Open terminal in Agent Workspace' });
+    const exportItem = screen.getByRole('menuitem', { name: 'Export as Markdown' });
+    expect(openItem.closest('[data-slot="dropdown-menu-content"]')).toHaveClass('w-max', 'min-w-44');
+    expect(openItem).toHaveClass('[&_svg]:text-muted-foreground');
+    expect(exportItem).toHaveClass('[&_svg]:text-muted-foreground');
+    await user.click(openItem);
+    expect(onOpenWorkspace).toHaveBeenCalledOnce();
+
+    await user.click(moreButton);
+    await user.click(await screen.findByRole('menuitem', { name: 'Export as Markdown' }));
+    expect(onExportMarkdown).toHaveBeenCalledOnce();
+  });
+
   it('softens shell separators to match the surrounding chrome borders', () => {
     const { container } = render(
       <AiSessionHeader

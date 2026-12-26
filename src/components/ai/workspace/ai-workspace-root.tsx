@@ -64,7 +64,11 @@ import { AGENT_MEMORY_UPDATED_EVENT } from './ai-memory-tool-card';
 import { AiSessionMemoryDialog } from './ai-session-memory-dialog';
 import type { ActiveMemoryCounts } from '@/types/agent-memory';
 import { getPlatform } from '@/lib/platform';
-import { AiSessionHeader, type AiSessionHeaderSubagentNav } from './ai-session-header';
+import {
+  AiSessionHeader,
+  type AiSessionHeaderOverflowAction,
+  type AiSessionHeaderSubagentNav,
+} from './ai-session-header';
 import {
   AiActiveTasksSwitcher,
   selectActiveWorkspaceTasks,
@@ -240,6 +244,7 @@ export interface AiWorkspaceRootProps {
   readonly hideHeaderModeIcon?: boolean;
   readonly headerSessionActions?: React.ReactNode;
   readonly headerActions?: React.ReactNode;
+  readonly headerOverflowActions?: readonly AiSessionHeaderOverflowAction[];
   readonly headerBadge?: React.ReactNode;
   readonly headerContextControl?: React.ReactNode;
   readonly hideHistory?: boolean;
@@ -384,6 +389,7 @@ export function AiWorkspaceRoot({
   hideHeaderModeIcon = false,
   headerSessionActions,
   headerActions,
+  headerOverflowActions,
   headerBadge,
   headerContextControl,
   hideHistory = false,
@@ -1384,6 +1390,7 @@ export function AiWorkspaceRoot({
           hideModeIcon={hideHeaderModeIcon}
           sessionActions={headerSessionActions}
           extraActions={headerActions}
+          overflowActions={headerOverflowActions}
           activeTasksSwitcher={activeTasksSwitcher}
           editorBadge={editorAttachedBadge}
           sandboxBadge={headerBadge}

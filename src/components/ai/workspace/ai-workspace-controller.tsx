@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FocusIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
+import { ExternalLinkIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
 import type { AppSection } from '@/types';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { AiControlTooltip } from '../ai-control-tooltip';
-import { AiHeaderIconButton } from './ai-header-icon-button';
+import type { AiSessionHeaderOverflowAction } from './ai-session-header';
 import { useTerminalTaskNavigation } from '@/components/terminal/agent-terminal-task-navigation';
 import { latestTerminalBusyAttempt } from '@/lib/ai/terminal-busy-feedback';
 import { terminalExecutionRecovery } from '@/lib/ai/terminal-execution-recovery';
@@ -1009,34 +1008,25 @@ export function AiWorkspaceController({
         )
       : undefined;
   const headerLeadingAction = agentWorkspaceMode ? <AgentWorkspaceControls variant="sidebar" /> : undefined;
-  const headerActions = agentWorkspaceMode
-    ? (!agentWorkspaceTerminalOpen ? <AgentWorkspaceControls variant="agent" /> : undefined)
-    : showAgentWorkspace
-      ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={(
-                <AiHeaderIconButton
-                  data-slot="ai-open-agent-workspace"
-                  aria-label={t(scope === 'workbench' ? 'ai.workbench.openAgentWorkspace' : 'ai.terminal.openAgentWorkspace')}
-                  onClick={() => {
-                    if (scope === 'workbench') {
-                      useAgentWorkspaceStore.getState().enterForProject();
-                    } else {
-                      useAgentWorkspaceStore.getState().enterForTerminal(activeTerminalId ?? undefined);
-                    }
-                  }}
-                />
-              )}
-            >
-              <FocusIcon data-icon="inline-start" />
-            </TooltipTrigger>
-            <TooltipContent>
-              {t(scope === 'workbench' ? 'ai.workbench.openAgentWorkspace' : 'ai.terminal.openAgentWorkspace')}
-            </TooltipContent>
-          </Tooltip>
-        )
-      : undefined;
+  const headerActions = agentWorkspaceMode && !agentWorkspaceTerminalOpen
+    ? <AgentWorkspaceControls variant="agent" />
+    : undefined;
+  const headerOverflowActions = useMemo<readonly AiSessionHeaderOverflowAction[] | undefined>(() => {
+    if (agentWorkspaceMode || !showAgentWorkspace) return undefined;
+    return [{
+      id: 'open-agent-workspace',
+      dataSlot: 'ai-open-agent-workspace',
+      label: t(scope === 'workbench' ? 'ai.workbench.openAgentWorkspace' : 'ai.terminal.openAgentWorkspace'),
+      icon: <ExternalLinkIcon data-icon="inline-start" aria-hidden="true" />,
+      onSelect: () => {
+        if (scope === 'workbench') {
+          useAgentWorkspaceStore.getState().enterForProject();
+        } else {
+          useAgentWorkspaceStore.getState().enterForTerminal(activeTerminalId ?? undefined);
+        }
+      },
+    }];
+  }, [activeTerminalId, agentWorkspaceMode, scope, showAgentWorkspace, t]);
   const canOpenSandboxTerminal = scope === 'terminal'
     && controller.sandboxVisiblePty
     && session?.header.target?.localSandboxRequired === 'macNono'
@@ -1085,6 +1075,7 @@ export function AiWorkspaceController({
       hideHeaderModeIcon={agentWorkspaceMode}
       headerSessionActions={sandboxSyncAction}
       headerActions={headerActions}
+      headerOverflowActions={headerOverflowActions}
       hideHistory={agentWorkspaceMode && agentWorkspaceSidebarOpen}
       showTurnNavigation={agentWorkspaceMode}
       headerBadge={session?.header.target ? (

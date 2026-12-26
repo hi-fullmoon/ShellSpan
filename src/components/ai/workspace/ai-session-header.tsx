@@ -1,14 +1,22 @@
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftIcon,
-  NetworkIcon,
   DownloadIcon,
-  MessageCircleQuestionIcon,
+  EllipsisIcon,
   HistoryIcon,
+  MessageCircleQuestionIcon,
+  NetworkIcon,
   PanelRightCloseIcon,
   SquarePenIcon,
 } from 'lucide-react';
 
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
@@ -27,6 +35,14 @@ export interface AiSessionHeaderSubagentNav {
   readonly hideSessionChrome?: boolean;
 }
 
+export interface AiSessionHeaderOverflowAction {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: React.ReactNode;
+  readonly onSelect: () => void;
+  readonly dataSlot?: string;
+}
+
 export interface AiSessionHeaderProps {
   readonly leadingAction?: React.ReactNode;
   readonly hideModeIcon?: boolean;
@@ -43,6 +59,7 @@ export interface AiSessionHeaderProps {
   readonly subagentNav?: AiSessionHeaderSubagentNav;
   readonly sessionActions?: React.ReactNode;
   readonly extraActions?: React.ReactNode;
+  readonly overflowActions?: readonly AiSessionHeaderOverflowAction[];
   readonly onClose?: () => void;
   readonly onHistory?: () => void;
   readonly historyOpen?: boolean;
@@ -68,6 +85,7 @@ export function AiSessionHeader({
   subagentNav,
   sessionActions,
   extraActions,
+  overflowActions,
   onClose,
   onHistory,
   historyOpen = false,
@@ -77,6 +95,7 @@ export function AiSessionHeader({
   onExportMarkdown,
 }: AiSessionHeaderProps): React.ReactNode {
   const { t } = useI18n();
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const statusLabel = status === 'idle'
     ? t('agent.session.status.idle')
     : status === 'waiting'
@@ -84,8 +103,24 @@ export function AiSessionHeader({
       : t(`agent.outcome.${status}`);
   const showHistory = !(subagentNav?.hideSessionChrome) && (onHistory || historyOpen);
   const showNewSession = !(subagentNav?.hideSessionChrome) && Boolean(onNewSession);
-  const showExport = !(subagentNav?.hideSessionChrome) && Boolean(onExportMarkdown);
-  const hasTrailingChrome = showNewSession || showHistory || showExport || Boolean(extraActions) || Boolean(onClose);
+  const secondaryActions: AiSessionHeaderOverflowAction[] = [];
+  if (!(subagentNav?.hideSessionChrome)) {
+    if (overflowActions) secondaryActions.push(...overflowActions);
+    if (onExportMarkdown) {
+      secondaryActions.push({
+        id: 'export-markdown',
+        label: t('ai.workspace.export.markdown'),
+        icon: <DownloadIcon data-icon="inline-start" aria-hidden="true" />,
+        onSelect: onExportMarkdown,
+      });
+    }
+  }
+  useEffect(() => {
+    if (secondaryActions.length < 2 && moreMenuOpen) {
+      setMoreMenuOpen(false);
+    }
+  }, [moreMenuOpen, secondaryActions.length]);
+  const hasTrailingChrome = showNewSession || showHistory || secondaryActions.length > 0 || Boolean(extraActions) || Boolean(onClose);
 
   return (
     <header
@@ -229,20 +264,57 @@ export function AiSessionHeader({
           </Popover>
         )}
 
-        {showExport && (
+        {secondaryActions.length === 1 && (
           <Tooltip>
             <TooltipTrigger
               render={(
                 <AiHeaderIconButton
-                  onClick={onExportMarkdown}
-                  aria-label={t('ai.workspace.export.markdown')}
+                  data-slot={secondaryActions[0].dataSlot}
+                  onClick={secondaryActions[0].onSelect}
+                  aria-label={secondaryActions[0].label}
                 />
               )}
             >
-              <DownloadIcon data-icon="inline-start" />
+              {secondaryActions[0].icon}
             </TooltipTrigger>
-            <TooltipContent>{t('ai.workspace.export.markdown')}</TooltipContent>
+            <TooltipContent>{secondaryActions[0].label}</TooltipContent>
           </Tooltip>
+        )}
+
+        {secondaryActions.length >= 2 && (
+          <DropdownMenu open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+            <Tooltip disabled={moreMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <DropdownMenuTrigger
+                    render={(
+                      <AiHeaderIconButton
+                        data-slot="ai-session-more-actions"
+                        aria-label={t('ai.workspace.header.moreActions')}
+                      />
+                    )}
+                  />
+                )}
+              >
+                <EllipsisIcon data-icon="inline-start" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>{t('ai.workspace.header.moreActions')}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" sideOffset={6} className="w-max min-w-44">
+              {secondaryActions.map((action) => (
+                <DropdownMenuItem
+                  key={action.id}
+                  size="sm"
+                  data-slot={action.dataSlot}
+                  className="[&_svg:not([class*='size-'])]:size-3.5 [&_svg]:text-muted-foreground focus:[&_svg]:text-accent-foreground"
+                  onClick={action.onSelect}
+                >
+                  {action.icon}
+                  <span>{action.label}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
 
         {extraActions}
