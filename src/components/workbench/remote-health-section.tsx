@@ -8,6 +8,12 @@ import {
   ServerCogIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogMedia,
+} from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,10 +25,18 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import {
+  CompactAlertDialogBody,
+  CompactAlertDialogContent,
+  CompactAlertDialogDescription,
+  CompactAlertDialogFooter,
+  CompactAlertDialogHeader,
+  CompactAlertDialogTitle,
+} from '@/components/ui/compact-alert-dialog';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { ResponsiveCardGrid } from '@/components/ui/responsive-card-grid';
-import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Spinner } from '@/components/ui/spinner';
+import { StableContent } from '@/components/ui/stable-content';
 import {
   Select,
   SelectContent,
@@ -37,6 +51,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { useLastValue } from '@/hooks/useLastValue';
 import {
   deriveRemoteHealthStatuses,
   isRemoteHealthSnapshotStale,
@@ -259,6 +274,10 @@ export function RemoteHealthSection(): React.JSX.Element {
     || entry?.phase === 'collecting'
     || entry?.phase === 'cancelling';
   const authorizationProfile = profiles.find((profile) => profile.id === authorizationProfileId);
+  const displayAuthorizationProfile = useLastValue(authorizationProfile);
+  const authorizationHost = displayAuthorizationProfile
+    ? `${displayAuthorizationProfile.username}@${displayAuthorizationProfile.host}:${displayAuthorizationProfile.port}`
+    : '';
 
   const activeSection = useAppStore((state) => state.activeSection);
   const workbenchVisible = activeSection === 'workbench';
@@ -483,29 +502,86 @@ export function RemoteHealthSection(): React.JSX.Element {
         </CardContent>
       </Card>
 
-      <ConfirmationDialog
+      <AlertDialog
         open={Boolean(authorizationProfile)}
         onOpenChange={(open) => {
           if (!open && !authorizationPending) setAuthorizationProfileId(undefined);
         }}
-        title={t('remoteHealth.authorization.title')}
-        description={t('remoteHealth.authorization.description', {
-          host: authorizationProfile
-            ? `${authorizationProfile.username}@${authorizationProfile.host}:${authorizationProfile.port}`
-            : '',
-        })}
-        confirmLabel={t('remoteHealth.authorization.confirm')}
-        confirmPendingLabel={t('remoteHealth.preparing')}
-        confirmPending={authorizationPending}
-        media={<ShieldCheckIcon />}
-        onConfirm={() => void confirmAuthorization()}
       >
-        <Alert variant="default">
-          <ShieldCheckIcon />
-          <AlertTitle>{t('remoteHealth.authorization.scopeTitle')}</AlertTitle>
-          <AlertDescription>{t('remoteHealth.authorization.scope')}</AlertDescription>
-        </Alert>
-      </ConfirmationDialog>
+        <CompactAlertDialogContent className="max-w-md data-[size=default]:sm:max-w-md">
+          <CompactAlertDialogHeader className="items-start pb-2">
+            <AlertDialogMedia className="mt-0.5 mb-0 size-8 shrink-0 rounded-lg bg-muted text-foreground *:[svg:not([class*='size-'])]:size-4">
+              <ShieldCheckIcon aria-hidden="true" />
+            </AlertDialogMedia>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <CompactAlertDialogTitle>
+                {t('remoteHealth.authorization.title')}
+              </CompactAlertDialogTitle>
+              <CompactAlertDialogDescription className="block min-w-0 max-w-full text-xs leading-5 wrap-anywhere">
+                {t('remoteHealth.authorization.description')}
+              </CompactAlertDialogDescription>
+            </div>
+          </CompactAlertDialogHeader>
+
+          <CompactAlertDialogBody className="pt-1">
+            <dl
+              data-slot="remote-health-authorization-details"
+              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 rounded-lg border border-app-border/80 bg-app-surface-muted/45 px-3 py-2.5 text-xs leading-5"
+            >
+              <dt className="whitespace-nowrap text-muted-foreground">
+                {t('common.host')}
+              </dt>
+              <dd className="min-w-0 select-text font-mono font-medium tabular-nums text-foreground wrap-anywhere">
+                {authorizationHost}
+              </dd>
+
+              <dt className="whitespace-nowrap text-muted-foreground">
+                {t('remoteHealth.authorization.mode')}
+              </dt>
+              <dd className="min-w-0 font-medium text-foreground">
+                {t('remoteHealth.authorization.scopeTitle')}
+              </dd>
+
+              <dt className="whitespace-nowrap text-muted-foreground">
+                {t('remoteHealth.authorization.scopeLabel')}
+              </dt>
+              <dd className="min-w-0 text-foreground/85 wrap-anywhere">
+                {t('remoteHealth.authorization.scope')}
+              </dd>
+            </dl>
+          </CompactAlertDialogBody>
+
+          <CompactAlertDialogFooter>
+            <AlertDialogCancel size="sm" disabled={authorizationPending}>
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              disabled={authorizationPending}
+              aria-busy={authorizationPending}
+              onClick={() => void confirmAuthorization()}
+            >
+              <StableContent
+                className="place-items-center"
+                active={authorizationPending ? 1 : 0}
+                variants={[
+                  t('remoteHealth.authorization.confirm'),
+                  (
+                    <span className="flex items-center gap-1">
+                      <Spinner
+                        className={authorizationPending ? undefined : 'animate-none'}
+                        data-icon="inline-start"
+                        aria-hidden="true"
+                      />
+                      {t('remoteHealth.preparing')}
+                    </span>
+                  ),
+                ]}
+              />
+            </AlertDialogAction>
+          </CompactAlertDialogFooter>
+        </CompactAlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

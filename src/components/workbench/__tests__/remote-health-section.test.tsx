@@ -102,12 +102,29 @@ describe('RemoteHealthSection authorization', () => {
     expect(collect).not.toHaveBeenCalled();
 
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveClass('max-h-[min(720px,calc(100vh-2rem))]', 'overflow-hidden');
-    expect(within(dialog).getByText(/root@prod\.example\.com:22/)).toBeInTheDocument();
+    expect(dialog).toHaveClass('max-w-md', 'max-h-[min(720px,calc(100vh-2rem))]', 'overflow-hidden');
+    expect(dialog.querySelector('[data-slot="alert"]')).toBeNull();
+    const details = dialog.querySelector('[data-slot="remote-health-authorization-details"]');
+    expect(details?.tagName).toBe('DL');
+    expect(details).toHaveClass(
+      'grid',
+      'grid-cols-[auto_minmax(0,1fr)]',
+      'border-app-border/80',
+      'bg-app-surface-muted/45',
+    );
+    expect(details?.querySelectorAll('dt')).toHaveLength(3);
+    expect(details?.querySelectorAll('dd')).toHaveLength(3);
+    expect(within(dialog).getByText('common.host')).toBeInTheDocument();
+    expect(within(dialog).getByText('root@prod.example.com:22')).toBeInTheDocument();
+    expect(within(dialog).getByText('remoteHealth.authorization.mode')).toBeInTheDocument();
+    expect(within(dialog).getByText('remoteHealth.authorization.scopeTitle')).toBeInTheDocument();
+    expect(within(dialog).getByText('remoteHealth.authorization.scopeLabel')).toBeInTheDocument();
     expect(within(dialog).getByText('remoteHealth.authorization.scope')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'common.cancel' })).toHaveClass('h-8');
     const confirm = within(dialog).getByRole('button', {
       name: 'remoteHealth.authorization.confirm',
     });
+    expect(confirm).toHaveClass('h-8');
     expect(confirm.querySelector('[data-slot="spinner"]')?.parentElement?.closest('[aria-hidden="true"]')).toBeInTheDocument();
     fireEvent.click(confirm);
 

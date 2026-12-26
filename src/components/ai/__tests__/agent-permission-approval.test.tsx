@@ -70,6 +70,17 @@ describe('Agent permission selector', () => {
     expect(warning).toBeVisible();
     expect(screen.getByText('Production (operator@server.example.com:22)')).toBeVisible();
     const dialog = warning.closest('[role="alertdialog"]');
+    expect(dialog).toHaveClass('max-w-md');
+    const targetDetails = dialog?.querySelector('[data-slot="agent-permission-target-details"]');
+    expect(targetDetails?.tagName).toBe('DL');
+    expect(targetDetails).toHaveClass(
+      'grid',
+      'grid-cols-[auto_minmax(0,1fr)]',
+      'border-app-border/80',
+      'bg-app-surface-muted/45',
+    );
+    expect(targetDetails?.querySelectorAll('dt')).toHaveLength(2);
+    expect(targetDetails?.querySelectorAll('dd')).toHaveLength(2);
     expect(dialog?.querySelector('.lucide-shield-alert')).toBeInTheDocument();
     expect(dialog?.querySelector('[data-slot="alert-dialog-media"]')).toHaveClass(
       'bg-app-warning/10',

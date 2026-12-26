@@ -7,9 +7,22 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogMedia,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
+import {
+  CompactAlertDialogBody,
+  CompactAlertDialogContent,
+  CompactAlertDialogDescription,
+  CompactAlertDialogFooter,
+  CompactAlertDialogHeader,
+  CompactAlertDialogTitle,
+} from '@/components/ui/compact-alert-dialog';
 import { AiControlTooltip } from './ai-control-tooltip';
 import {
   DropdownMenu,
@@ -21,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useI18n } from '@/hooks/useI18n';
+import { useLastValue } from '@/hooks/useLastValue';
 import { cn } from '@/lib/utils';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
@@ -128,6 +142,7 @@ export function AgentPermissionSelector({
   const [fullAccessDialogOpen, setFullAccessDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmationTarget, setConfirmationTarget] = useState<FullAccessConfirmationTarget | null>(null);
+  const displayConfirmationTarget = useLastValue(confirmationTarget ?? undefined);
   const composer = variant === 'composer';
   const mode = selectedMode ?? (connected ? (binding?.mode ?? preferredMode) : DEFAULT_AGENT_PERMISSION_MODE);
   const changeMode = (nextMode: AgentPermissionMode): void => {
@@ -342,49 +357,86 @@ export function AgentPermissionSelector({
         </Alert>
       )}
 
-      <ConfirmationDialog
-        contentClassName="ai-permission-dialog"
-        textOnlyActions
+      <AlertDialog
         open={fullAccessDialogOpen}
         onOpenChange={(open) => {
           setFullAccessDialogOpen(open);
           if (!open) setConfirmationTarget(null);
         }}
-        title={t('agent.permission.fullAccessTitle')}
-        description={t(sandboxed ? 'agent.permission.sandboxedFullAccessWarning' : 'agent.permission.fullAccessWarning')}
-        confirmLabel={t('agent.permission.fullAccessConfirm')}
-        confirmVariant="warning"
-        confirmDisabled={!confirmationTarget || !currentTargetIdentity
-          || confirmationTarget.sessionId !== sessionId
-          || confirmationTarget.identity !== currentTargetIdentity}
-        media={<ShieldAlertIcon />}
-        mediaVariant="warning"
-        onConfirm={() => {
-          const liveIdentity = nonTerminalTarget
-            ? nonTerminalTarget.identity
-            : (() => {
-                const live = useTerminalStore.getState().sessions.find((session) => session.sessionId === sessionId);
-                return live && live.status === 'connected' ? terminalIdentity(live) : null;
-              })();
-          if (!confirmationTarget || !liveIdentity
-            || confirmationTarget.sessionId !== sessionId
-            || confirmationTarget.identity !== liveIdentity) {
-            setFullAccessDialogOpen(false);
-            setConfirmationTarget(null);
-            return;
-          }
-          changeMode('fullAccess');
-          setFullAccessDialogOpen(false);
-          setConfirmationTarget(null);
-        }}
       >
-        {confirmationTarget && (
-          <p className="text-xs leading-4 wrap-anywhere text-muted-foreground">
-            <span className="font-medium">{t('agent.permission.fullAccessTarget')}</span>{' '}
-            <bdi>{confirmationTarget.label}</bdi>
-          </p>
-        )}
-      </ConfirmationDialog>
+        <CompactAlertDialogContent className="ai-permission-dialog max-w-md data-[size=default]:sm:max-w-md">
+          <CompactAlertDialogHeader className="items-start pb-2">
+            <AlertDialogMedia className="mt-0.5 mb-0 size-8 shrink-0 rounded-lg bg-app-warning/10 text-app-warning ring-1 ring-inset ring-app-warning/20 *:[svg:not([class*='size-'])]:size-4">
+              <ShieldAlertIcon aria-hidden="true" />
+            </AlertDialogMedia>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <CompactAlertDialogTitle>
+                {t('agent.permission.fullAccessTitle')}
+              </CompactAlertDialogTitle>
+              <CompactAlertDialogDescription className="block min-w-0 max-w-full text-xs leading-5 wrap-anywhere">
+                {t('agent.permission.fullAccessScopeHint')}
+              </CompactAlertDialogDescription>
+            </div>
+          </CompactAlertDialogHeader>
+
+          <CompactAlertDialogBody className="pt-1">
+            <dl
+              data-slot="agent-permission-target-details"
+              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 rounded-lg border border-app-border/80 bg-app-surface-muted/45 px-3 py-2.5 text-xs leading-5"
+            >
+              {displayConfirmationTarget && (
+                <>
+                  <dt className="whitespace-nowrap text-muted-foreground">
+                    {t('agent.permission.fullAccessTarget')}
+                  </dt>
+                  <dd className="min-w-0 font-medium text-foreground wrap-anywhere">
+                    <bdi>{displayConfirmationTarget.label}</bdi>
+                  </dd>
+                </>
+              )}
+              <dt className="whitespace-nowrap text-muted-foreground">
+                {t('agent.permission.fullAccessDetailsLabel')}
+              </dt>
+              <dd className="min-w-0 text-foreground/85 wrap-anywhere">
+                {t(sandboxed ? 'agent.permission.sandboxedFullAccessWarning' : 'agent.permission.fullAccessWarning')}
+              </dd>
+            </dl>
+          </CompactAlertDialogBody>
+
+          <CompactAlertDialogFooter>
+            <AlertDialogCancel size="sm">
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="warning"
+              size="sm"
+              disabled={!confirmationTarget || !currentTargetIdentity
+                || confirmationTarget.sessionId !== sessionId
+                || confirmationTarget.identity !== currentTargetIdentity}
+              onClick={() => {
+                const liveIdentity = nonTerminalTarget
+                  ? nonTerminalTarget.identity
+                  : (() => {
+                      const live = useTerminalStore.getState().sessions.find((session) => session.sessionId === sessionId);
+                      return live && live.status === 'connected' ? terminalIdentity(live) : null;
+                    })();
+                if (!confirmationTarget || !liveIdentity
+                  || confirmationTarget.sessionId !== sessionId
+                  || confirmationTarget.identity !== liveIdentity) {
+                  setFullAccessDialogOpen(false);
+                  setConfirmationTarget(null);
+                  return;
+                }
+                changeMode('fullAccess');
+                setFullAccessDialogOpen(false);
+                setConfirmationTarget(null);
+              }}
+            >
+              {t('agent.permission.fullAccessConfirm')}
+            </AlertDialogAction>
+          </CompactAlertDialogFooter>
+        </CompactAlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -64,6 +64,7 @@ it.each(['zh-CN', 'en-US'] as const)('renders rewind dialog with side-effect ale
   expect(sideEffectsAlert).toBeInTheDocument();
   expect(sideEffectsAlert).toHaveAttribute('data-variant', 'destructiveSubtle');
   expect(sideEffectsAlert).toHaveAttribute('data-surface', 'soft');
+  expect(sideEffectsAlert).toHaveAttribute('data-size', 'sm');
   expect(sideEffectsAlert).toHaveClass('rounded-lg', 'border-0', 'bg-muted/70', '*:[svg]:text-destructive');
   expect(sideEffectsAlert).not.toHaveClass('border-t');
   expect(sideEffectsAlert.querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');

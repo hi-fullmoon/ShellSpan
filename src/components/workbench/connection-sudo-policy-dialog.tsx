@@ -469,7 +469,7 @@ export function ConnectionSudoPolicyDialog({
         />
         <CompactDialogBody className="flex-1">
           {loadingFailed ? (
-            <Alert variant="destructiveSubtle" surface="soft">
+            <Alert variant="destructiveSubtle" surface="soft" size="sm">
               <CircleAlertIcon aria-hidden="true" />
               <AlertDescription className="flex flex-col gap-2">
                 {t('connection.sudo.loadFailed')}

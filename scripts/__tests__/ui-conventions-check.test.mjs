@@ -102,4 +102,31 @@ describe('ui-conventions check', () => {
     );
     expect(uiPrimitiveFailures).toHaveLength(0);
   });
+
+  it('requires shared dialog primitives to use bg-app-surface instead of bg-background', () => {
+    const failures = [];
+    inspectSourceFile(
+      'src/components/ui/dialog.tsx',
+      'export const Demo = () => <div className="border bg-background p-4" />;',
+      failures,
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatch(/shared dialog primitives must use bg-app-surface instead of bg-background/);
+
+    const okFailures = [];
+    inspectSourceFile(
+      'src/components/ui/dialog.tsx',
+      'export const Demo = () => <div className="border bg-app-surface p-4" />;',
+      okFailures,
+    );
+    expect(okFailures).toHaveLength(0);
+
+    const settingsShellFailures = [];
+    inspectSourceFile(
+      'src/components/workbench/settings-panel.tsx',
+      'export const Demo = () => <DialogContent className="bg-background" />;',
+      settingsShellFailures,
+    );
+    expect(settingsShellFailures).toHaveLength(0);
+  });
 });

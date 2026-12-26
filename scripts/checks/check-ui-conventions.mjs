@@ -25,6 +25,14 @@ const PROTECTED_SLOT_PRIMITIVES = new Set([
   'ScrollArea',
 ]);
 
+const DIALOG_SURFACE_PRIMITIVE_FILES = new Set([
+  'src/components/ui/dialog.tsx',
+  'src/components/ui/alert-dialog.tsx',
+  'src/components/ui/compact-dialog.tsx',
+  'src/components/ui/compact-alert-dialog.tsx',
+]);
+
+const DIALOG_SURFACE_RE = /\bbg-background\b/;
 const TEXT_WRAP_RE = /\btext-(?:balance|pretty)\b|text-wrap\s*:\s*(?:balance|pretty)\b/;
 
 function walkFiles(dir, predicate, results = []) {
@@ -98,6 +106,15 @@ export function inspectSourceFile(relPath, content, failures) {
     if (typeof text === 'string' && TEXT_WRAP_RE.test(text)) {
       failures.push(
         `${relPath}:${lineNumber(sourceFile, node.getStart(sourceFile))}: avoid text-balance/text-pretty (causes premature CJK line shrinking in WebKit)`,
+      );
+    }
+    if (
+      DIALOG_SURFACE_PRIMITIVE_FILES.has(relPath)
+      && typeof text === 'string'
+      && DIALOG_SURFACE_RE.test(text)
+    ) {
+      failures.push(
+        `${relPath}:${lineNumber(sourceFile, node.getStart(sourceFile))}: shared dialog primitives must use bg-app-surface instead of bg-background`,
       );
     }
   }

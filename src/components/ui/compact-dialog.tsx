@@ -36,7 +36,7 @@ export const CompactDialogHeader: React.FC<CompactDialogHeaderProps> = ({
   title,
   description,
 }) => (
-  <DialogHeader className="shrink-0 gap-1 border-b border-app-border/60 px-4 py-3 pr-11">
+  <DialogHeader className="shrink-0 gap-1 px-4 pt-4 pb-0 pr-11">
     <DialogTitle className="text-sm leading-5">{title}</DialogTitle>
     {description && (
       <DialogDescription className="text-xs leading-5">{description}</DialogDescription>

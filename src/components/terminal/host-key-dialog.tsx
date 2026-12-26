@@ -141,32 +141,39 @@ export const HostKeyDialog: React.FC<HostKeyDialogProps> = ({
         </CompactAlertDialogHeader>
 
         <CompactAlertDialogBody className="pt-1">
-          <div
+          <dl
             data-host-key-details
-            className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface-muted/45"
+            className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 rounded-lg border border-app-border/80 bg-app-surface-muted/45 px-3 py-2.5 text-xs leading-5"
           >
-            <div
-              className={cn(
-                'flex items-baseline justify-between gap-3 px-3 py-2',
-                parsedFingerprint && 'border-b border-app-border/60',
-              )}
-            >
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {t('common.host')}
-              </span>
-              <span className="min-w-0 select-text text-right font-mono text-xs font-medium tabular-nums text-foreground wrap-anywhere">
-                {display.host}:{display.port}
-              </span>
-            </div>
+            <dt className="whitespace-nowrap text-muted-foreground">
+              {t('common.host')}
+            </dt>
+            <dd className="min-w-0 select-text font-mono font-medium tabular-nums text-foreground wrap-anywhere">
+              {display.host}:{display.port}
+            </dd>
 
             {parsedFingerprint && (
-              <div className="flex flex-col gap-1 px-3 pt-2 pb-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">
-                      {t('dialog.hostKey.fingerprint')}
-                    </span>
-                    {parsedFingerprint.keyType && (
+              <>
+                <dt className="whitespace-nowrap text-muted-foreground">
+                  {t('dialog.hostKey.fingerprint')}
+                </dt>
+                <dd className="flex min-w-0 flex-col gap-1">
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <code className="min-w-0 flex-1 select-text font-mono text-xs leading-5 text-foreground wrap-anywhere">
+                      {parsedFingerprint.value}
+                    </code>
+                    <CopyButton
+                      key={parsedFingerprint.value}
+                      text={parsedFingerprint.value}
+                      label={t('dialog.hostKey.copyFingerprint')}
+                      errorLabel={t('common.copyFailed')}
+                      iconOnly
+                      size="icon-xs"
+                      className="-mt-0.5 -mr-1 shrink-0 text-app-text-soft hover:text-app-text-soft"
+                    />
+                  </div>
+                  {parsedFingerprint.keyType && (
+                    <div>
                       <Badge
                         variant={display.mismatch ? 'destructive' : 'outline'}
                         size="sm"
@@ -177,24 +184,12 @@ export const HostKeyDialog: React.FC<HostKeyDialogProps> = ({
                       >
                         {parsedFingerprint.keyType}
                       </Badge>
-                    )}
-                  </div>
-                  <CopyButton
-                    key={parsedFingerprint.value}
-                    text={parsedFingerprint.value}
-                    label={t('dialog.hostKey.copyFingerprint')}
-                    errorLabel={t('common.copyFailed')}
-                    iconOnly
-                    size="icon-xs"
-                    className="-mr-1.5 shrink-0 text-app-text-soft hover:text-app-text-soft"
-                  />
-                </div>
-                <code className="block select-text font-mono text-xs leading-5 text-foreground wrap-anywhere">
-                  {parsedFingerprint.value}
-                </code>
-              </div>
+                    </div>
+                  )}
+                </dd>
+              </>
             )}
-          </div>
+          </dl>
         </CompactAlertDialogBody>
 
         <CompactAlertDialogFooter>

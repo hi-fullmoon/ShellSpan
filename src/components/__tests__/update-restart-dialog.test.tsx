@@ -106,6 +106,7 @@ describe('UpdateRestartDialog', () => {
     );
 
     const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveClass('bg-app-surface');
     const header = dialog.querySelector('[data-slot="dialog-header"]');
     const footer = dialog.querySelector('[data-slot="dialog-footer"]');
     const scrollArea = dialog.querySelector('[data-slot="scroll-area"]');
@@ -117,7 +118,11 @@ describe('UpdateRestartDialog', () => {
     });
     expect(scrollArea?.className).toContain('flex-1');
     expect(scrollArea?.parentElement?.className).toContain('flex-col');
-    expect(screen.getAllByTestId('update-restart-impact-alert')).toHaveLength(1);
+    const impactAlerts = screen.getAllByTestId('update-restart-impact-alert');
+    expect(impactAlerts).toHaveLength(1);
+    expect(impactAlerts[0]).toHaveAttribute('data-surface', 'soft');
+    expect(impactAlerts[0]).toHaveAttribute('data-size', 'sm');
+    expect(impactAlerts[0]?.querySelector(':scope > svg')).toBeNull();
     expect(screen.getByText('update.restartDialog.activeSessionWarning')).toBeInTheDocument();
     expect(screen.getByText('update.restartDialog.activeTransferWarning')).toBeInTheDocument();
     expect(screen.getByText('update.restartDialog.activePortForwardWarning')).toBeInTheDocument();

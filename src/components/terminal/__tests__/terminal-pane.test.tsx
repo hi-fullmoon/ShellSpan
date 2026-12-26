@@ -1464,8 +1464,18 @@ describe('TerminalPane', () => {
     await userEvent.paste('echo one\necho two');
 
     const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveClass('max-w-md');
     expect(dialog).toHaveTextContent('terminal.broadcast.confirmPaste');
     expect(dialog).toHaveTextContent('terminal.broadcast.pasteTargetList');
+    expect(dialog).not.toHaveTextContent('terminal.broadcast.pasteTargets');
+    expect(dialog.querySelector('[data-terminal-paste-targets]')).toHaveClass(
+      'border-app-border/80',
+      'bg-app-surface-muted/45',
+    );
+    expect(dialog).toHaveTextContent('terminal.pasteWarning.preview');
+    const codePreview = dialog.querySelector('[data-terminal-paste-code]');
+    expect(codePreview).toHaveClass('max-h-40', 'border-app-border/80', 'bg-app-surface-muted/60');
+    expect(codePreview).not.toHaveClass('h-40');
     expect(dialog).toHaveTextContent('Local Shell');
     expect(dialog).not.toHaveTextContent('@local:0');
     expect(dialog).toHaveTextContent('Prod (ops@prod.example.com:2222)');

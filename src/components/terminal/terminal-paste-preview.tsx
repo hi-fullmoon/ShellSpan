@@ -1,5 +1,6 @@
 import { InfoIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useI18n } from '@/hooks/useI18n';
 
@@ -40,22 +41,42 @@ export function TerminalPastePreview({
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-3" data-terminal-paste-preview>
       {broadcastTargets && broadcastTargets.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-xs font-medium text-foreground">{t('terminal.broadcast.pasteTargetList')}</p>
-          <ul className="m-0 flex max-h-24 list-none flex-col gap-0.5 overflow-y-auto p-0 text-xs text-app-text-soft">
-            {broadcastTargets.map((item, index) => (
-              <li key={`${index}:${item}`} className="break-all">
-                {item}
-              </li>
-            ))}
-          </ul>
+        <div className="flex min-w-0 flex-col gap-1.5" data-terminal-paste-targets-section>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t('terminal.broadcast.pasteTargetList')}
+            </span>
+            <Badge variant="secondary" size="sm" className="h-4 px-1.5 text-[11px] tabular-nums">
+              {broadcastTargets.length}
+            </Badge>
+          </div>
+          <ScrollArea
+            data-terminal-paste-targets
+            className="max-h-24 min-h-0 rounded-lg border border-app-border/80 bg-app-surface-muted/45 [&_[data-slot=scroll-area-viewport]]:max-h-[inherit]"
+          >
+            <ul className="m-0 flex list-none flex-col gap-0.5 px-3 py-2 text-xs leading-5 text-foreground group-data-[has-overflow-y]/scroll-area:pr-4">
+              {broadcastTargets.map((item, index) => (
+                <li key={`${index}:${item}`} className="min-w-0 wrap-anywhere">
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </ScrollArea>
         </div>
       ) : (
-        <p className="break-all text-sm">{t('terminal.pasteWarning.target', { target })}</p>
+        <div className="flex min-w-0 flex-col gap-1.5" data-terminal-paste-target-section>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t('terminal.pasteWarning.targetLabel')}
+          </span>
+          <p
+            data-terminal-paste-target
+            className="rounded-lg border border-app-border/80 bg-app-surface-muted/45 px-3 py-2 text-xs leading-5 text-foreground wrap-anywhere"
+          >
+            {target}
+          </p>
+        </div>
       )}
-      <p className="text-xs text-app-text-soft">
-        {t(/[\r\n]$/.test(text) ? 'terminal.pasteWarning.trailingNewline' : 'terminal.pasteWarning.noTrailingNewline')}
-      </p>
+
       {exceedsViewportHeight && (
         <Alert variant="info" surface="soft" size="sm" data-terminal-paste-tall-notice>
           <InfoIcon aria-hidden="true" />
@@ -64,9 +85,24 @@ export function TerminalPastePreview({
           </AlertDescription>
         </Alert>
       )}
-      <ScrollArea className="h-40 min-h-0" aria-label={t('terminal.pasteWarning.preview')}>
-        <pre className="whitespace-pre-wrap break-all pr-3 font-mono text-xs">{displayText}</pre>
-      </ScrollArea>
+
+      <div className="flex min-h-0 min-w-0 flex-col gap-1.5" data-terminal-paste-code-section>
+        <span className="text-xs font-medium text-muted-foreground">
+          {t('terminal.pasteWarning.preview')}
+        </span>
+        <ScrollArea
+          data-terminal-paste-code
+          className="max-h-40 min-h-0 rounded-lg border border-app-border/80 bg-app-surface-muted/60 [&_[data-slot=scroll-area-viewport]]:max-h-[inherit]"
+          aria-label={t('terminal.pasteWarning.preview')}
+        >
+          <pre className="m-0 select-text whitespace-pre-wrap break-all px-3 py-2.5 font-mono text-xs leading-5 text-foreground group-data-[has-overflow-y]/scroll-area:pr-4">
+            {displayText}
+          </pre>
+        </ScrollArea>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {t(/[\r\n]$/.test(text) ? 'terminal.pasteWarning.trailingNewline' : 'terminal.pasteWarning.noTrailingNewline')}
+        </p>
+      </div>
     </div>
   );
 }

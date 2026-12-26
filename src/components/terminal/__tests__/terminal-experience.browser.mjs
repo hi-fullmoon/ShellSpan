@@ -527,7 +527,8 @@ try {
   await page.getByRole('alertdialog').evaluate(async (dialog) => {
     await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
   });
-  await page.getByText(`目标终端：${identity.username}@${identity.host}`, { exact: true }).waitFor();
+  await page.getByText('目标终端', { exact: true }).waitFor();
+  await page.getByText(`${identity.username}@${identity.host}`, { exact: true }).waitFor();
   await page.getByText('内容以换行结尾，粘贴可能直接提交命令。', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-terminal-paste-preview] pre').textContent(), output);
   for (const width of [1280, 320]) {

@@ -57,6 +57,11 @@ describe('CredentialPromptDialog & KeychainKeyPromptDialog', () => {
     });
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const keySelect = screen.getByRole('combobox', { name: 'common.keychainKey' });
+    expect(keySelect).toBeDisabled();
+    expect(keySelect).toHaveClass('rounded-md', 'bg-muted/50');
+    expect(keySelect).not.toHaveClass('border-dashed');
+    expect(keySelect).toHaveTextContent('connection.form.noKeychainKeys');
     const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
     expect(overlay).not.toBeNull();
     fireEvent.pointerDown(overlay!);

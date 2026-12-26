@@ -127,7 +127,7 @@ export function HostOverviewDialog({ profile, onClose }: HostOverviewDialogProps
             </div>
 
             {snapshot.latestError && (
-              <Alert variant="destructiveSubtle" surface="soft" className="shrink-0">
+              <Alert variant="destructiveSubtle" surface="soft" size="sm" className="shrink-0">
                 <ActivityIcon aria-hidden="true" />
                 <AlertTitle>{t('hostOverview.latestError')}</AlertTitle>
                 <AlertDescription>{snapshot.latestError}</AlertDescription>

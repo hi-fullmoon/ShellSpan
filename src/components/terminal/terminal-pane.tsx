@@ -1,9 +1,22 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Spinner } from '@/components/ui/empty-state';
 import { useI18n } from '@/hooks/useI18n';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useLastValue } from '@/hooks/useLastValue';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogMedia,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
+import {
+  CompactAlertDialogBody,
+  CompactAlertDialogContent,
+  CompactAlertDialogDescription,
+  CompactAlertDialogFooter,
+  CompactAlertDialogHeader,
+  CompactAlertDialogTitle,
+} from '@/components/ui/compact-alert-dialog';
 import { useActiveController } from '@/components/terminal/hooks/use-active-controller';
 import {
   resolveTerminalTheme,
@@ -1167,6 +1180,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     };
   }, [terminal, isVisible]);
 
+  const displayPaste = useLastValue(pendingPaste ?? undefined);
+  const isBroadcastPaste = Boolean(displayPaste?.targets.length);
+
   return (
     <div ref={resizeBoundaryRef} className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg" data-terminal-pane-session={activeSessionId}>
       {sandboxBinding && activeSession && (
@@ -1342,56 +1358,81 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           <TerminalResizeIndicator key={`resize:${activeSessionId}`} terminal={terminal} boundary={resizeBoundaryRef} />
         )}
       </div>
-      <ConfirmationDialog
+      <AlertDialog
         open={Boolean(pendingPaste)}
         onOpenChange={(open) => { if (!open) setPendingPaste(null); }}
-        title={t(pendingPaste?.targets.length ? 'terminal.broadcast.confirmPaste' : 'terminal.pasteWarning.title')}
-        description={t('terminal.pasteWarning.description', {
-          lines: pendingPaste ? pendingPaste.text.split(/\r\n|\r|\n/).length : 0,
-          characters: pendingPaste?.text.length ?? 0,
-        })}
-        confirmLabel={t('terminal.pasteWarning.confirm')}
-        confirmVariant={pendingPaste?.targets.length ? 'warning' : 'default'}
-        media={pendingPaste?.targets.length ? <RadioTowerIcon /> : undefined}
-        mediaVariant={pendingPaste?.targets.length ? 'warning' : 'default'}
-        onConfirm={() => {
-          const pending = pendingPaste;
-          setPendingPaste(null);
-          if (!pending) return;
-          const target = terminalRegistry.get(pending.sessionId);
-          const targetSession = useTerminalStore.getState().sessions.find((session) => session.sessionId === pending.sessionId);
-          if (!target || targetSession?.status !== 'connected'
-            || targetSession.pendingConnection
-            || targetSession.readOnly
-            || terminalInputReadiness.isPreparing(pending.sessionId)
-            || agentTerminalLeaseState.blocksUserInput(pending.sessionId, targetSession.foregroundHandoffActive)) {
-            showError(t('terminal.feedback.pasteUnavailable'));
-          } else if (pending.targets.length) {
-            const current = getTerminalBroadcastTargets(pending.sessionId);
-            if (current.length !== pending.targets.length || current.some((id) => !pending.targets.includes(id))) {
-              showError(t('terminal.broadcast.targetsChanged'));
-            } else target.pasteUserText(pending.text, true);
-          } else target.pasteUserText(pending.text, false);
-        }}
       >
-        {Boolean(pendingPaste?.targets.length) && (
-          <Alert variant="warning" surface="soft" size="sm">
-            <RadioTowerIcon aria-hidden="true" />
-            <AlertDescription>
-              {t('terminal.broadcast.pasteTargets', { count: (pendingPaste?.targets.length ?? 0) + 1 })}
-            </AlertDescription>
-          </Alert>
-        )}
-        {pendingPaste && (
-          <TerminalPastePreview
-            text={pendingPaste.text}
-            target={pendingPaste.target}
-            broadcastTargets={pendingPaste.targets.length ? pendingPaste.targetLabels : undefined}
-            terminalRows={pendingPaste.terminalRows}
-            isAlternateBuffer={pendingPaste.isAlternateBuffer}
-          />
-        )}
-      </ConfirmationDialog>
+        <CompactAlertDialogContent className="max-w-md data-[size=default]:sm:max-w-md">
+          <CompactAlertDialogHeader className="items-start pb-2">
+            <AlertDialogMedia
+              className={cn(
+                "mt-0.5 mb-0 size-8 shrink-0 rounded-lg *:[svg:not([class*='size-'])]:size-4",
+                isBroadcastPaste
+                  ? 'bg-app-warning/10 text-app-warning ring-1 ring-inset ring-app-warning/20'
+                  : 'bg-muted text-foreground',
+              )}
+            >
+              {isBroadcastPaste
+                ? <RadioTowerIcon aria-hidden="true" />
+                : <TerminalIcon aria-hidden="true" />}
+            </AlertDialogMedia>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <CompactAlertDialogTitle>
+                {t(isBroadcastPaste ? 'terminal.broadcast.confirmPaste' : 'terminal.pasteWarning.title')}
+              </CompactAlertDialogTitle>
+              <CompactAlertDialogDescription className="block min-w-0 max-w-full text-xs leading-5 wrap-anywhere">
+                {t('terminal.pasteWarning.description', {
+                  lines: displayPaste ? displayPaste.text.split(/\r\n|\r|\n/).length : 0,
+                  characters: displayPaste?.text.length ?? 0,
+                })}
+              </CompactAlertDialogDescription>
+            </div>
+          </CompactAlertDialogHeader>
+
+          <CompactAlertDialogBody className="pt-1">
+            {displayPaste && (
+              <TerminalPastePreview
+                text={displayPaste.text}
+                target={displayPaste.target}
+                broadcastTargets={displayPaste.targets.length ? displayPaste.targetLabels : undefined}
+                terminalRows={displayPaste.terminalRows}
+                isAlternateBuffer={displayPaste.isAlternateBuffer}
+              />
+            )}
+          </CompactAlertDialogBody>
+
+          <CompactAlertDialogFooter>
+            <AlertDialogCancel size="sm">
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              variant={isBroadcastPaste ? 'warning' : 'default'}
+              onClick={() => {
+                const pending = pendingPaste;
+                setPendingPaste(null);
+                if (!pending) return;
+                const target = terminalRegistry.get(pending.sessionId);
+                const targetSession = useTerminalStore.getState().sessions.find((session) => session.sessionId === pending.sessionId);
+                if (!target || targetSession?.status !== 'connected'
+                  || targetSession.pendingConnection
+                  || targetSession.readOnly
+                  || terminalInputReadiness.isPreparing(pending.sessionId)
+                  || agentTerminalLeaseState.blocksUserInput(pending.sessionId, targetSession.foregroundHandoffActive)) {
+                  showError(t('terminal.feedback.pasteUnavailable'));
+                } else if (pending.targets.length) {
+                  const current = getTerminalBroadcastTargets(pending.sessionId);
+                  if (current.length !== pending.targets.length || current.some((id) => !pending.targets.includes(id))) {
+                    showError(t('terminal.broadcast.targetsChanged'));
+                  } else target.pasteUserText(pending.text, true);
+                } else target.pasteUserText(pending.text, false);
+              }}
+            >
+              {t('terminal.pasteWarning.confirm')}
+            </AlertDialogAction>
+          </CompactAlertDialogFooter>
+        </CompactAlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

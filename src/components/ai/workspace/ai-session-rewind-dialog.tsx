@@ -178,6 +178,7 @@ export function AiSessionRewindDialog({
                     <Alert
                       variant="destructiveSubtle"
                       surface="soft"
+                      size="sm"
                       data-testid="ai-rewind-side-effects-alert"
                     >
                       <TriangleAlertIcon aria-hidden="true" />

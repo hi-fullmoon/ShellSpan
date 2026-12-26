@@ -49,12 +49,12 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
   return (
     <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!next) onLater(); }}>
       <DialogContent
-        className="flex max-h-[min(85vh,480px)] w-[min(92vw,420px)] max-w-none flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(85vh,480px)] w-[min(92vw,448px)] max-w-none flex-col gap-0 overflow-hidden p-0"
         showCloseButton={false}
       >
-        <DialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-3">
-          <DialogTitle>{t('update.restartDialog.title')}</DialogTitle>
-          <DialogDescription>
+        <DialogHeader className="shrink-0 gap-1 px-4 pt-4 pb-2">
+          <DialogTitle className="text-sm leading-5">{t('update.restartDialog.title')}</DialogTitle>
+          <DialogDescription className="text-xs leading-5">
             {t('update.restartDialog.description', { version })}
           </DialogDescription>
         </DialogHeader>
@@ -62,9 +62,12 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
         {hasBody && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
-              <div className="flex flex-col gap-3 px-5 pb-3">
+              <div className="flex flex-col gap-2.5 px-4 pt-1 pb-1">
                 {clampedProgress !== null && (
-                  <Progress value={clampedProgress} className="gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5">
+                  <Progress
+                    value={clampedProgress}
+                    className="gap-1.5 rounded-lg border border-app-border/80 bg-app-surface-muted/45 px-3 py-2.5"
+                  >
                     <ProgressLabel className="text-xs font-normal text-muted-foreground tabular-nums">
                       {t('update.progress', { progress: clampedProgress })}
                     </ProgressLabel>
@@ -72,11 +75,21 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
                 )}
 
                 {warnings.length > 0 && (
-                  <Alert variant="destructiveSubtle" surface="soft" data-testid="update-restart-impact-alert">
-                    <TriangleAlertIcon aria-hidden="true" />
-                    <AlertTitle>{t('update.restartDialog.impactTitle')}</AlertTitle>
+                  <Alert
+                    variant="destructiveSubtle"
+                    surface="soft"
+                    size="sm"
+                    data-testid="update-restart-impact-alert"
+                    className="flex flex-col gap-1.5 px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-1">
+                      <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+                      <AlertTitle className="text-xs leading-4 font-medium text-foreground">
+                        {t('update.restartDialog.impactTitle')}
+                      </AlertTitle>
+                    </div>
                     <AlertDescription>
-                      <ul className="mt-1 flex flex-col gap-1.5 pl-4 text-xs leading-5 list-disc marker:text-muted-foreground/70">
+                      <ul className="flex flex-col gap-1 pl-4 text-xs leading-5 list-disc marker:text-muted-foreground/60">
                         {warnings.map((item) => (
                           <li key={item.key}>{item.text}</li>
                         ))}
@@ -89,7 +102,7 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
           </div>
         )}
 
-        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row justify-end gap-2 px-5 pt-3 pb-5">
+        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row justify-end gap-2 px-4 pt-3 pb-4">
           <Button variant="outline" size="sm" onClick={onLater}>
             {t('update.restartDialog.later')}
           </Button>

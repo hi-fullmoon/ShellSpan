@@ -28,7 +28,7 @@ describe('HostOverviewDialog', () => {
 
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveClass('flex', 'flex-col', 'gap-0', 'overflow-hidden');
-    expect(dialog.querySelector('[data-slot="dialog-header"]')).toHaveClass('border-b');
+    expect(dialog.querySelector('[data-slot="dialog-header"]')).not.toHaveClass('border-b');
     expect(dialog.querySelector('[data-slot="dialog-footer"]')).not.toHaveClass(
       'border-t',
       'bg-app-surface-muted/30',
