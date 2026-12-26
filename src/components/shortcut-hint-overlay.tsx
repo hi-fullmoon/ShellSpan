@@ -119,12 +119,12 @@ const CONTEXT_HUD_ACTIONS: Record<AppSection, readonly ShortcutAction[]> = {
 const AGENT_WORKSPACE_TERMINAL_ACTIONS = new Set<ShortcutAction>([
   'newTerminalTab',
   'switchTerminalTab',
-  'findTerminal',
   'nextTerminalTab',
   'previousTerminalTab',
 ]);
 
 const AGENT_WORKSPACE_VISIBLE_TERMINAL_ONLY_ACTIONS = new Set<ShortcutAction>([
+  'findTerminal',
   'terminalClearScreen',
   'terminalSendToAi',
 ]);

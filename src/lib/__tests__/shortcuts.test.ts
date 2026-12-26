@@ -46,6 +46,33 @@ describe('shortcuts', () => {
     expect(eventMatchesShortcut(metaB, 'mod+b')).toBe(true);
   });
 
+  it('keeps mod and ctrl distinct per platform so macOS Control shell keys are never hijacked', () => {
+    const ctrlK = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true });
+    const metaK = new KeyboardEvent('keydown', { key: 'k', metaKey: true });
+    const ctrlW = new KeyboardEvent('keydown', { key: 'w', ctrlKey: true });
+    const metaW = new KeyboardEvent('keydown', { key: 'w', metaKey: true });
+    const ctrlF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true });
+    const ctrlSlash = new KeyboardEvent('keydown', { key: '/', ctrlKey: true });
+
+    expect(eventMatchesShortcut(metaK, 'mod+k', 'macos')).toBe(true);
+    expect(eventMatchesShortcut(ctrlK, 'mod+k', 'macos')).toBe(false);
+    expect(eventMatchesShortcut(metaW, 'mod+w', 'macos')).toBe(true);
+    expect(eventMatchesShortcut(ctrlW, 'mod+w', 'macos')).toBe(false);
+    expect(eventMatchesShortcut(ctrlF, 'mod+f', 'macos')).toBe(false);
+    expect(eventMatchesShortcut(ctrlSlash, 'mod+/', 'macos')).toBe(false);
+    expect(eventMatchesShortcut(ctrlK, 'ctrl+k', 'macos')).toBe(true);
+    expect(eventMatchesShortcut(metaK, 'ctrl+k', 'macos')).toBe(false);
+
+    expect(eventMatchesShortcut(ctrlK, 'mod+k', 'windows')).toBe(true);
+    expect(eventMatchesShortcut(metaK, 'mod+k', 'windows')).toBe(false);
+    expect(eventMatchesShortcut(ctrlK, 'mod+k', 'linux')).toBe(true);
+    expect(eventMatchesShortcut(metaK, 'mod+k', 'linux')).toBe(false);
+
+    expect(shortcutFromKeyboardEvent(metaK, false, 'macos')).toBe('mod+k');
+    expect(shortcutFromKeyboardEvent(ctrlK, false, 'macos')).toBe('ctrl+k');
+    expect(shortcutFromKeyboardEvent(ctrlK, false, 'windows')).toBe('mod+k');
+  });
+
   it('records a literal Control chord when preserveCtrl is set', () => {
     expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true }), true)).toBe('ctrl+b');
     expect(shortcutFromKeyboardEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: true }), true)).toBe('mod+b');
@@ -96,12 +123,12 @@ describe('findShortcutConflict', () => {
   });
 
   it('flags a chord shared within the same section scope', () => {
-    expect(findShortcutConflict(bindings, 'closeTerminalTab', 'mod+k')).toBe('newTerminalTab');
+    expect(findShortcutConflict(bindings, 'closeTerminalTab', 'mod+t')).toBe('newTerminalTab');
   });
 
   it('allows the same chord in different section scopes', () => {
-    // newTerminalTab (terminal) and newSftpConnection (sftp) both use mod+k.
-    expect(findShortcutConflict(bindings, 'newSftpConnection', 'mod+k')).toBeNull();
+    // newTerminalTab (terminal) and newSftpConnection (sftp) both use mod+t.
+    expect(findShortcutConflict(bindings, 'newSftpConnection', 'mod+t')).toBeNull();
     // The terminal leader may reuse a chord bound in the sftp scope.
     expect(findShortcutConflict(bindings, 'newSftpConnection', 'ctrl+b')).toBeNull();
   });
@@ -118,7 +145,7 @@ describe('findShortcutConflict', () => {
 
   it('ignores the action being edited itself', () => {
     expect(findShortcutConflict(bindings, 'terminalFocusLeft', 'h')).toBeNull();
-    expect(findShortcutConflict(bindings, 'newTerminalTab', 'mod+k')).toBeNull();
+    expect(findShortcutConflict(bindings, 'newTerminalTab', 'mod+t')).toBeNull();
   });
 
   it('has zero conflicts across all default shortcuts', () => {

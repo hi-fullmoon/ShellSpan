@@ -186,7 +186,7 @@ async function verify() {
     document.addEventListener('shellspan:new-terminal-tab', observeNewTab);
     try {
       flushSync(() => useAgentWorkspaceStore.getState().setTerminalOpen(false));
-      flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true })));
+      flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', metaKey: true, bubbles: true, cancelable: true })));
       assert(newTabRequested && useAgentWorkspaceStore.getState().terminalOpen, 'New-terminal shortcut left the focus terminal panel hidden');
       flushSync(() => useAgentWorkspaceStore.getState().setTerminalOpen(false));
       flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: ']', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })));

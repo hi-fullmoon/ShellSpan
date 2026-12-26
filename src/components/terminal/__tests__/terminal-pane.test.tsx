@@ -720,7 +720,7 @@ describe('TerminalPane', () => {
 
     const find = new KeyboardEvent('keydown', {
       key: 'f',
-      metaKey: true,
+      ctrlKey: true,
       bubbles: true,
       cancelable: true,
     });
@@ -1370,6 +1370,34 @@ describe('TerminalPane', () => {
     expect(handler(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true }))).toBe(true);
     expect(handler(new KeyboardEvent('keydown', { key: 'h', ctrlKey: true }))).toBe(true);
     expect(handler(new KeyboardEvent('keydown', { key: 'h' }))).toBe(true);
+  });
+
+  it('forwards macOS shell Control keys to the pty while intercepting Cmd shortcuts', () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
+    try {
+      const terminal = makeMockTerminal();
+      render(<TerminalPane activeSession={makeSession()} />);
+      const handler = terminal.getCustomKeyEventHandlers()[0];
+
+      // Shell readline/editor Ctrl chords must reach the remote PTY on macOS.
+      expect(handler(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))).toBe(true);
+      expect(handler(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true }))).toBe(true);
+      expect(handler(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))).toBe(true);
+      expect(handler(new KeyboardEvent('keydown', { key: '/', ctrlKey: true }))).toBe(true);
+      expect(handler(new KeyboardEvent('keydown', { key: 't', ctrlKey: true }))).toBe(true);
+
+      // App Cmd chords are intercepted instead of writing into the PTY.
+      expect(handler(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))).toBe(false);
+      expect(handler(new KeyboardEvent('keydown', { key: 't', metaKey: true }))).toBe(false);
+      expect(handler(new KeyboardEvent('keydown', { key: 'w', metaKey: true }))).toBe(false);
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(navigator, 'platform', originalPlatform);
+      } else {
+        delete (navigator as { platform?: string }).platform;
+      }
+    }
   });
 
   it('opens search via the configurable find binding', () => {

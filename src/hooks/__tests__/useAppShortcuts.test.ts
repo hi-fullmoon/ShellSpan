@@ -36,7 +36,7 @@ describe('useAppShortcuts', () => {
     renderHook(() => useAppShortcuts());
 
     document.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'p', ctrlKey: true, shiftKey: true, bubbles: true,
+      key: 'k', ctrlKey: true, bubbles: true,
     }));
 
     expect(listener).toHaveBeenCalledOnce();
@@ -70,7 +70,7 @@ describe('useAppShortcuts', () => {
     document.addEventListener('shellspan:new-terminal-tab', listener);
     renderHook(() => useAppShortcuts());
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
 
     expect(listener).toHaveBeenCalledOnce();
     document.removeEventListener('shellspan:new-terminal-tab', listener);
@@ -95,7 +95,7 @@ describe('useAppShortcuts', () => {
     document.removeEventListener('shellspan:switch-terminal-tab', listener);
   });
 
-  it('scopes the same chord by section: mod+k toggles terminal vs sftp menus', () => {
+  it('scopes the same chord by section: mod+t toggles terminal vs sftp menus', () => {
     const terminalListener = vi.fn();
     const sftpListener = vi.fn();
     document.addEventListener('shellspan:new-terminal-tab', terminalListener);
@@ -103,12 +103,12 @@ describe('useAppShortcuts', () => {
     renderHook(() => useAppShortcuts());
 
     useAppStore.setState({ activeSection: 'sftp' });
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
     expect(sftpListener).toHaveBeenCalledOnce();
     expect(terminalListener).not.toHaveBeenCalled();
 
     useAppStore.setState({ activeSection: 'terminal' });
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
     expect(terminalListener).toHaveBeenCalledOnce();
     expect(sftpListener).toHaveBeenCalledOnce();
 
@@ -280,12 +280,29 @@ describe('useAppShortcuts', () => {
     renderHook(() => useAppShortcuts());
 
     try {
-      // Mod+F yields to file preview find instead of hijacking back to terminal.
+      // Mod+F yields on non-terminal companion tabs and when the right pane is hidden.
       const findEvent = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
       document.dispatchEvent(findEvent);
       expect(findEvent.defaultPrevented).toBe(false);
       expect(findTerminal).not.toHaveBeenCalled();
       expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('file');
+
+      useAgentWorkspaceStore.getState().activateCompanionTab('changes');
+      const findOnChanges = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+      document.dispatchEvent(findOnChanges);
+      expect(findOnChanges.defaultPrevented).toBe(false);
+      expect(findTerminal).not.toHaveBeenCalled();
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
+
+      useAgentWorkspaceStore.getState().setRightPaneOpen(false);
+      const findWhenHidden = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+      document.dispatchEvent(findWhenHidden);
+      expect(findWhenHidden.defaultPrevented).toBe(false);
+      expect(findTerminal).not.toHaveBeenCalled();
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
+
+      useAgentWorkspaceStore.getState().setRightPaneOpen(true);
+      useAgentWorkspaceStore.getState().activateCompanionTab('file:/repo/a.ts');
 
       // Terminal-only shortcuts are suppressed while a non-terminal companion tab is active.
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, shiftKey: true, bubbles: true }));
@@ -326,6 +343,56 @@ describe('useAppShortcuts', () => {
       document.removeEventListener('shellspan:clear-terminal-screen', clearScreen);
       document.removeEventListener('shellspan:send-terminal-to-ai', sendToAi);
       document.removeEventListener('shellspan:switch-terminal-tab', switchTerminal);
+    }
+  });
+
+  it('opens the command palette on Cmd+K in Agent Workspace without hijacking macOS Ctrl chords', () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
+    useAppStore.setState({ activeSection: 'terminal', showAgentWorkspace: true });
+    useAgentWorkspaceStore.setState({ enabled: true, hasOpened: true, terminalOpen: true, rightPaneTab: 'terminal' });
+
+    const paletteListener = vi.fn();
+    const newTabListener = vi.fn();
+    const closeTabListener = vi.fn();
+    const findListener = vi.fn();
+    document.addEventListener('shellspan:open-command-palette', paletteListener);
+    document.addEventListener('shellspan:new-terminal-tab', newTabListener);
+    document.addEventListener('shellspan:close-terminal-tab', closeTabListener);
+    document.addEventListener('shellspan:find-terminal', findListener);
+    renderHook(() => useAppShortcuts());
+
+    try {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
+      expect(paletteListener).toHaveBeenCalledOnce();
+      expect(newTabListener).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', metaKey: true, bubbles: true, cancelable: true }));
+      expect(newTabListener).toHaveBeenCalledOnce();
+
+      // Literal Control chords must pass through on macOS (e.g. shell Ctrl+K / Ctrl+W / Ctrl+F).
+      const ctrlK = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+      const ctrlW = new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+      const ctrlF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+      document.dispatchEvent(ctrlK);
+      document.dispatchEvent(ctrlW);
+      document.dispatchEvent(ctrlF);
+      expect(ctrlK.defaultPrevented).toBe(false);
+      expect(ctrlW.defaultPrevented).toBe(false);
+      expect(ctrlF.defaultPrevented).toBe(false);
+      expect(paletteListener).toHaveBeenCalledOnce();
+      expect(closeTabListener).not.toHaveBeenCalled();
+      expect(findListener).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('shellspan:open-command-palette', paletteListener);
+      document.removeEventListener('shellspan:new-terminal-tab', newTabListener);
+      document.removeEventListener('shellspan:close-terminal-tab', closeTabListener);
+      document.removeEventListener('shellspan:find-terminal', findListener);
+      if (originalPlatform) {
+        Object.defineProperty(navigator, 'platform', originalPlatform);
+      } else {
+        delete (navigator as { platform?: string }).platform;
+      }
     }
   });
 });

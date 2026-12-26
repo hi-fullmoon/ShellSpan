@@ -39,7 +39,7 @@ export function useAppShortcuts(): void {
       const activeSection = useAppStore.getState().activeSection;
 
       // Scope eligibility is part of matching, not a post-check: two scoped
-      // actions may share one chord (e.g. mod+k in terminal and sftp), and
+      // actions may share one chord (e.g. mod+t in terminal and sftp), and
       // only the one whose scope is active may win.
       const action = (Object.keys(effectiveShortcuts) as ShortcutAction[]).find(
         (candidate) => {
@@ -61,7 +61,7 @@ export function useAppShortcuts(): void {
       }
 
       const agentWorkspace = useAgentWorkspaceStore.getState();
-      if (action === 'findTerminal' && agentWorkspace.enabled && agentWorkspace.terminalOpen && agentWorkspace.rightPaneTab === 'file') {
+      if (action === 'findTerminal' && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
         return;
       }
 
@@ -188,9 +188,6 @@ export function useAppShortcuts(): void {
           document.dispatchEvent(new Event('shellspan:switch-terminal-tab'));
           break;
         case 'findTerminal':
-          if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
-            agentWorkspace.setTerminalOpen(true);
-          }
           document.dispatchEvent(new Event('shellspan:find-terminal'));
           break;
         case 'terminalClearScreen':

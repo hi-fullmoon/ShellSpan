@@ -26,9 +26,12 @@ import { DEFAULT_TERMINAL_FONT_SIZE, normalizeTerminalFontName, normalizeTermina
 
 const logger = createLogger('appStore');
 
+const CURRENT_SHORTCUTS_VERSION = 2;
+
 // These actions were added to an existing persisted shortcut map. An older
 // customization takes precedence when a newly introduced default overlaps it.
 const SHORTCUT_MIGRATION_ACTIONS: readonly ShortcutAction[] = [
+  'openCommandPalette', 'newTerminalTab', 'newSftpConnection',
   'findSftp', 'closeSftpTab', 'switchSftpTab', 'nextSftpTab', 'previousSftpTab',
   'terminalZoomPane', 'terminalEqualizePanes', 'terminalSwapPane',
   'terminalPreviousCommand', 'terminalNextCommand',
@@ -45,11 +48,11 @@ export const DEFAULT_SHORTCUTS: ShortcutBindings = {
   openSftp: 'mod+3',
   openSettings: 'mod+,',
   openShortcuts: 'mod+/',
-  openCommandPalette: 'mod+shift+p',
+  openCommandPalette: 'mod+k',
   toggleAiPanel: 'mod+shift+a',
   toggleAgentWorkspace: 'mod+shift+f',
   toggleAgentWorkspaceSidebar: 'mod+shift+b',
-  newTerminalTab: 'mod+k',
+  newTerminalTab: 'mod+t',
   closeTerminalTab: 'mod+w',
   switchTerminalTab: 'mod+shift+o',
   nextTerminalTab: 'mod+shift+]',
@@ -57,7 +60,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBindings = {
   findTerminal: 'mod+f',
   terminalClearScreen: 'mod+shift+k',
   terminalSendToAi: 'mod+shift+l',
-  newSftpConnection: 'mod+k',
+  newSftpConnection: 'mod+t',
   findSftp: 'mod+f',
   closeSftpTab: 'mod+w',
   switchSftpTab: 'mod+shift+o',
@@ -143,6 +146,7 @@ interface AppPreferences extends PetdexMessagePreferences {
   terminalSideTabCollapsed: boolean;
   sftpHideSingleTabBar: boolean;
   shortcutHoldHints: boolean;
+  shortcutsVersion: number;
   shortcuts: ShortcutBindings;
 }
 
@@ -330,6 +334,7 @@ function getDefaultPreferences(): AppPreferences {
     terminalSideTabCollapsed: false,
     sftpHideSingleTabBar: false,
     shortcutHoldHints: true,
+    shortcutsVersion: CURRENT_SHORTCUTS_VERSION,
     shortcuts: DEFAULT_SHORTCUTS,
   };
 }
@@ -341,7 +346,10 @@ const LEGACY_SHORTCUT_ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   toggleAgentWorkspaceSidebar: 'toggleFocusSidebar',
 };
 
-export function mergeShortcutBindings(value: unknown): ShortcutBindings {
+export function mergeShortcutBindings(
+  value: unknown,
+  storedVersion = 1,
+): ShortcutBindings {
   const stored = value && typeof value === 'object'
     ? value as Record<string, unknown>
     : {};
@@ -358,10 +366,37 @@ export function mergeShortcutBindings(value: unknown): ShortcutBindings {
       },
     ),
   ) as ShortcutBindings;
+
+  if (storedVersion < CURRENT_SHORTCUTS_VERSION) {
+    const isLegacyPalette = stored.openCommandPalette === undefined || stored.openCommandPalette === 'mod+shift+p';
+    const isLegacyTerminalNew = stored.newTerminalTab === undefined || stored.newTerminalTab === 'mod+k';
+    const isLegacySftpNew = stored.newSftpConnection === undefined || stored.newSftpConnection === 'mod+k';
+    const hasLegacyTrio = stored.openCommandPalette === 'mod+shift+p'
+      || stored.newTerminalTab === 'mod+k'
+      || stored.newSftpConnection === 'mod+k';
+    if (hasLegacyTrio && isLegacyPalette && isLegacyTerminalNew && isLegacySftpNew) {
+      const candidate: ShortcutBindings = {
+        ...merged,
+        openCommandPalette: DEFAULT_SHORTCUTS.openCommandPalette,
+        newTerminalTab: DEFAULT_SHORTCUTS.newTerminalTab,
+        newSftpConnection: DEFAULT_SHORTCUTS.newSftpConnection,
+      };
+      const canUpgrade = !findShortcutConflict(candidate, 'openCommandPalette', candidate.openCommandPalette)
+        && !findShortcutConflict(candidate, 'newTerminalTab', candidate.newTerminalTab)
+        && !findShortcutConflict(candidate, 'newSftpConnection', candidate.newSftpConnection);
+      if (canUpgrade) {
+        merged.openCommandPalette = candidate.openCommandPalette;
+        merged.newTerminalTab = candidate.newTerminalTab;
+        merged.newSftpConnection = candidate.newSftpConnection;
+      }
+    }
+  }
+
   for (const action of SHORTCUT_MIGRATION_ACTIONS) {
     const legacyKey = LEGACY_SHORTCUT_ACTION_KEYS[action];
-    const hasStored = stored[action] !== undefined || (legacyKey !== undefined && stored[legacyKey] !== undefined);
-    if (!hasStored && findShortcutConflict(merged, action, merged[action])) {
+    const raw = stored[action] !== undefined ? stored[action] : (legacyKey ? stored[legacyKey] : undefined);
+    const hasValidStored = typeof raw === 'string' && raw.length > 0;
+    if (!hasValidStored && findShortcutConflict(merged, action, merged[action])) {
       merged[action] = '';
     }
   }
@@ -488,7 +523,11 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
     terminalSideTabCollapsed: prefs.terminalSideTabCollapsed === true,
     sftpHideSingleTabBar: (prefs.sftpHideSingleTabBar as boolean) ?? defaults.sftpHideSingleTabBar,
     shortcutHoldHints: typeof prefs.shortcutHoldHints === 'boolean' ? prefs.shortcutHoldHints : defaults.shortcutHoldHints,
-    shortcuts: mergeShortcutBindings(prefs.shortcuts),
+    shortcutsVersion: CURRENT_SHORTCUTS_VERSION,
+    shortcuts: mergeShortcutBindings(
+      prefs.shortcuts,
+      typeof prefs.shortcutsVersion === 'number' ? prefs.shortcutsVersion : 1,
+    ),
   };
 }
 
@@ -816,6 +855,7 @@ useAppStore.subscribe(
     terminalSideTabCollapsed: state.terminalSideTabCollapsed,
     sftpHideSingleTabBar: state.sftpHideSingleTabBar,
     shortcutHoldHints: state.shortcutHoldHints,
+    shortcutsVersion: state.shortcutsVersion,
     shortcuts: state.shortcuts,
   }),
   (currentPrefs) => {

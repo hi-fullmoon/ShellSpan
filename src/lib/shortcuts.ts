@@ -1,4 +1,4 @@
-import type { Platform } from '@/lib/platform';
+import { getPlatform, type Platform } from '@/lib/platform';
 import type { ShortcutAction, ShortcutBindings } from '@/types';
 
 const MODIFIER_KEYS = new Set(['Control', 'Meta', 'Alt', 'Shift']);
@@ -119,16 +119,21 @@ export function findShortcutConflict(
   return null;
 }
 
-export function shortcutFromKeyboardEvent(event: KeyboardEvent, preserveCtrl = false): string | null {
+export function shortcutFromKeyboardEvent(
+  event: KeyboardEvent,
+  preserveCtrl = false,
+  platform: Platform = getPlatform(),
+): string | null {
   if (!event.key || MODIFIER_KEYS.has(event.key)) return null;
 
   const key = shortcutKey(event.key, event.shiftKey);
   const parts: string[] = [];
-  // 'mod' folds Cmd (macOS) and Ctrl (elsewhere) into one portable token.
-  // Callers that need a literal Control binding (e.g. the terminal leader,
-  // which must stay off the Cmd namespace) pass preserveCtrl.
+  // 'mod' folds Cmd (macOS) and Ctrl (Windows/Linux) into one portable token.
+  // On macOS, a literal Control press (without Cmd) stays in the 'ctrl'
+  // namespace so recorded bindings match what actually triggers, and callers
+  // needing literal Control on any platform (e.g. terminalLeader) pass preserveCtrl.
   if (event.metaKey || event.ctrlKey) {
-    parts.push(preserveCtrl && !event.metaKey ? 'ctrl' : 'mod');
+    parts.push((preserveCtrl || platform === 'macos') && !event.metaKey ? 'ctrl' : 'mod');
   }
   if (event.altKey) parts.push('alt');
   if (event.shiftKey) parts.push('shift');
@@ -146,17 +151,27 @@ export function shortcutFromBareKeyEvent(event: KeyboardEvent): string | null {
   return event.key === ' ' ? 'space' : event.key.toLowerCase();
 }
 
-export function eventMatchesShortcut(event: KeyboardEvent, shortcut?: string): boolean {
+export function eventMatchesShortcut(
+  event: KeyboardEvent,
+  shortcut?: string,
+  platform: Platform = getPlatform(),
+): boolean {
   if (!shortcut || !event.key) return false;
   const parts = shortcut.split('+');
   const key = shortcutKey(parts[parts.length - 1], parts.includes('shift'));
   const eventKey = shortcutKey(event.key, event.shiftKey);
 
-  // 'ctrl' requires literally Control (no Cmd); 'mod' accepts either.
+  // 'ctrl' always requires literal Control (never Cmd).
+  // 'mod' maps to Cmd on macOS and Ctrl on Windows/Linux so macOS Control
+  // chords (e.g. Ctrl+W / Ctrl+K / Ctrl+F in a shell) are never hijacked.
   const modifierMatch = parts.includes('ctrl')
     ? event.ctrlKey && !event.metaKey
     : parts.includes('mod')
-      ? event.metaKey || event.ctrlKey
+      ? platform === 'macos'
+        ? event.metaKey && !event.ctrlKey
+        : platform === 'windows' || platform === 'linux'
+          ? event.ctrlKey && !event.metaKey
+          : event.metaKey || event.ctrlKey
       : !event.metaKey && !event.ctrlKey;
 
   return (

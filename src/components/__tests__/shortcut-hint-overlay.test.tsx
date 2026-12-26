@@ -113,7 +113,7 @@ describe('ShortcutHintOverlay', () => {
     expect(holdHud?.className).toContain('py-1.5');
     expect(holdHud?.querySelector('[data-slot="kbd"]')?.className).toContain('h-[18px]');
     expect(holdHud?.querySelector('[data-slot="kbd"]')?.className).toContain('rounded-[4px]');
-    expect(commandPaletteItem?.textContent).toContain('⇧P');
+    expect(commandPaletteItem?.querySelector('[data-slot="kbd"]')?.textContent).toBe('K');
     expect(commandPaletteItem?.className).toContain('gap-1.5');
     expect(commandPaletteItem?.parentElement?.className).toContain('min-w-0');
     expect(commandPaletteItem?.parentElement?.className).toContain('gap-3');
@@ -375,6 +375,8 @@ describe('ShortcutHintOverlay', () => {
   it('gates Focus Mode terminal actions by right-pane open state and terminal tab visibility', () => {
     expect(isActionAvailableInContext('closeTerminalTab', 'terminal', true, true, false, true)).toBe(true);
     expect(isActionAvailableInContext('closeTerminalTab', 'terminal', true, true, false, false)).toBe(false);
+    expect(isActionAvailableInContext('findTerminal', 'terminal', true, true, true, true)).toBe(true);
+    expect(isActionAvailableInContext('findTerminal', 'terminal', true, true, false, true)).toBe(false);
     expect(isActionAvailableInContext('terminalClearScreen', 'terminal', true, true, true, true)).toBe(true);
     expect(isActionAvailableInContext('terminalClearScreen', 'terminal', true, true, false, true)).toBe(false);
     expect(isActionAvailableInContext('terminalSendToAi', 'terminal', true, true, true, true)).toBe(true);

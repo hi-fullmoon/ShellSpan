@@ -818,12 +818,12 @@ describe('SettingsPanel', () => {
     render(<SettingsPanel />);
     await waitFor(() => {});
 
-    // mod+k is taken by terminal's newTerminalTab; sftp scope may reuse it.
+    // mod+t is taken by terminal's newTerminalTab; sftp scope may reuse it.
     const captureArea = await openRecorder('settings.shortcuts.newSftpConnection');
-    fireEvent.keyDown(captureArea, { key: 'k', metaKey: true });
+    fireEvent.keyDown(captureArea, { key: 't', metaKey: true });
 
     expect(screen.queryByText('settings.shortcuts.conflict')).not.toBeInTheDocument();
-    expect(useAppStore.getState().shortcuts.newSftpConnection).toBe('mod+k');
+    expect(useAppStore.getState().shortcuts.newSftpConnection).toBe('mod+t');
   });
 
   it('scrolls to the pending terminal title template target when opened', async () => {

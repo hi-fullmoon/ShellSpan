@@ -287,6 +287,40 @@ describe('appStore', () => {
     });
   });
 
+  it('migrates the legacy v1 Mod+K / Mod+Shift+P defaults without conflicts and preserves v2 choices', () => {
+    const legacyDefaults = {
+      openCommandPalette: 'mod+shift+p',
+      newTerminalTab: 'mod+k',
+      newSftpConnection: 'mod+k',
+    };
+    expect(mergeShortcutBindings(legacyDefaults, 1)).toEqual(DEFAULT_SHORTCUTS);
+
+    expect(mergeShortcutBindings(legacyDefaults, 2)).toEqual({
+      ...DEFAULT_SHORTCUTS,
+      ...legacyDefaults,
+    });
+
+    // If the user already bound mod+t elsewhere in v1, do not create a conflict.
+    const occupied = mergeShortcutBindings({
+      ...legacyDefaults,
+      openWorkbench: 'mod+t',
+    }, 1);
+    expect(occupied.openWorkbench).toBe('mod+t');
+    expect(occupied.openCommandPalette).toBe('mod+shift+p');
+    expect(occupied.newTerminalTab).toBe('mod+k');
+    expect(occupied.newSftpConnection).toBe('mod+k');
+
+    // If an omitted action's new default collides with a stored binding, clear the omitted action.
+    const partialCustom = mergeShortcutBindings({
+      newTerminalTab: 'mod+k',
+      newSftpConnection: 'mod+n',
+    }, 1);
+    expect(partialCustom.newTerminalTab).toBe('mod+k');
+    expect(partialCustom.newSftpConnection).toBe('mod+n');
+    expect(partialCustom.openCommandPalette).toBe('');
+    expect(mergeShortcutBindings(partialCustom, 2)).toEqual(partialCustom);
+  });
+
   it('updates terminal preferences', () => {
     useAppStore.getState().setTerminalFontSize(16);
     useAppStore.getState().setTerminalFontFamily('consolas');
