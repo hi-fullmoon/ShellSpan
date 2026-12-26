@@ -415,7 +415,7 @@ const remainingEventFamilyFixture: readonly AgentSessionEvent[] = [
     type: 'compaction/start',
     turnId: 'turn-1',
     stepId: 'step-1',
-    data: { reason: 'fixture coverage' },
+    data: { reason: 'fixture coverage', compactionId: 'cmp-fixture-1' },
   }),
   sessionEvent(2, {
     type: 'compaction/end',
@@ -425,6 +425,7 @@ const remainingEventFamilyFixture: readonly AgentSessionEvent[] = [
       surfaceGeneration: 2,
       replacedThroughSeq: 12,
       status: 'completed',
+      compactionId: 'cmp-fixture-1',
     },
   }),
   sessionEvent(3, {

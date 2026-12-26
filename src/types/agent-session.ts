@@ -273,7 +273,6 @@ export interface AgentSessionTarget {
   readonly sourceRoot?: string;
   readonly remoteSandboxRequired?: boolean;
   readonly localSandboxRequired?: LocalSandboxKind;
-  readonly windowsSandboxRequired?: boolean;
 }
 
 export interface AgentCapabilityScope {
@@ -707,7 +706,16 @@ export type AgentSessionEvent =
       sha256?: string;
       sensitivity?: 'internal' | 'sensitiveRedacted';
     }>
-  | AgentSessionEventWithData<'compaction/start', { reason: string; compactionId?: string }>
+  | AgentSessionEventWithData<'context/micro_compacted', {
+      cutoffSeq: number;
+      savedBytes: number;
+      replacements: readonly {
+        targetSeq: number;
+        callId: string;
+        content: string;
+      }[];
+    }>
+  | AgentSessionEventWithData<'compaction/start', { reason: string; compactionId: string }>
   | AgentSessionEventWithData<'step/preparation_abandoned', {
       reason: string;
       inputMessageIds: readonly string[];
@@ -721,7 +729,7 @@ export type AgentSessionEvent =
       surfaceGeneration: number;
       replacedThroughSeq: number;
       status: 'completed' | 'failed' | 'cancelled';
-      compactionId?: string;
+      compactionId: string;
       durationMs?: number;
       reason?: string;
       postCompactionContext?: AgentPostCompactionContext;
@@ -1230,13 +1238,6 @@ export type KillProcessResultState =
   | 'timedOut'
   | 'failed';
 
-export type LegacyKillProcessResultState =
-  | 'Running'
-  | 'Exited'
-  | 'Cancelled'
-  | 'TimedOut'
-  | 'Failed';
-
 export interface KillProcessResultData {
   readonly state: KillProcessResultState;
   readonly terminationConfirmed?: boolean;
@@ -1251,14 +1252,9 @@ const KILL_PROCESS_STATE_MAP: ReadonlyMap<string, KillProcessResultState> = new 
   ['cancelled', 'cancelled'],
   ['timedOut', 'timedOut'],
   ['failed', 'failed'],
-  ['Running', 'running'],
-  ['Exited', 'exited'],
-  ['Cancelled', 'cancelled'],
-  ['TimedOut', 'timedOut'],
-  ['Failed', 'failed'],
 ]);
 
-/** Normalize canonical lowerCamelCase and legacy PascalCase `kill_process` states. */
+/** Validate canonical lowerCamelCase `kill_process` states. */
 export function normalizeKillProcessResultState(
   state: string,
 ): KillProcessResultState | undefined {

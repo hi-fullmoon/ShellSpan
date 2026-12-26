@@ -564,7 +564,7 @@ const compactionEvents = [
   ...compactionBaseEvents.slice(0, compactionTerminalIndex),
   {
     type: 'compaction/start' as const,
-    data: { reason: 'fixture context pressure' },
+    data: { reason: 'fixture context pressure', compactionId: 'cmp-baseline-1' },
   },
   {
     type: 'compaction/summary' as const,
@@ -572,7 +572,7 @@ const compactionEvents = [
   },
   {
     type: 'compaction/end' as const,
-    data: { surfaceGeneration: 1, replacedThroughSeq: 6, status: 'completed' as const },
+    data: { surfaceGeneration: 1, replacedThroughSeq: 6, status: 'completed' as const, compactionId: 'cmp-baseline-1' },
   },
   ...compactionBaseEvents.slice(compactionTerminalIndex),
 ].map((event, seq) => ({
