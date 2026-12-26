@@ -428,8 +428,7 @@ function pendingApproval(nodes: readonly AiConversationNode[]): AiPendingApprova
   if (boundDirect && tool?.target?.kind === 'local'
     && (args.sandboxExecutor === 'nonoMacAcceptance'
       || (args.sandboxExecutor === 'windowsAppContainer'
-        && (tool.target.localSandboxRequired === 'windowsAppContainer'
-          || tool.target.windowsSandboxRequired === true)))) {
+        && tool.target.localSandboxRequired === 'windowsAppContainer'))) {
     commandSandbox = 'local';
   } else if (boundDirect && args.sandboxExecutor === 'bubblewrapV1' && tool?.target?.kind === 'remote') {
     commandSandbox = 'remote';
@@ -1158,7 +1157,7 @@ export function createAgentSessionAdapter(
       const original = entries.get(sessionId);
       if (defersSettings(view)) {
         const target = view.snapshot.value.header.target;
-        if ((target?.localSandboxRequired === 'windowsAppContainer' || target?.windowsSandboxRequired === true) && surface !== 'direct') {
+        if (target?.localSandboxRequired === 'windowsAppContainer' && surface !== 'direct') {
           throw new Error('WINDOWS_SANDBOX_DIRECT_REQUIRED');
         }
         recordDeferredSetting(sessionId, { executionSurface: surface });

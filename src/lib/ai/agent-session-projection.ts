@@ -1062,14 +1062,14 @@ function createActivityProjection() {
         artifacts.push(event.data);
         break;
       case 'compaction/start':
-        if (event.data.compactionId) liveCompactions.set(event.data.compactionId, event.turnId);
+        liveCompactions.set(event.data.compactionId, event.turnId);
         break;
       case 'compaction/summary':
         compactionCount += 1;
         surfaceGeneration = Math.max(surfaceGeneration, event.data.surfaceGeneration);
         break;
       case 'compaction/end':
-        if (event.data.compactionId) liveCompactions.delete(event.data.compactionId);
+        liveCompactions.delete(event.data.compactionId);
         if (event.data.status === 'completed') {
           surfaceGeneration = Math.max(surfaceGeneration, event.data.surfaceGeneration);
         }

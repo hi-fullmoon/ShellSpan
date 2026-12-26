@@ -9,22 +9,16 @@ export type SessionOwnershipCandidate = Pick<AiSessionSummary, 'id' | 'parentSes
 };
 
 export const AGENT_WORKSPACE_PROJECT_SESSION_PREFIX = 'agent-workspace-project-';
-export const LEGACY_FOCUS_PROJECT_SESSION_PREFIX = 'focus-project-';
-export const LEGACY_WORKBENCH_AGENT_SESSION_PREFIX = 'workbench-agent-';
 export const WORKBENCH_ASK_SESSION_PREFIX = 'ask-workbench-';
 export const AGENT_WORKSPACE_TERMINAL_SESSION_PREFIX = 'agent-workspace-agent-';
-export const LEGACY_FOCUS_TERMINAL_SESSION_PREFIX = 'focus-agent-';
 export const TERMINAL_AGENT_SESSION_PREFIX = 'agent-';
 
 export function isAgentWorkspaceProjectSessionId(sessionId: string): boolean {
-  return sessionId.startsWith(AGENT_WORKSPACE_PROJECT_SESSION_PREFIX)
-    || sessionId.startsWith(LEGACY_FOCUS_PROJECT_SESSION_PREFIX)
-    || sessionId.startsWith(LEGACY_WORKBENCH_AGENT_SESSION_PREFIX);
+  return sessionId.startsWith(AGENT_WORKSPACE_PROJECT_SESSION_PREFIX);
 }
 
 export function isAgentWorkspaceTerminalSessionId(sessionId: string): boolean {
-  return sessionId.startsWith(AGENT_WORKSPACE_TERMINAL_SESSION_PREFIX)
-    || sessionId.startsWith(LEGACY_FOCUS_TERMINAL_SESSION_PREFIX);
+  return sessionId.startsWith(AGENT_WORKSPACE_TERMINAL_SESSION_PREFIX);
 }
 
 export function isWorkbenchAskSessionId(sessionId: string): boolean {
@@ -79,7 +73,7 @@ function resolveKnownIdAgentWorkspaceLane(sessionId: string): AgentWorkspaceSess
  * Single source of truth for which top-level AI surface owns a session.
  * Disjoint partition:
  * - Workbench drawer: `ask-workbench-*`
- * - Agent Workspace: `agent-workspace-project-*`, `agent-workspace-agent-*`, legacy `focus-project-*`, `focus-agent-*`, `workbench-agent-*`
+ * - Agent Workspace: `agent-workspace-project-*`, `agent-workspace-agent-*`
  * - Terminal drawer: `agent-*` (default fallback for terminal-scoped sessions)
  */
 export function resolveSessionOwner(

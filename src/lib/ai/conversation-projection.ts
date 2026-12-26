@@ -750,9 +750,6 @@ function createChatProjection() {
         break;
       case 'compaction/start': {
         const id = event.data.compactionId;
-        // Legacy start/end events were committed together after generation and
-        // cannot establish a real live state or elapsed duration.
-        if (!id) break;
         ensureTurn({ ...event, stepId: undefined });
         const node: AiCompactionNode = {
           kind: 'compaction', key: `compaction:${id}`, compactionId: id,
@@ -767,7 +764,6 @@ function createChatProjection() {
       }
       case 'compaction/end': {
         const id = event.data.compactionId;
-        if (!id) break;
         ensureTurn({ ...event, stepId: undefined });
         const previous = compactions.get(id);
         const post = event.data.status === 'completed' ? event.data.postCompactionContext : undefined;

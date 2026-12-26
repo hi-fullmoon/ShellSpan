@@ -775,7 +775,7 @@ describe('AI chat projection', () => {
       {
         version: 5, sessionId: last.sessionId, seq: last.seq + 1,
         timeUnixMs: last.timeUnixMs + 100, type: 'compaction/start',
-        data: { reason: 'fixture pressure' },
+        data: { reason: 'fixture pressure', compactionId: 'cmp-fixture-1' },
       },
       {
         version: 5, sessionId: last.sessionId, seq: last.seq + 2,
@@ -785,7 +785,7 @@ describe('AI chat projection', () => {
       {
         version: 5, sessionId: last.sessionId, seq: last.seq + 3,
         timeUnixMs: last.timeUnixMs + 300, type: 'compaction/end',
-        data: { surfaceGeneration: 1, replacedThroughSeq: 6, status: 'completed' },
+        data: { surfaceGeneration: 1, replacedThroughSeq: 6, status: 'completed', compactionId: 'cmp-fixture-1' },
       },
     ] as readonly AgentSessionEvent[];
     const before = projectAgentChatNodes(events).find((node) => node.kind === 'turnTail');

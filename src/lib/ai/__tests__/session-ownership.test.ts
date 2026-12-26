@@ -9,36 +9,28 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
   it('assigns each session prefix to exactly one AI surface', () => {
     expect(resolveSessionOwner('ask-workbench-1')).toBe('workbench');
     expect(resolveSessionOwner('agent-workspace-project-1')).toBe('agentWorkspace');
-    expect(resolveSessionOwner('focus-project-1')).toBe('agentWorkspace');
-    expect(resolveSessionOwner('workbench-agent-1')).toBe('agentWorkspace');
     expect(resolveSessionOwner('agent-workspace-agent-term-1')).toBe('agentWorkspace');
-    expect(resolveSessionOwner('focus-agent-term-1')).toBe('agentWorkspace');
     expect(resolveSessionOwner('agent-term-1')).toBe('terminal');
 
     expect(resolveAgentWorkspaceSessionLane('ask-workbench-1')).toBeNull();
     expect(resolveAgentWorkspaceSessionLane('agent-workspace-project-1')).toBe('project');
-    expect(resolveAgentWorkspaceSessionLane('focus-project-1')).toBe('project');
-    expect(resolveAgentWorkspaceSessionLane('workbench-agent-1')).toBe('project');
     expect(resolveAgentWorkspaceSessionLane('agent-workspace-agent-term-1')).toBe('terminal');
-    expect(resolveAgentWorkspaceSessionLane('focus-agent-term-1')).toBe('terminal');
     expect(resolveAgentWorkspaceSessionLane('agent-term-1')).toBeNull();
   });
 
-  it('keeps Workbench Ask, Focus Project, Terminal Copilot, and Focus Terminal strictly disjoint', () => {
+  it('keeps Workbench Ask, Agent Workspace Project, Terminal Copilot, and Agent Workspace Terminal strictly disjoint', () => {
     const ask = { id: 'ask-workbench-1' };
     const focusProject = { id: 'agent-workspace-project-1', workspaceRoot: '/repo/a' };
-    const legacyWorkbenchAgent = { id: 'workbench-agent-1', workspaceRoot: '/repo/b' };
     const focusTerminal = { id: 'agent-workspace-agent-s1-1' };
     const terminal = { id: 'agent-s1-1' };
 
     // Workbench Ask drawer (scope='workbench', agentWorkspaceMode=false)
     expect(belongsToWorkspaceSurface(ask, 'workbench', false)).toBe(true);
     expect(belongsToWorkspaceSurface(focusProject, 'workbench', false)).toBe(false);
-    expect(belongsToWorkspaceSurface(legacyWorkbenchAgent, 'workbench', false)).toBe(false);
     expect(belongsToWorkspaceSurface(focusTerminal, 'workbench', false)).toBe(false);
     expect(belongsToWorkspaceSurface(terminal, 'workbench', false)).toBe(false);
 
-    // Unprefixed legacy/orchestrated session-* IDs must route by targetId without leaking into Workbench Ask
+    // Unprefixed orchestrated session-* IDs must route by targetId without leaking into Workbench Ask
     const unprefixedWorkbench = { id: 'session-wb-1', targetId: 'workbench-ai' };
     const unprefixedRemote = { id: 'session-remote-1', targetId: 'profile-prod-1' };
     expect(resolveSessionOwner(unprefixedWorkbench)).toBe('workbench');
@@ -48,10 +40,9 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
     expect(belongsToWorkspaceSurface(unprefixedRemote, 'workbench', false)).toBe(false);
     expect(belongsToWorkspaceSurface(unprefixedRemote, 'terminal', false)).toBe(true);
 
-    // Focus Project lane (scope='workbench', agentWorkspaceMode=true)
+    // Agent Workspace Project lane (scope='workbench', agentWorkspaceMode=true)
     expect(belongsToWorkspaceSurface(ask, 'workbench', true)).toBe(false);
     expect(belongsToWorkspaceSurface(focusProject, 'workbench', true)).toBe(true);
-    expect(belongsToWorkspaceSurface(legacyWorkbenchAgent, 'workbench', true)).toBe(true);
     expect(belongsToWorkspaceSurface(focusTerminal, 'workbench', true)).toBe(false);
 
     // Terminal Copilot drawer (scope='terminal', agentWorkspaceMode=false)
@@ -60,7 +51,7 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
     expect(belongsToWorkspaceSurface(focusProject, 'terminal', false)).toBe(false);
     expect(belongsToWorkspaceSurface(ask, 'terminal', false)).toBe(false);
 
-    // Focus Terminal lane (scope='terminal', agentWorkspaceMode=true)
+    // Agent Workspace Terminal lane (scope='terminal', agentWorkspaceMode=true)
     expect(belongsToWorkspaceSurface(terminal, 'terminal', true)).toBe(false);
     expect(belongsToWorkspaceSurface(focusTerminal, 'terminal', true)).toBe(true);
     expect(belongsToWorkspaceSurface(focusProject, 'terminal', true)).toBe(false);
@@ -78,7 +69,7 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
     expect(belongsToWorkspaceSurface(grandChild, 'workbench', false, [rootProject, child, grandChild])).toBe(false);
 
     // Missing archived parent still routes by known parent prefix.
-    const orphanProjectChild = { id: 'sub-orphan', parentSessionId: 'workbench-agent-archived' };
+    const orphanProjectChild = { id: 'sub-orphan', parentSessionId: 'agent-workspace-project-archived' };
     expect(resolveSessionOwner(orphanProjectChild)).toBe('agentWorkspace');
     expect(resolveAgentWorkspaceSessionLane(orphanProjectChild)).toBe('project');
     expect(belongsToWorkspaceSurface(orphanProjectChild, 'workbench', true)).toBe(true);
