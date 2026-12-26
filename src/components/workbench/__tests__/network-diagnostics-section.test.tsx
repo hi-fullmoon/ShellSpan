@@ -208,6 +208,7 @@ describe('NetworkDiagnosticsSection', () => {
     fireEvent.change(targetInput, { target: { value: '   ' } });
     fireEvent.click(runButton);
     expect(await screen.findByText('settings.network.probe.emptyTarget')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveAttribute('data-variant', 'destructiveSubtle');
     expect(ipcMocks.runProbe).not.toHaveBeenCalled();
 
     // Invalid port validation
@@ -439,9 +440,9 @@ describe('NetworkDiagnosticsSection', () => {
     const portInput = screen.getByLabelText('settings.network.probe.portLabel');
     const portGroup = portInput.closest('[data-slot="input-group"]');
 
-    expect(targetInput).toHaveClass('h-8', 'font-mono', 'text-xs');
+    expect(targetInput).toHaveClass('h-8', 'rounded-lg', 'font-mono', 'text-xs');
     expect(portGroup).not.toBeNull();
-    expect(portGroup).toHaveClass('h-8', 'rounded-md', 'bg-input-surface');
+    expect(portGroup).toHaveClass('h-8', 'rounded-lg', 'bg-input-surface');
     expect(portGroup?.querySelector('[data-slot="input-group-addon"]')).toHaveTextContent(
       'settings.network.probe.portLabel',
     );
@@ -467,5 +468,16 @@ describe('NetworkDiagnosticsSection', () => {
     const emptyPanel = container.querySelector('[data-slot="network-probe-empty"]');
     expect(emptyPanel).not.toBeNull();
     expect(emptyPanel).toHaveClass('border-dashed', 'bg-muted/30', 'text-center');
+
+    // All section action buttons align with the Settings modal's soft button style
+    for (const label of [
+      'settings.network.selfCheck.run',
+      'settings.network.environment.queryEgressIp',
+      'settings.network.environment.refresh',
+      'settings.network.probe.copySummary',
+      'settings.network.probe.run',
+    ]) {
+      expect(screen.getByRole('button', { name: label })).toHaveAttribute('data-variant', 'soft');
+    }
   });
 });

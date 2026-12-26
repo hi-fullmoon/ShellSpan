@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CircleAlertIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
@@ -659,9 +660,8 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
             <Button
               type="button"
               size="sm"
-              variant={selfCheckRunning ? 'outline' : 'default'}
+              variant="soft"
               onClick={() => void handleToggleSelfCheck()}
-              className="h-8"
             >
               {selfCheckRunning && <Spinner aria-hidden="true" />}
               {selfCheckRunning
@@ -673,8 +673,9 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
       >
         {selfCheckError && (
           <div className="p-4">
-            <Alert variant="destructive" size="sm">
-              <AlertDescription>{selfCheckError}</AlertDescription>
+            <Alert variant="destructiveSubtle" size="sm">
+              <CircleAlertIcon aria-hidden="true" />
+              <AlertDescription className="min-w-0 wrap-anywhere">{selfCheckError}</AlertDescription>
             </Alert>
           </div>
         )}
@@ -725,10 +726,9 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant="soft"
               disabled={egressLoading}
               onClick={() => void loadEnvironment(true)}
-              className="h-8"
             >
               <StableBusyLabel
                 label={t('settings.network.environment.queryEgressIp')}
@@ -738,11 +738,10 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant="soft"
               disabled={envBusyVisible}
               aria-busy={envLoading}
               onClick={() => void loadEnvironment(false, { manual: true })}
-              className="h-8"
             >
               <StableBusyLabel
                 label={t('settings.network.environment.refresh')}
@@ -754,8 +753,9 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
       >
         {envError && (
           <div className="p-4">
-            <Alert variant="destructive" size="sm">
-              <AlertDescription>{envError}</AlertDescription>
+            <Alert variant="destructiveSubtle" size="sm">
+              <CircleAlertIcon aria-hidden="true" />
+              <AlertDescription className="min-w-0 wrap-anywhere">{envError}</AlertDescription>
             </Alert>
           </div>
         )}
@@ -856,7 +856,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                 size="sm"
                 variant="ghost"
                 onClick={() => setShowLinkLocalInterfaces((prev) => !prev)}
-                className="h-8 text-xs text-muted-foreground"
+                className="text-muted-foreground"
               >
                 {showLinkLocalInterfaces
                   ? t('settings.network.environment.hideLinkLocal')
@@ -910,7 +910,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="soft"
             disabled={!hasCopyableData}
             onClick={() => void handleCopySummary()}
           >
@@ -935,13 +935,13 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
               }}
               placeholder={t('settings.network.probe.targetPlaceholder')}
               disabled={probeRunning}
-              className="h-8 min-w-0 font-mono text-xs @min-[34rem]:flex-1"
+              className="h-8 min-w-0 rounded-lg font-mono text-xs @min-[34rem]:flex-1"
             />
             <div className="flex items-center gap-2">
               <InputGroup
                 variant="transparent"
                 data-disabled={probeRunning ? 'true' : undefined}
-                className="h-8 min-w-0 flex-1 rounded-md bg-input-surface @min-[34rem]:w-32 @min-[34rem]:flex-none"
+                className="h-8 min-w-0 flex-1 bg-input-surface @min-[34rem]:w-32 @min-[34rem]:flex-none"
               >
                 <InputGroupAddon align="inline-start" className="py-0 pr-0 pl-2.5">
                   <InputGroupText className="text-xs font-normal text-muted-foreground">
@@ -964,7 +964,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
               <Button
                 type="submit"
                 size="sm"
-                variant={probeRunning ? 'outline' : 'default'}
+                variant="soft"
                 className="min-w-[5.25rem] shrink-0"
               >
                 {probeRunning && <Spinner aria-hidden="true" />}
@@ -1003,8 +1003,9 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
           </div>
 
           {probeError && (
-            <Alert variant="destructive" size="sm">
-              <AlertDescription>{probeError}</AlertDescription>
+            <Alert variant="destructiveSubtle" size="sm">
+              <CircleAlertIcon aria-hidden="true" />
+              <AlertDescription className="min-w-0 wrap-anywhere">{probeError}</AlertDescription>
             </Alert>
           )}
         </div>
@@ -1276,7 +1277,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                               size="sm"
                               variant="ghost"
                               onClick={() => setShowEmptyTraceroute((prev) => !prev)}
-                              className="h-8 px-2 text-xs text-muted-foreground"
+                              className="text-muted-foreground"
                             >
                               {showEmptyTraceroute
                                 ? t('settings.network.probe.traceroute.hideHops')
