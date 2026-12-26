@@ -4,7 +4,7 @@ import type { LocaleKey } from '@/locales';
 export const DOCUMENT_LIMITS = limits;
 const extensions = [...limits.documentExtensions, ...limits.textExtensions];
 export const DOCUMENT_ACCEPT = extensions.map(value => `.${value}`).join(',');
-export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif';
+export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,image/avif,image/heic,image/heif,.jfif,.bmp,.tif,.tiff,.avif,.heic,.heif';
 export function documentExtension(name: string): string {
   return name.split('.').pop()?.toLowerCase() ?? '';
 }

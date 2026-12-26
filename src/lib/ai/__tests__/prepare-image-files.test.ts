@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  clipboardImageFile,
   isImageFile,
   isLocalImagePath,
   prepareImageFiles,
   readLocalImageFile,
   sniffImageMime,
 } from '../prepare-image-files';
+import { IMAGE_ACCEPT } from '../document-import';
 import { IMAGE_LIMITS } from '../vision-contract';
 
 const mock = vi.hoisted(() => ({
@@ -63,10 +65,34 @@ describe('prepare-image-files', () => {
     expect(isLocalImagePath('/tmp/screenshot.tiff')).toBe(true);
     expect(isLocalImagePath('/tmp/image.bmp')).toBe(true);
     expect(isLocalImagePath('/tmp/photo.avif')).toBe(true);
+    expect(isLocalImagePath('/tmp/iphone.heic')).toBe(true);
+    expect(isLocalImagePath('/tmp/iphone.heif')).toBe(true);
     expect(isLocalImagePath('/tmp/notes.txt')).toBe(false);
     expect(isImageFile({ name: 'wechat.jpg', type: '' })).toBe(true);
-    expect(isImageFile({ name: 'clipboard', type: 'image/png' })).toBe(true);
+    expect(isImageFile({ name: 'clipboard', type: ' Image/PNG ' })).toBe(true);
     expect(isImageFile({ name: 'readme.md', type: 'text/markdown' })).toBe(false);
+    expect(IMAGE_ACCEPT).toContain('.jfif');
+    expect(IMAGE_ACCEPT).toContain('.heic');
+    expect(IMAGE_ACCEPT).toContain('image/avif');
+  });
+
+  it('preserves clipboard item MIME when getAsFile returns an extensionless typeless file', () => {
+    const raw = new File([PNG_BYTES], 'image', { type: '' });
+    const image = clipboardImageFile({
+      kind: 'file',
+      type: 'image/png',
+      getAsFile: () => raw,
+    });
+    expect(image).not.toBeNull();
+    expect(image?.type).toBe('image/png');
+    expect(isImageFile(image!)).toBe(true);
+
+    const text = clipboardImageFile({
+      kind: 'file',
+      type: 'text/plain',
+      getAsFile: () => new File(['hello'], 'notes.txt', { type: 'text/plain' }),
+    });
+    expect(text).toBeNull();
   });
 
   it('overrides mismatched extension/declared MIME using actual image bytes', async () => {
@@ -154,5 +180,62 @@ describe('prepare-image-files', () => {
     await expect(
       prepareImageFiles([makeFile(animatedAvif, 'loop.avif', 'image/avif')], () => true),
     ).rejects.toThrow('IMAGE_ANIMATION_UNSUPPORTED');
+
+    // mif1 major brand with compatible brand 'avis' must still be rejected as animated.
+    const mif1AnimatedAvif = new Uint8Array([
+      0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70, // size=28, 'ftyp'
+      0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x00, 0x00, // 'mif1', minor=0
+      0x6d, 0x69, 0x61, 0x66, 0x61, 0x76, 0x69, 0x66, // 'miaf', 'avif'
+      0x61, 0x76, 0x69, 0x73, // 'avis'
+    ]);
+    await expect(
+      prepareImageFiles([makeFile(mif1AnimatedAvif, 'anim.avif', '')], () => true),
+    ).rejects.toThrow('IMAGE_ANIMATION_UNSUPPORTED');
+
+    // mif1 major brand with compatible brand 'avif' should decode as image/avif (not image/heic).
+    createImageBitmapMock.mockClear();
+    mock.prepare.mockClear();
+    const mif1StaticAvif = new Uint8Array([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, // size=24, 'ftyp'
+      0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x00, 0x00, // 'mif1', minor=0
+      0x6d, 0x69, 0x61, 0x66, 0x61, 0x76, 0x69, 0x66, // 'miaf', 'avif'
+    ]);
+    await prepareImageFiles([makeFile(mif1StaticAvif, 'photo.avif', '')], () => true);
+    expect(createImageBitmapMock).toHaveBeenCalledOnce();
+    expect((createImageBitmapMock.mock.calls[0]?.[0] as Blob).type).toBe('image/avif');
+    expect(mock.prepare).toHaveBeenCalledWith([
+      expect.objectContaining({ name: 'photo.png', mediaType: 'image/png' }),
+    ]);
+  });
+
+  it('reports IMAGE_SOURCE_LIMIT when rasterized PNG exceeds maxSourceBytes and fails fast when decode fails', async () => {
+    const close = vi.fn();
+    const createImageBitmapMock = vi.fn().mockResolvedValue({ width: 120, height: 80, close });
+    vi.stubGlobal('createImageBitmap', createImageBitmapMock);
+    const originalCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage: vi.fn() }),
+          toBlob: (cb: (blob: Blob | null) => void) => cb({
+            arrayBuffer: async () => new ArrayBuffer(IMAGE_LIMITS.maxSourceBytes + 1),
+          } as Blob),
+        } as unknown as HTMLCanvasElement;
+      }
+      return originalCreateElement(tagName);
+    }) as typeof document.createElement);
+
+    await expect(
+      prepareImageFiles([makeFile(TIFF_BYTES, 'huge.tiff', 'image/tiff')], () => true),
+    ).rejects.toThrow('IMAGE_SOURCE_LIMIT');
+    expect(mock.prepare).not.toHaveBeenCalled();
+
+    createImageBitmapMock.mockRejectedValueOnce(new Error('unsupported codec'));
+    await expect(
+      prepareImageFiles([makeFile(TIFF_BYTES, 'unsupported.tiff', 'image/tiff')], () => true),
+    ).rejects.toThrow('IMAGE_MIME_UNSUPPORTED');
+    expect(mock.prepare).not.toHaveBeenCalled();
   });
 });

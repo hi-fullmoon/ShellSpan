@@ -271,6 +271,14 @@ fn validate_jpeg_headers(bytes: &[u8]) -> Result<(), String> {
     while offset + 2 <= bytes.len() && bytes[offset] == 0xff {
         let marker = bytes[offset + 1];
         if marker == 0xda {
+            if offset + 4 > bytes.len() {
+                return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
+            }
+            let len =
+                u16::from_be_bytes(bytes[offset + 2..offset + 4].try_into().unwrap()) as usize;
+            if len < 2 || offset + 2 + len > bytes.len() {
+                return Err("IMAGE_INVALID_JPEG_SEGMENT".into());
+            }
             seen_sos = true;
             break;
         }
@@ -335,15 +343,6 @@ fn normalize(
     {
         return Err("IMAGE_MIME_MISMATCH".into());
     }
-    if format == ImageFormat::Gif {
-        let trimmed_end = bytes
-            .iter()
-            .rposition(|&b| b != 0)
-            .map_or(0, |index| index + 1);
-        if trimmed_end == 0 || bytes[trimmed_end - 1] != 0x3b {
-            return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
-        }
-    }
     let decode_bytes: &[u8] = if format == ImageFormat::WebP {
         if bytes.len() < 12 {
             return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
@@ -351,10 +350,19 @@ fn normalize(
         let riff_end = (u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize)
             .checked_add(8)
             .ok_or("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING")?;
-        if riff_end > bytes.len() {
+        if riff_end < 12 || riff_end > bytes.len() {
             return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
         }
         &bytes[..riff_end]
+    } else if format == ImageFormat::Gif {
+        let trimmed_end = bytes
+            .iter()
+            .rposition(|&b| b != 0)
+            .map_or(0, |index| index + 1);
+        if trimmed_end == 0 || bytes[trimmed_end - 1] != 0x3b {
+            return Err("IMAGE_CONTAINER_TRUNCATED_OR_TRAILING".into());
+        }
+        &bytes[..trimmed_end]
     } else {
         &bytes
     };

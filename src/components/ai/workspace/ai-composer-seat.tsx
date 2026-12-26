@@ -27,7 +27,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
 import { formatFileMention } from '@/lib/ai/file-reference-grammar';
 import { invokeListLocalDirectory, invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
-import { isImageFile, isLocalImagePath, readLocalImageFile } from '@/lib/ai/prepare-image-files';
+import { clipboardImageFile, isImageFile, isLocalImagePath, readLocalImageFile } from '@/lib/ai/prepare-image-files';
 import { imageErrorKey } from '@/lib/ai/image-error';
 import { useToast } from '@/hooks/useToast';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
@@ -793,9 +793,8 @@ export function AiComposerSeat({
                 const files = Array.from(event.clipboardData.files);
                 if (!files.length) {
                   for (const item of Array.from(event.clipboardData.items)) {
-                    if (item.kind !== 'file') continue;
-                    const file = item.getAsFile();
-                    if (file && isImageFile(file)) files.push(file);
+                    const file = clipboardImageFile(item);
+                    if (file) files.push(file);
                   }
                 }
                 if (!files.length) return;

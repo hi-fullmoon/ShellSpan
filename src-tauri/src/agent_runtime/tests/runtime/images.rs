@@ -799,7 +799,7 @@ fn image_real_world_jpeg_webp_gif_trailing_bytes_normalize_and_errors_stay_accur
         .unwrap();
     assert_eq!((refs[0].width, refs[0].height), (12, 8));
 
-    // Truncated JPEG header (before SOS) is still rejected.
+    // Truncated JPEG header (before SOS) and truncated SOS header are still rejected.
     let sos = original_jpeg
         .windows(2)
         .position(|pair| pair == [0xff, 0xda])
@@ -810,7 +810,17 @@ fn image_real_world_jpeg_webp_gif_trailing_bytes_normalize_and_errors_stay_accur
         .import(&[truncated_jpeg], &CancellationToken::new())
         .is_err());
 
-    // WebP with trailing padding is accepted and stripped; truncated WebP is rejected.
+    let mut truncated_sos_jpeg = upload(ImageFormat::Jpeg);
+    truncated_sos_jpeg.data =
+        base64::engine::general_purpose::STANDARD.encode(&original_jpeg[..sos + 4]);
+    assert_eq!(
+        store
+            .import(&[truncated_sos_jpeg], &CancellationToken::new())
+            .unwrap_err(),
+        "IMAGE_INVALID_JPEG_SEGMENT"
+    );
+
+    // WebP with trailing padding is accepted and stripped; truncated or undersized RIFF is rejected.
     let mut webp = upload(ImageFormat::WebP);
     let original_webp = base64::engine::general_purpose::STANDARD
         .decode(&webp.data)
@@ -827,6 +837,17 @@ fn image_real_world_jpeg_webp_gif_trailing_bytes_normalize_and_errors_stay_accur
     assert_eq!(
         store
             .import(&[truncated_webp], &CancellationToken::new())
+            .unwrap_err(),
+        "IMAGE_CONTAINER_TRUNCATED_OR_TRAILING"
+    );
+
+    let mut undersized_riff_webp = upload(ImageFormat::WebP);
+    let mut malformed_webp = original_webp.clone();
+    malformed_webp[4..8].copy_from_slice(&2u32.to_le_bytes());
+    undersized_riff_webp.data = base64::engine::general_purpose::STANDARD.encode(&malformed_webp);
+    assert_eq!(
+        store
+            .import(&[undersized_riff_webp], &CancellationToken::new())
             .unwrap_err(),
         "IMAGE_CONTAINER_TRUNCATED_OR_TRAILING"
     );

@@ -16,6 +16,8 @@ const CONVERTIBLE_IMAGE_MIME_BY_EXTENSION = new Map([
   ['tif', 'image/tiff'],
   ['tiff', 'image/tiff'],
   ['avif', 'image/avif'],
+  ['heic', 'image/heic'],
+  ['heif', 'image/heif'],
 ]);
 
 const CONVERTIBLE_RASTER_MIMES = new Set([
@@ -37,7 +39,21 @@ export function isLocalImagePath(path: string): boolean {
 }
 
 export function isImageFile(file: Pick<File, 'name' | 'type'>): boolean {
-  return file.type.startsWith('image/') || isLocalImagePath(file.name);
+  return normalizeDeclaredMime(file.type).startsWith('image/') || isLocalImagePath(file.name);
+}
+
+export function clipboardImageFile(
+  item: Pick<DataTransferItem, 'kind' | 'type' | 'getAsFile'>,
+): File | null {
+  if (item.kind !== 'file') return null;
+  const file = item.getAsFile();
+  if (!file) return null;
+  if (isImageFile(file)) return file;
+  const itemType = normalizeDeclaredMime(item.type);
+  if (!itemType.startsWith('image/')) return null;
+  return file instanceof Blob
+    ? new File([file], file.name || 'image', { type: itemType })
+    : Object.assign(Object.create(Object.getPrototypeOf(file)), file, { type: itemType });
 }
 
 export function sniffImageMime(bytes: Uint8Array): string | undefined {
@@ -85,12 +101,29 @@ function sniffConvertibleRasterMime(bytes: Uint8Array): string | undefined {
     bytes.length >= 12
     && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
   ) {
-    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
-    if (brand === 'avis' || brand === 'msf1' || brand === 'hevc' || brand === 'hevx') {
+    const declaredSize = (
+      ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0
+    );
+    if (declaredSize !== 0 && declaredSize < 12) return undefined;
+    const boxEnd = declaredSize === 0
+      ? Math.min(bytes.length, 1024)
+      : Math.min(declaredSize, bytes.length, 1024);
+    const brands: string[] = [String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11])];
+    for (let offset = 16; offset + 4 <= boxEnd; offset += 4) {
+      brands.push(String.fromCharCode(
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+      ));
+    }
+    if (brands.some(brand => brand === 'avis' || brand === 'msf1' || brand === 'hevc' || brand === 'hevx')) {
       throw new Error('IMAGE_ANIMATION_UNSUPPORTED');
     }
-    if (brand === 'avif') return 'image/avif';
-    if (brand === 'heic' || brand === 'heix' || brand === 'mif1') return 'image/heic';
+    if (brands.includes('avif')) return 'image/avif';
+    if (brands.some(brand => brand === 'heic' || brand === 'heix' || brand === 'mif1' || brand === 'heif')) {
+      return 'image/heic';
+    }
   }
   return undefined;
 }
@@ -139,10 +172,12 @@ async function rasterizeToPng(
     if (!pngBlob) return undefined;
     const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
     if (!isCurrent()) return null;
-    if (pngBytes.length === 0 || pngBytes.length > IMAGE_LIMITS.maxSourceBytes) return undefined;
+    if (pngBytes.length === 0) return undefined;
+    if (pngBytes.length > IMAGE_LIMITS.maxSourceBytes) throw new Error('IMAGE_SOURCE_LIMIT');
     return pngBytes;
   } catch (error) {
-    if (String(error).includes('IMAGE_PIXEL_LIMIT')) throw error;
+    const message = String(error);
+    if (message.includes('IMAGE_PIXEL_LIMIT') || message.includes('IMAGE_SOURCE_LIMIT')) throw error;
     return undefined;
   } finally {
     bitmap?.close();
@@ -199,11 +234,10 @@ export async function prepareImageFiles(
       if (convertibleMime) {
         const converted = await rasterizeToPng(bytes, convertibleMime, isCurrent);
         if (converted === null) return null;
-        if (converted) {
-          bytes = converted;
-          mediaType = 'image/png';
-          name = pngFilename(file.name);
-        }
+        if (!converted) throw new Error('IMAGE_MIME_UNSUPPORTED');
+        bytes = converted;
+        mediaType = 'image/png';
+        name = pngFilename(file.name);
       }
     }
     if (!mediaType) {

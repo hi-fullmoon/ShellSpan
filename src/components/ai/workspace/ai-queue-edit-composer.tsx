@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { DOCUMENT_LIMITS, IMAGE_ACCEPT, documentErrorKey } from '@/lib/ai/document-import';
 import { decodeDocumentMessage, encodeDocumentMessage } from '@/lib/ai/document-message';
 import { imageErrorKey } from '@/lib/ai/image-error';
-import { isImageFile, prepareImageFiles, readLocalImageFile } from '@/lib/ai/prepare-image-files';
+import { clipboardImageFile, isImageFile, prepareImageFiles, readLocalImageFile } from '@/lib/ai/prepare-image-files';
 import type { AiInboxItem } from '@/lib/ai/session-adapter';
 import { IMAGE_LIMITS } from '@/lib/ai/vision-contract';
 import { invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
@@ -159,9 +159,8 @@ export function AiQueueEditComposer({ item, current, sessionId, mutation, onUpda
           const pasted = Array.from(transfer.files).filter(isImageFile);
           if (!pasted.length) {
             for (const entry of Array.from(transfer.items)) {
-              if (entry.kind !== 'file') continue;
-              const file = entry.getAsFile();
-              if (file && isImageFile(file)) pasted.push(file);
+              const file = clipboardImageFile(entry);
+              if (file) pasted.push(file);
             }
           }
           if (!pasted.length) return;

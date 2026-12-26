@@ -489,8 +489,12 @@
         assert!(preview_extension_requires_binary("manual.PDF"));
         assert!(preview_extension_requires_binary("sound.mp3"));
         assert!(preview_extension_requires_binary("diagram.svg"));
+        assert!(preview_extension_requires_binary("photo.heic"));
+        assert!(preview_extension_requires_binary("photo.heif"));
         assert!(!preview_extension_requires_binary("settings.toml"));
         assert!(preview_extension_requires_complete_file("diagram.svg"));
+        assert!(preview_extension_requires_complete_file("photo.heic"));
+        assert!(preview_extension_requires_complete_file("photo.heif"));
         assert!(preview_extension_requires_complete_file("manual.pdf"));
         assert!(!preview_extension_requires_complete_file("server.log"));
         assert!(preview_extension_requires_complete_file("backup.zip"));

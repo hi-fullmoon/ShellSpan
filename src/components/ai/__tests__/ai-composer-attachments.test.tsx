@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/tests/composer-editor-user';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiComposerSeat } from '../workspace/ai-composer-seat';
@@ -64,6 +64,21 @@ describe('composer attachments', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Add file' }));
     await waitFor(() => expect(useToastStore.getState().toasts[0]?.message).toContain('Images cannot be sent to this model yet'));
     expect(state.previewFile).not.toHaveBeenCalled();
+  });
+  it('routes pasted clipboard item with image item.type even when getAsFile has empty type and no extension', async () => {
+    const onPasteImages = vi.fn();
+    render(<AiComposerSeat phase="active" status="idle" onPasteImages={onPasteImages} />);
+    const textbox = screen.getByRole('textbox');
+    const raw = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'image', { type: '' });
+    fireEvent.paste(textbox, {
+      clipboardData: {
+        files: [],
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => raw }],
+      },
+    });
+    await waitFor(() => expect(onPasteImages).toHaveBeenCalledWith([
+      expect.objectContaining({ name: 'image', type: 'image/png' }),
+    ]));
   });
   it('adds a dropped folder and shows the drop target', async () => {
     state.listDirectory.mockResolvedValue({ path: '/project/docs space', entries: [] });
