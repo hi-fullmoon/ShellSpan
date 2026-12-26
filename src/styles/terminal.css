@@ -316,11 +316,15 @@
     animation: none;
     opacity: 1;
   }
+
+  .terminal-command-block-hover {
+    transition: none;
+  }
 }
 
 .terminal-agent-command {
   position: absolute;
-  left: -7px;
+  left: -12px;
   width: 2px;
   z-index: 7;
   pointer-events: none;
@@ -329,13 +333,36 @@
 .terminal-agent-command::before {
   content: '';
   position: absolute;
-  inset: 2px 0;
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--terminal-agent-glow) 55%, transparent);
+  inset: 1px 0;
+  background: color-mix(in srgb, var(--terminal-agent-glow) 60%, transparent);
   transition: background-color 160ms ease;
 }
 
 .terminal-agent-command[data-state='typing']::before {
   background: var(--terminal-agent-glow);
   animation: terminal-agent-glow-breathe 2s ease-in-out infinite;
+}
+
+.terminal-command-block-hover {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--terminal-block-hover-color) 4.5%, transparent);
+  transition: top 60ms ease-out, height 60ms ease-out;
+}
+
+.terminal-command-block-failed-rail {
+  position: absolute;
+  left: 0;
+  width: 2px;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.terminal-command-block-failed-rail::before {
+  content: '';
+  position: absolute;
+  inset: 1px 0;
+  background: color-mix(in srgb, var(--app-error) 75%, transparent);
 }

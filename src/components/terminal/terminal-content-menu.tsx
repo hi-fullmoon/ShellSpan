@@ -12,6 +12,13 @@ import { getPlatform } from '@/lib/platform';
 import { getShortcutKeys } from '@/lib/shortcuts';
 import { revealTerminalCurrentDirectory } from '@/lib/terminal/terminal-current-directory';
 import { findFileLinksInLine, findHttpLinksInBuffer, findLinksInTerminalBuffer, openTerminalFileLink, parseTerminalFileLink } from '@/lib/terminal/terminal-links';
+import {
+  findTerminalCommandBlockAtRow,
+  readTerminalCommandOutput,
+  terminalBufferRowAtClientY,
+  type TerminalCommandBlock,
+} from '@/lib/terminal/terminal-command-blocks';
+import { cn } from '@/lib/utils';
 import { useAppStore, DEFAULT_SHORTCUTS } from '@/stores/appStore';
 import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
 import { useProfileStore } from '@/stores/profileStore';
@@ -19,6 +26,7 @@ import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { terminalRegistry } from './registry/terminal-registry';
 import { terminalInputReadiness } from './terminal-input-readiness';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
+import { terminalCommandTracker } from './terminal-command-activity';
 
 export function wantsTerminalMenu(terminal: Terminal, shiftKey: boolean): boolean {
   return shiftKey || terminal.modes.mouseTrackingMode === 'none';
@@ -97,8 +105,13 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   const { error: showError } = useToast();
   const reconnect = useReconnectSession();
   const [open, setOpen] = useState(false);
-  const [snapshot, setSnapshot] = useState({ selection: '', url: undefined as string | undefined, path: undefined as string | undefined });
-  const { selection, url, path } = snapshot;
+  const [snapshot, setSnapshot] = useState<{
+    selection: string;
+    url: string | undefined;
+    path: string | undefined;
+    commandBlock: TerminalCommandBlock | undefined;
+  }>({ selection: '', url: undefined, path: undefined, commandBlock: undefined });
+  const { selection, url, path, commandBlock } = snapshot;
   const [clipboard, setClipboard] = useState<string | null>(null);
   const [clearTarget, setClearTarget] = useState<Terminal | null>(null);
   const [reconnectConfirmSessionId, setReconnectConfirmSessionId] = useState<string | null>(null);
@@ -111,6 +124,7 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   useEffect(() => {
     opening.current++;
     setOpen(false);
+    setSnapshot({ selection: '', url: undefined, path: undefined, commandBlock: undefined });
     setClearTarget(null);
     setReconnectConfirmSessionId(null);
     mounted.current = true;
@@ -151,6 +165,39 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
     const text = `${analyze ? `${t('terminal.menu.analysisPrompt')}\n\n` : ''}${t('terminal.menu.source', { target: session?.title ?? '' })}\n${snapshot.selection}`;
     sendTerminalTextToAi(sessionId, text);
   });
+  const readCommandBlockOutput = (block: TerminalCommandBlock): string | null => {
+    if (!terminal) return null;
+    const contents = readTerminalCommandOutput(terminal, block);
+    if (contents === null) showError(t('terminal.commandBlock.outputUnavailable'));
+    return contents;
+  };
+  const copyCommandBlockOutput = (): void => run(() => {
+    if (!commandBlock) return;
+    const output = readCommandBlockOutput(commandBlock);
+    if (output !== null) copyText(output);
+  });
+  const diagnoseCommandBlock = (): void => run(() => {
+    if (!commandBlock?.lifecycle || !sessionId) return;
+    const output = readCommandBlockOutput(commandBlock);
+    if (output === null) return;
+    restoreFocus.current = false;
+    sendTerminalTextToAi(sessionId, [
+      t('terminal.commandBlock.draft', { code: commandBlock.lifecycle.exitCode ?? 0, directory: commandBlock.lifecycle.cwd }),
+      output.slice(0, 16_000),
+      ...(output.length > 16_000 ? [t('terminal.commandBlock.truncated')] : []),
+    ].join('\n\n'));
+  });
+  const commandLifecycle = commandBlock?.lifecycle;
+  const commandRunning = commandLifecycle?.phase === 'running';
+  const commandFailed = Boolean(commandLifecycle && !commandRunning && (commandLifecycle.exitCode ?? 0) !== 0);
+  const commandLabel = commandLifecycle
+    ? (commandRunning
+      ? t('terminal.commandBlock.running')
+      : t('terminal.commandBlock.result', {
+        code: commandLifecycle.exitCode ?? 0,
+        seconds: ((commandLifecycle.durationMs ?? 0) / 1000).toFixed(1),
+      }))
+    : undefined;
 
   return <>
     <ContextMenu open={open} onOpenChange={setOpen}>
@@ -165,7 +212,13 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
             return;
           }
           restoreFocus.current = true;
+          const tracker = terminalCommandTracker(terminal);
+          const bufferRow = tracker ? terminalBufferRowAtClientY(terminal, event.clientY) : null;
+          const hitBlock = tracker && bufferRow !== null
+            ? findTerminalCommandBlockAtRow(terminal, tracker.list(), bufferRow)
+            : undefined;
           setSnapshot({ selection: terminal.getSelection(), url: undefined, path: undefined,
+            commandBlock: hitBlock,
             ...terminalContextTarget(terminal, event.clientX, event.clientY) });
           setClipboard(null);
           const generation = ++opening.current;
@@ -219,6 +272,28 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
           <ContextMenuItem onClick={() => run(() => { restoreFocus.current = false; onSearch(); })}>{t('terminal.menu.find')}{hint(getShortcutKeys(shortcuts.findTerminal ?? DEFAULT_SHORTCUTS.findTerminal, getPlatform()).join('+'))}</ContextMenuItem>
           <ContextMenuItem disabled={!terminal || terminal.buffer.active.viewportY >= terminal.buffer.active.baseY} onClick={() => run(() => terminal?.scrollToBottom())}>{t('terminal.menu.scrollBottom')}</ContextMenuItem>
         </ContextMenuGroup>
+        {commandBlock && commandLifecycle && commandLabel && <><ContextMenuSeparator /><ContextMenuGroup>
+          <div
+            data-slot="context-menu-label"
+            className={cn(
+              'flex items-center gap-1 px-2.5 py-1 text-[11px] leading-4 tabular-nums',
+              commandFailed ? 'font-medium text-destructive' : 'text-muted-foreground',
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                commandRunning ? 'bg-primary motion-safe:animate-pulse' : commandFailed ? 'bg-destructive' : 'bg-app-success',
+              )}
+            />
+            <span>{commandLabel}</span>
+          </div>
+          {!commandRunning && <>
+            <ContextMenuItem disabled={!commandBlock.end} onClick={copyCommandBlockOutput}>{t('terminal.commandBlock.copy')}</ContextMenuItem>
+            <ContextMenuItem disabled={!commandBlock.end} onClick={diagnoseCommandBlock}>{t('terminal.commandBlock.diagnose')}</ContextMenuItem>
+          </>}
+        </ContextMenuGroup></>}
         {snapshot.selection && <><ContextMenuSeparator /><ContextMenuGroup>
           <ContextMenuItem onClick={() => transfer(false)}>{t('terminal.menu.sendAi')}{hint(getShortcutKeys(shortcuts.terminalSendToAi ?? DEFAULT_SHORTCUTS.terminalSendToAi, getPlatform()).join('+'))}</ContextMenuItem>
           <ContextMenuItem onClick={() => transfer(true)}>{t('terminal.menu.analyzeAi')}</ContextMenuItem>

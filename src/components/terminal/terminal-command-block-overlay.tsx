@@ -1,119 +1,302 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Terminal } from '@xterm/xterm';
-import { Button } from '@/components/ui/button';
-import { CopyFeedbackLabel } from '@/components/ui/copy-button';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
-import { Separator } from '@/components/ui/separator';
-import { useI18n } from '@/hooks/useI18n';
-import { useToast } from '@/hooks/useToast';
-import { writeClipboardText } from '@/lib/clipboard';
-import { readTerminalCommandOutput, type TerminalCommandBlock } from '@/lib/terminal/terminal-command-blocks';
-import { cn } from '@/lib/utils';
-import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
+import {
+  findTerminalCommandBlockAtRow,
+  terminalBufferRowAtClientY,
+  terminalCommandBlockRowRange,
+  terminalCommandLineRange,
+} from '@/lib/terminal/terminal-command-blocks';
 import { useAppStore } from '@/stores/appStore';
 import { resolveTerminalTheme } from './registry/terminal-registry';
 import { subscribeTerminalCommandTrackers, terminalCommandTracker } from './terminal-command-activity';
 
 const noSubscribe = () => () => {};
 const emptyRevision = () => 0;
-const SINGLE_ROW_MIN_WIDTH = 400;
 
-export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal: Terminal; sessionId: string }) {
-  const { t } = useI18n();
-  const { error } = useToast();
+interface RenderServiceDimensions {
+  css?: {
+    cell?: {
+      height?: number;
+    };
+  };
+}
+
+interface TerminalRenderInternals {
+  _core?: {
+    _renderService?: {
+      dimensions?: RenderServiceDimensions;
+    };
+  };
+}
+
+interface RowBox {
+  id: number;
+  top: number;
+  height: number;
+}
+
+interface OverlayLayout {
+  failedRails: RowBox[];
+  hoverBox: RowBox | null;
+}
+
+function resolveCellHeight(terminal: Terminal, screen: HTMLElement): number {
+  const cssCellHeight = (terminal as unknown as TerminalRenderInternals)
+    ._core?._renderService?.dimensions?.css?.cell?.height;
+  if (typeof cssCellHeight === 'number' && Number.isFinite(cssCellHeight) && cssCellHeight > 0) {
+    return cssCellHeight;
+  }
+  if (terminal.rows <= 0) return 0;
+  const rectHeight = screen.getBoundingClientRect().height;
+  if (Number.isFinite(rectHeight) && rectHeight > 0) {
+    return rectHeight / terminal.rows;
+  }
+  return screen.clientHeight / terminal.rows;
+}
+
+function measureViewportRange(
+  terminal: Terminal,
+  overlayRect: DOMRect,
+  screenRect: DOMRect,
+  rowsEl: HTMLElement | null,
+  first: number,
+  last: number,
+  cellHeight: number,
+): { top: number; height: number } | null {
+  if (rowsEl && rowsEl.children.length === terminal.rows) {
+    const firstRow = rowsEl.children[first] as HTMLElement | undefined;
+    const lastRow = rowsEl.children[last] as HTMLElement | undefined;
+    if (firstRow && lastRow) {
+      const firstRect = firstRow.getBoundingClientRect();
+      const lastRect = lastRow.getBoundingClientRect();
+      if (firstRect.height > 0 && lastRect.height > 0) {
+        const top = firstRect.top - overlayRect.top;
+        const height = lastRect.bottom - firstRect.top;
+        if (height > 0) return { top, height };
+      }
+      if (firstRow.offsetHeight > 0 && lastRow.offsetHeight > 0) {
+        const offset = screenRect.top - overlayRect.top;
+        const top = offset + firstRow.offsetTop;
+        const height = lastRow.offsetTop + lastRow.offsetHeight - firstRow.offsetTop;
+        if (height > 0) return { top, height };
+      }
+    }
+  }
+  if (cellHeight <= 0) return null;
+  const offset = screenRect.top - overlayRect.top;
+  return {
+    top: offset + first * cellHeight,
+    height: (last - first + 1) * cellHeight,
+  };
+}
+
+function sameBox(a: RowBox | null, b: RowBox | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.id === b.id && a.top === b.top && a.height === b.height;
+}
+
+function sameLayout(a: OverlayLayout, b: OverlayLayout): boolean {
+  return sameBox(a.hoverBox, b.hoverBox)
+    && a.failedRails.length === b.failedRails.length
+    && a.failedRails.every((item, index) => sameBox(item, b.failedRails[index]));
+}
+
+const EMPTY_LAYOUT: OverlayLayout = { failedRails: [], hoverBox: null };
+
+export function TerminalCommandBlockOverlay({ terminal }: { terminal: Terminal; sessionId?: string }) {
   const colorScheme = useAppStore((state) => state.terminalColorScheme);
   const colorOverrides = useAppStore((state) => state.terminalColorOverrides);
   const terminalTheme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
-  const runningDotColor = terminalTheme?.brightBlue ?? terminalTheme?.blue ?? terminalTheme?.cursor ?? 'var(--app-primary)';
+  const hoverColor = terminalTheme?.foreground ?? 'var(--app-text)';
   const tracker = useSyncExternalStore(subscribeTerminalCommandTrackers, () => terminalCommandTracker(terminal));
   const revision = useSyncExternalStore(tracker?.subscribe ?? noSubscribe, tracker?.getRevision ?? emptyRevision);
-  const bounds = useRef<HTMLDivElement>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const boundsRef = useRef<HTMLDivElement>(null);
   const scheduleRef = useRef<(() => void) | null>(null);
-  const [visible, setVisible] = useState<Array<{ block: TerminalCommandBlock; top: number }>>([]);
-  const [compact, setCompact] = useState(false);
-  const [copiedBlockId, setCopiedBlockId] = useState<number | null>(null);
-  const [openBlockId, setOpenBlockId] = useState<number | null>(null);
-
-  useEffect(() => () => {
-    if (copyTimer.current !== undefined) clearTimeout(copyTimer.current);
-  }, []);
+  const hoveredBlockIdRef = useRef<number | null>(null);
+  const [layout, setLayout] = useState<OverlayLayout>(EMPTY_LAYOUT);
 
   useEffect(() => {
     let frame: number | undefined;
     let cachedScreen: HTMLElement | null = null;
-    let observedScreen: HTMLElement | null = null;
-    let geometryDirty = true;
-    let cachedGeometry: { offset: number; rowHeight: number; compact: boolean } | null = null;
+    let cachedRows: HTMLElement | null = null;
+    let selecting = false;
+    let pointerInside = false;
+    let lastClientX = Number.NaN;
+    let lastClientY = Number.NaN;
 
-    const invalidateGeometry = () => {
-      geometryDirty = true;
-      schedule();
+    const schedule = () => {
+      if (frame === undefined) frame = requestAnimationFrame(update);
     };
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(invalidateGeometry) : null;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
 
-    const measureGeometry = (overlay: HTMLElement): { offset: number; rowHeight: number; compact: boolean } | null => {
+    const syncObservedElements = (overlay: HTMLElement): { screen: HTMLElement; rows: HTMLElement | null } | null => {
       if (!cachedScreen || !cachedScreen.isConnected) {
-        if (observedScreen && observer) observer.unobserve(observedScreen);
+        observer?.disconnect();
+        observer?.observe(overlay);
         cachedScreen = terminal.element?.querySelector<HTMLElement>('.xterm-screen') ?? null;
-        observedScreen = cachedScreen;
-        if (observedScreen && observer) observer.observe(observedScreen);
+        cachedRows = cachedScreen?.querySelector<HTMLElement>('.xterm-rows') ?? null;
+        if (cachedScreen) observer?.observe(cachedScreen);
+        if (cachedRows) observer?.observe(cachedRows);
+      } else if (!cachedRows || !cachedRows.isConnected || !cachedScreen.contains(cachedRows)) {
+        const nextRows = cachedScreen.querySelector<HTMLElement>('.xterm-rows') ?? null;
+        if (nextRows !== cachedRows) {
+          if (cachedRows) observer?.unobserve(cachedRows);
+          cachedRows = nextRows;
+          if (cachedRows) observer?.observe(cachedRows);
+        }
       }
-      if (!cachedScreen || !cachedScreen.clientHeight || terminal.rows <= 0) return null;
-      const overlayRect = overlay.getBoundingClientRect();
-      const viewportSpace = typeof window !== 'undefined' && window.innerWidth > 0
-        ? Math.max(0, window.innerWidth - overlayRect.left)
-        : cachedScreen.clientWidth;
-      const availableWidth = Math.min(cachedScreen.clientWidth || viewportSpace, viewportSpace);
-      return {
-        offset: cachedScreen.getBoundingClientRect().top - overlayRect.top,
-        rowHeight: cachedScreen.clientHeight / terminal.rows,
-        compact: availableWidth > 0 && availableWidth < SINGLE_ROW_MIN_WIDTH,
-      };
+      return cachedScreen ? { screen: cachedScreen, rows: cachedRows } : null;
     };
 
     const update = () => {
       frame = undefined;
-      const overlay = bounds.current;
+      const overlay = boundsRef.current;
       const buffer = terminal.buffer.active;
       if (!overlay || buffer.type !== 'normal' || !tracker) {
-        setVisible((current) => current.length ? [] : current);
+        hoveredBlockIdRef.current = null;
+        setLayout((current) => (current.failedRails.length === 0 && current.hoverBox === null ? current : EMPTY_LAYOUT));
         return;
       }
-      if (geometryDirty || !cachedGeometry) {
-        cachedGeometry = measureGeometry(overlay);
-        geometryDirty = false;
-      }
-      if (!cachedGeometry) {
-        setVisible((current) => current.length ? [] : current);
+      const elements = syncObservedElements(overlay);
+      if (!elements || terminal.rows <= 0) {
+        setLayout((current) => (current.failedRails.length === 0 && current.hoverBox === null ? current : EMPTY_LAYOUT));
         return;
       }
-      const { viewportY } = buffer;
-      const { offset, rowHeight, compact: nextCompact } = cachedGeometry;
-      setCompact((current) => (current === nextCompact ? current : nextCompact));
-      const rows = new Map<number, TerminalCommandBlock>();
-      for (const block of tracker.list()) {
-        const line = block.prompt?.line;
-        if (block.lifecycle && line !== undefined && line >= viewportY && line < viewportY + terminal.rows) {
-          rows.set(line, block);
+      const blocks = tracker.list();
+      if (pointerInside && !selecting && Number.isFinite(lastClientY)) {
+        const row = terminalBufferRowAtClientY(terminal, lastClientY);
+        const hit = row === null ? undefined : findTerminalCommandBlockAtRow(terminal, blocks, row);
+        hoveredBlockIdRef.current = hit?.id ?? null;
+      }
+
+      const viewportY = buffer.viewportY;
+      const hoveredId = selecting ? null : hoveredBlockIdRef.current;
+      const visibleFailed: Array<{ id: number; first: number; last: number }> = [];
+      let hoveredRange: { id: number; first: number; last: number } | null = null;
+
+      for (const block of blocks) {
+        const lifecycle = block.lifecycle;
+        if (!lifecycle) continue;
+        if (hoveredId !== null && block.id === hoveredId) {
+          const range = terminalCommandBlockRowRange(terminal, block);
+          if (range) {
+            const first = Math.max(0, range.start - viewportY);
+            const last = Math.min(terminal.rows - 1, range.end - viewportY);
+            if (first <= last) hoveredRange = { id: block.id, first, last };
+          }
+        }
+        if (lifecycle.phase === 'completed' && (lifecycle.exitCode ?? 0) !== 0) {
+          const lineRange = terminalCommandLineRange(terminal, block);
+          if (!lineRange) continue;
+          const first = Math.max(0, lineRange.start - viewportY);
+          const last = Math.min(terminal.rows - 1, lineRange.end - viewportY);
+          if (first <= last) visibleFailed.push({ id: block.id, first, last });
         }
       }
-      const visibleBlocks = [...rows].map(([line, block]) => ({ block, top: offset + (line - viewportY + 0.5) * rowHeight }));
-      setVisible((current) => current.length === visibleBlocks.length && current.every((item, index) =>
-        item.block === visibleBlocks[index].block && item.top === visibleBlocks[index].top,
-      ) ? current : visibleBlocks);
+
+      if (visibleFailed.length === 0 && hoveredRange === null) {
+        setLayout((current) => (current.failedRails.length === 0 && current.hoverBox === null ? current : EMPTY_LAYOUT));
+        return;
+      }
+
+      const { screen, rows } = elements;
+      const cellHeight = resolveCellHeight(terminal, screen);
+      const overlayRect = overlay.getBoundingClientRect();
+      const screenRect = screen.getBoundingClientRect();
+
+      const failedRails: RowBox[] = [];
+      for (const item of visibleFailed) {
+        const box = measureViewportRange(terminal, overlayRect, screenRect, rows, item.first, item.last, cellHeight);
+        if (box) failedRails.push({ id: item.id, top: box.top, height: box.height });
+      }
+
+      let hoverBox: RowBox | null = null;
+      if (hoveredRange) {
+        const box = measureViewportRange(terminal, overlayRect, screenRect, rows, hoveredRange.first, hoveredRange.last, cellHeight);
+        if (box) hoverBox = { id: hoveredRange.id, top: box.top, height: box.height };
+      }
+
+      const nextLayout: OverlayLayout = { failedRails, hoverBox };
+      setLayout((current) => (sameLayout(current, nextLayout) ? current : nextLayout));
     };
-    const schedule = () => { if (frame === undefined) frame = requestAnimationFrame(update); };
+
     scheduleRef.current = schedule;
     schedule();
-    const disposables = [terminal.onScroll(schedule), terminal.onResize(invalidateGeometry),
-      terminal.buffer.onBufferChange(invalidateGeometry)];
-    if (observer && bounds.current) observer.observe(bounds.current);
+
+    const host = boundsRef.current?.parentElement ?? null;
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.clientX === lastClientX && event.clientY === lastClientY) return;
+      pointerInside = true;
+      lastClientX = event.clientX;
+      lastClientY = event.clientY;
+      if (selecting || event.buttons !== 0 || !tracker || terminal.buffer.active.type !== 'normal') {
+        if (hoveredBlockIdRef.current !== null) {
+          hoveredBlockIdRef.current = null;
+          schedule();
+        }
+        return;
+      }
+      const row = terminalBufferRowAtClientY(terminal, event.clientY);
+      const hit = row === null ? undefined : findTerminalCommandBlockAtRow(terminal, tracker.list(), row);
+      const nextId = hit?.id ?? null;
+      if (nextId !== hoveredBlockIdRef.current) {
+        hoveredBlockIdRef.current = nextId;
+        schedule();
+      }
+    };
+    const handlePointerLeave = () => {
+      pointerInside = false;
+      lastClientX = Number.NaN;
+      lastClientY = Number.NaN;
+      if (hoveredBlockIdRef.current !== null) {
+        hoveredBlockIdRef.current = null;
+        schedule();
+      }
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      selecting = true;
+      if (hoveredBlockIdRef.current !== null) {
+        hoveredBlockIdRef.current = null;
+        schedule();
+      }
+    };
+    const handlePointerEnd = () => {
+      if (!selecting) return;
+      selecting = false;
+    };
+
+    if (host) {
+      host.addEventListener('pointermove', handlePointerMove, { passive: true });
+      host.addEventListener('pointerleave', handlePointerLeave);
+      host.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    }
+    window.addEventListener('pointerup', handlePointerEnd, { passive: true });
+    window.addEventListener('pointercancel', handlePointerEnd, { passive: true });
+
+    const disposables = [
+      terminal.onScroll(schedule),
+      terminal.onResize(schedule),
+      terminal.onRender(() => {
+        if (hoveredBlockIdRef.current !== null) schedule();
+      }),
+      terminal.buffer.onBufferChange(schedule),
+    ];
+    if (observer && boundsRef.current) observer.observe(boundsRef.current);
+
     return () => {
       scheduleRef.current = null;
       if (frame !== undefined) cancelAnimationFrame(frame);
       observer?.disconnect();
       disposables.forEach((disposable) => disposable.dispose());
+      if (host) {
+        host.removeEventListener('pointermove', handlePointerMove);
+        host.removeEventListener('pointerleave', handlePointerLeave);
+        host.removeEventListener('pointerdown', handlePointerDown);
+      }
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
     };
   }, [terminal, tracker]);
 
@@ -121,85 +304,32 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
     scheduleRef.current?.();
   }, [revision]);
 
-  const read = (block: TerminalCommandBlock): string | null => {
-    const contents = readTerminalCommandOutput(terminal, block);
-    if (contents === null) error(t('terminal.commandBlock.outputUnavailable'));
-    return contents;
-  };
-
-  return <div ref={bounds} className="pointer-events-none absolute inset-y-0 left-0.5 w-2" data-terminal-command-overlay>
-    {visible.map(({ block, top }) => {
-      const lifecycle = block.lifecycle!;
-      const running = lifecycle.phase === 'running';
-      const failed = !running && (lifecycle.exitCode ?? 0) !== 0;
-      const label = running ? t('terminal.commandBlock.running') : t('terminal.commandBlock.result', {
-        code: lifecycle.exitCode ?? 0, seconds: ((lifecycle.durationMs ?? 0) / 1000).toFixed(1),
-      });
-      const copied = copiedBlockId === block.id;
-      return <div key={block.id} className="pointer-events-auto absolute left-0 -translate-y-1/2" style={{ top }}>
-        <Popover open={openBlockId === block.id} onOpenChange={(next) => setOpenBlockId(next ? block.id : (current) => (current === block.id ? null : current))}>
-          <PopoverTrigger openOnHover delay={300} aria-label={label} className="group/command-dot grid h-4 w-2 cursor-pointer place-items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
-            <span aria-hidden="true"
-              style={running ? { backgroundColor: runningDotColor } : undefined}
-              className={cn('size-1.5 rounded-full ring-1 ring-black/15 transition-transform duration-150 group-hover/command-dot:scale-125 group-data-[popup-open]/command-dot:scale-125 dark:ring-white/20',
-                running ? 'motion-safe:animate-pulse' : failed ? 'bg-destructive' : 'bg-app-success')} />
-          </PopoverTrigger>
-          <PopoverContent
-            side="right"
-            align="center"
-            sideOffset={6}
-            collisionPadding={8}
-            className={cn(
-              'w-fit max-w-[min(28rem,calc(100vw-2rem))] gap-1 rounded-lg p-1 text-xs',
-              compact ? 'flex-col items-start' : 'flex-row flex-wrap items-center',
-            )}
-          >
-            <PopoverTitle className={cn(
-              'inline-flex h-6 items-center gap-1 whitespace-nowrap px-2 text-xs leading-none tabular-nums',
-              failed ? 'font-medium text-destructive' : 'font-normal text-muted-foreground',
-            )}>
-              <span
-                aria-hidden="true"
-                style={running ? { backgroundColor: runningDotColor } : undefined}
-                className={cn(
-                  'size-1.5 shrink-0 rounded-full',
-                  running ? 'motion-safe:animate-pulse' : failed ? 'bg-destructive' : 'bg-app-success',
-                )}
-              />
-              <span>{label}</span>
-            </PopoverTitle>
-            {!running && !compact && <Separator orientation="vertical" className="h-3.5 data-vertical:self-center" />}
-            {!running && <div className="flex flex-wrap items-center gap-0.5">
-              <Button size="xs" variant="ghost" disabled={!block.end} onClick={() => {
-                const output = read(block);
-                if (output === null) return;
-                void writeClipboardText(output).then(() => {
-                  if (copyTimer.current !== undefined) clearTimeout(copyTimer.current);
-                  setCopiedBlockId(block.id);
-                  copyTimer.current = setTimeout(() => {
-                    copyTimer.current = undefined;
-                    setCopiedBlockId((current) => (current === block.id ? null : current));
-                  }, 1500);
-                }).catch(() => error(t('terminal.feedback.copyFailed')));
-              }}>
-                <CopyFeedbackLabel copied={copied} label={t('terminal.commandBlock.copy')} className="text-center" />
-              </Button>
-              <Button size="xs" variant={failed ? 'soft' : 'ghost'} disabled={!block.end} onClick={() => {
-                const output = read(block);
-                if (output === null) return;
-                setOpenBlockId(null);
-                sendTerminalTextToAi(sessionId, [
-                  t('terminal.commandBlock.draft', { code: lifecycle.exitCode ?? 0, directory: lifecycle.cwd }),
-                  output.slice(0, 16_000),
-                  ...(output.length > 16_000 ? [t('terminal.commandBlock.truncated')] : []),
-                ].join('\n\n'));
-              }}>
-                <span>{t('terminal.commandBlock.diagnose')}</span>
-              </Button>
-            </div>}
-          </PopoverContent>
-        </Popover>
-      </div>;
-    })}
-  </div>;
+  return (
+    <div
+      ref={boundsRef}
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+      data-terminal-command-overlay
+      aria-hidden="true"
+    >
+      {layout.hoverBox && (
+        <div
+          className="terminal-command-block-hover"
+          data-terminal-command-hover={layout.hoverBox.id}
+          style={{
+            top: `${layout.hoverBox.top}px`,
+            height: `${layout.hoverBox.height}px`,
+            '--terminal-block-hover-color': hoverColor,
+          } as React.CSSProperties}
+        />
+      )}
+      {layout.failedRails.map((rail) => (
+        <div
+          key={rail.id}
+          className="terminal-command-block-failed-rail"
+          data-terminal-command-failed={rail.id}
+          style={{ top: `${rail.top}px`, height: `${rail.height}px` }}
+        />
+      ))}
+    </div>
+  );
 }
