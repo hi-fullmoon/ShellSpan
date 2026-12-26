@@ -108,8 +108,8 @@ try {
           await ready.press('Enter');
           assert.equal(await page.evaluate(() => window.recovery.recoveryActions().at(-1)), 'verify');
           await page.evaluate(() => window.recovery.verifyContinuation(true));
-          assert.equal((await checking.innerText()).trim(), labels.pending);
           assert.equal(await checking.isDisabled(), true);
+          assert.equal(await checking.locator('[data-slot="spinner"]').count(), 1);
           assert.deepEqual(await geometryOf(unavailable), beforeVerification, 'Verification must keep the notice and action in place');
           await page.evaluate(() => window.recovery.verifyContinuation(false));
           await ready.waitFor();

@@ -384,8 +384,9 @@ async function verify() {
     await eventually(async () => await promptReady() === false, 'Real command did not make the shell busy');
     flushSync(() => agent!.continueOnReconnectedTerminal!());
     assert(agent!.terminalReconnectBusy, 'Restore did not expose its pending state');
-    const checking = findAction(t('ai.workspace.reconnectChecking'));
-    assert(checking?.disabled, 'Restore action remained enabled during verification');
+    const pendingButton = findAction(t('ai.workspace.continueOnReconnectedTerminal'));
+    assert(pendingButton?.getAttribute('aria-busy') === 'true', 'Restore action did not expose aria-busy during verification');
+    assert(!pendingButton.disabled, 'Restore action flashed disabled before the busy delay threshold');
     await eventually(() => !agent!.terminalReconnectBusy && Boolean(agent!.composer.lastError),
       'Busy execution did not produce an actionable verification error');
     assert(agent!.composer.lastError!.message === t('ai.workspace.reconnectUnsettled'), 'Busy execution did not report unsettled work');

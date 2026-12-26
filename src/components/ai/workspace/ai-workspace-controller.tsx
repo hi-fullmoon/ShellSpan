@@ -1323,6 +1323,7 @@ export function AiWorkspaceController({
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
       onContinueInDirect={controller.continueReconnectedInDirect ?? undefined}
       terminalReconnectBusy={controller.terminalReconnectBusy}
+      terminalReconnectBusyVisible={controller.terminalReconnectBusyVisible}
       terminalReconnectDisabled={reconnectActionDisabled}
       onReconnectTerminal={scope === 'terminal' && activeTerminalId
         && (terminalRecovery || controller.agentUnavailableAction === 'reconnect')

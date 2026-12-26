@@ -407,6 +407,42 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(container.querySelector('output')).toHaveTextContent('continued');
   });
 
+  it('keeps reconnect copy stable and switches the action to an in-place spinner only when busy is visible', () => {
+    const description = 'Verify the current connection to continue. Earlier commands will not run automatically.';
+    const { container, rerender } = render(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('failed')}
+        readOnlySession
+        terminalReconnectBusy
+        terminalReconnectBusyVisible={false}
+        onContinueOnReconnectedTerminal={() => undefined}
+      />,
+    );
+    const notices = container.querySelector<HTMLElement>('[data-slot="ai-workspace-status-notices"]')!;
+    expect(within(notices).getByText(description)).toBeVisible();
+    const pendingAction = within(notices).getByRole('button', { name: 'Verify and continue' });
+    expect(pendingAction).toBeEnabled();
+    expect(pendingAction).toHaveAttribute('aria-busy', 'true');
+    expect(pendingAction.querySelector('[data-slot="spinner"]')).toBeNull();
+
+    rerender(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('failed')}
+        readOnlySession
+        terminalReconnectBusy
+        terminalReconnectBusyVisible
+        onContinueOnReconnectedTerminal={() => undefined}
+      />,
+    );
+    expect(within(notices).getByText(description)).toBeVisible();
+    const busyAction = within(notices).getByRole('button', { name: 'Verifying connection…' });
+    expect(busyAction).toBeDisabled();
+    expect(busyAction).toHaveAttribute('aria-busy', 'true');
+    expect(busyAction.querySelector('[data-slot="spinner"]')).not.toBeNull();
+  });
+
   it('renders warning reconnect and Direct continuation actions together without decorative icons', async () => {
     const user = userEvent.setup();
     const onReconnect = vi.fn();

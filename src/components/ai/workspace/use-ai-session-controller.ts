@@ -239,6 +239,7 @@ export interface AiSessionController {
   readonly stop: () => void;
   readonly continueOnReconnectedTerminal: (() => void) | null;
   readonly terminalReconnectBusy: boolean;
+  readonly terminalReconnectBusyVisible: boolean;
   readonly historicalContinuationAvailable: boolean;
   readonly historicalContinuationBusy: boolean;
   readonly historicalContinuationError: string | null;
@@ -299,6 +300,8 @@ export interface AiQueueMutationState {
   readonly error: string | null;
   readonly conflict: boolean;
 }
+
+const TERMINAL_RECONNECT_BUSY_DELAY_MS = 150;
 
 function runtimeTarget(session: TerminalSession, workspaceRoot?: string): AgentSessionTarget {
   const local = session.host === 'local' && session.port === 0;
@@ -548,7 +551,16 @@ export function useAiSessionController({
   const historicalContinuationAbortRef = useRef<AbortController | null>(null);
   const terminalReconnectAttempt = useRef<string | null>(null);
   const terminalReconnectPending = useRef(false);
+  const terminalReconnectBusyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [terminalReconnectBusy, setTerminalReconnectBusy] = useState(false);
+  const [terminalReconnectBusyVisible, setTerminalReconnectBusyVisible] = useState(false);
+  const clearTerminalReconnectBusyTimer = useCallback((): void => {
+    if (terminalReconnectBusyTimerRef.current !== null) {
+      clearTimeout(terminalReconnectBusyTimerRef.current);
+      terminalReconnectBusyTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearTerminalReconnectBusyTimer, [clearTerminalReconnectBusyTimer]);
   const [directContinuationScope, setDirectContinuationScope] = useState<string | null>(null);
   const [openedSessionId, setOpenedSessionId] = useState<string | null>(initialAgentWorkspaceSessionId);
   const [optimistic, setOptimistic] = useState<readonly AiOptimisticSubmission[]>([]);
@@ -1902,7 +1914,13 @@ export function useAiSessionController({
     const previousPermission = current.snapshot.value.header.permissionMode;
     terminalReconnectPending.current = true;
     setTerminalReconnectBusy(true);
-    dispatch({ type: 'error.dismissed' });
+    clearTerminalReconnectBusyTimer();
+    terminalReconnectBusyTimerRef.current = setTimeout(() => {
+      terminalReconnectBusyTimerRef.current = null;
+      if (mountedRef.current && terminalReconnectPending.current) {
+        setTerminalReconnectBusyVisible(true);
+      }
+    }, TERMINAL_RECONNECT_BUSY_DELAY_MS);
     const reconnect = adapter.reconnectTerminal;
     const restore = async (): Promise<AiSessionView> => {
       await flushAiSettingsPreferences().catch(() => undefined);
@@ -1940,10 +1958,14 @@ export function useAiSessionController({
         dispatch({ type: 'error.reported', error: { ...normalized, message: t(terminalReconnectErrorKey(normalized.message)) } });
       }
     }).finally(() => {
+      clearTerminalReconnectBusyTimer();
       terminalReconnectPending.current = false;
-      if (mountedRef.current) setTerminalReconnectBusy(false);
+      if (mountedRef.current) {
+        setTerminalReconnectBusy(false);
+        setTerminalReconnectBusyVisible(false);
+      }
     });
-  }, [activeTerminal, adapter, dispatch, agentWorkspaceMode, t]);
+  }, [activeTerminal, adapter, clearTerminalReconnectBusyTimer, dispatch, agentWorkspaceMode, t]);
   useEffect(() => {
     if (!active || terminalReconnectBusy || !canContinueReconnectedView || !visibleView || !activeTerminal) return;
     const key = JSON.stringify([visibleView.summary.id, activeTerminal.sessionId]);
@@ -2049,7 +2071,7 @@ export function useAiSessionController({
     : boundTerminalUnavailableNotice
       ? boundTerminalUnavailableNotice
     : canVerifyCurrentTerminal
-      ? { reason: t(terminalReconnectBusy ? 'ai.workspace.reconnectChecking' : 'ai.workspace.reconnectAvailable'), action: 'continue' }
+      ? { reason: t('ai.workspace.reconnectAvailable'), action: 'continue' }
     : canContinueHistoricalView
       ? (terminalUnavailable ?? { reason: null, action: 'none' })
     : sessionProviderResolution.error
@@ -3609,6 +3631,7 @@ export function useAiSessionController({
     stop: () => dispatch({ type: 'stop.requested' }),
     continueOnReconnectedTerminal: canVerifyCurrentTerminal ? reconnectAgentTerminal : null,
     terminalReconnectBusy,
+    terminalReconnectBusyVisible,
     historicalContinuationAvailable: canContinueHistoricalView,
     historicalContinuationBusy,
     historicalContinuationError,

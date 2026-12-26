@@ -251,4 +251,45 @@ describe('localized workspace errors', () => {
     expect(await screen.findByText(t('ai.error.terminalContextTargetMismatch'))).toBeVisible();
     expect(screen.queryByText('TERMINAL_CONTEXT_TARGET_MISMATCH')).not.toBeInTheDocument();
   });
+
+  it('pulses the existing error notice in place when the same error is reported again', () => {
+    const message = t('ai.workspace.reconnectUnsettled');
+    const first = { kind: 'unknown' as const, message, retryable: false };
+    const { container, rerender } = render(
+      <AiWorkspaceErrorNotices
+        composerState={createAiComposerState({ phase: 'error', lastError: first })}
+        animateOnMount={false}
+      />,
+    );
+    const notice = container.querySelector<HTMLElement>('[data-ai-error-notice]')!;
+    expect(notice).not.toHaveAttribute('data-repeat-pulse');
+
+    rerender(
+      <AiWorkspaceErrorNotices
+        composerState={createAiComposerState({ phase: 'error', lastError: { ...first } })}
+        animateOnMount={false}
+      />,
+    );
+    expect(container.querySelector('[data-ai-error-notice]')).toBe(notice);
+    expect(notice).toHaveAttribute('data-repeat-pulse', 'a');
+
+    rerender(
+      <AiWorkspaceErrorNotices
+        composerState={createAiComposerState({ phase: 'error', lastError: { ...first } })}
+        animateOnMount={false}
+      />,
+    );
+    expect(notice).toHaveAttribute('data-repeat-pulse', 'b');
+
+    rerender(
+      <AiWorkspaceErrorNotices
+        composerState={createAiComposerState({
+          phase: 'error',
+          lastError: { kind: 'unknown', message: t('ai.workspace.reconnectFailed'), retryable: false },
+        })}
+        animateOnMount={false}
+      />,
+    );
+    expect(notice).not.toHaveAttribute('data-repeat-pulse');
+  });
 });

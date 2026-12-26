@@ -43,7 +43,7 @@ export async function mount(host: HTMLElement, locale: Locale) {
     recoveryActions: () => [...recoveryActions],
     verifyContinuation(busy: boolean) {
       flushSync(() => root.render(<AiWorkspaceRoot scope="terminal" canStartAgent view={null}
-        agentUnavailableReason={t(busy ? 'ai.workspace.reconnectChecking' : 'ai.workspace.reconnectAvailable')}
+        agentUnavailableReason={t('ai.workspace.reconnectAvailable')}
         terminalReconnectBusy={busy} onContinueOnReconnectedTerminal={() => { recoveryActions.push('verify'); }} />));
       return { ready: t('ai.workspace.continueOnReconnectedTerminal'), pending: t('ai.workspace.reconnectChecking') };
     },

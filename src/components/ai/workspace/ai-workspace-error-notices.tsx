@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '@/hooks/useI18n';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import type { AiComposerState } from '@/lib/ai/composer-machine';
@@ -32,8 +33,25 @@ export function AiWorkspaceErrorNotices({
   const drafts = composerState?.failedDrafts ?? [];
   // The reducer retains the same failure in lastError and failedDrafts. Render it once.
   const operationError = composerState?.lastError;
-  const showOperationError = operationError && operationError !== syncError
-    && !drafts.some(failed => failed.error === operationError);
+  const showOperationError = Boolean(
+    operationError && operationError !== syncError
+    && !drafts.some(failed => failed.error === operationError),
+  );
+  const prevOperationErrorRef = useRef<AiSessionError | null | undefined>(undefined);
+  const [repeatPulse, setRepeatPulse] = useState<'a' | 'b' | null>(null);
+  useEffect(() => {
+    const prev = prevOperationErrorRef.current;
+    prevOperationErrorRef.current = showOperationError ? operationError : null;
+    if (!showOperationError || !operationError) {
+      setRepeatPulse(null);
+      return;
+    }
+    if (prev && prev !== operationError && prev.message === operationError.message) {
+      setRepeatPulse((current) => (current === 'a' ? 'b' : 'a'));
+    } else if (prev && prev.message !== operationError.message) {
+      setRepeatPulse(null);
+    }
+  }, [operationError, showOperationError]);
   const retrying = syncRecovery?.retrying ?? false;
 
   return (
@@ -79,8 +97,9 @@ export function AiWorkspaceErrorNotices({
         ) : null}
       </AiNoticeTransition>
       <AiNoticeTransition animateOnMount={animateOnMount} settling={settling}>
-        {showOperationError ? (
+        {showOperationError && operationError ? (
           <AiErrorNotice
+            data-repeat-pulse={repeatPulse ?? undefined}
             title={t('ai.workspace.recovery.title')}
             action={onDismissError && (
               <AiNoticeAction

@@ -3481,6 +3481,108 @@ describe('Queue mutation controller', () => {
     }
   });
 
+  it('delays reconnect busy visibility and retains the prior error across fast retries until settled', async () => {
+    vi.useFakeTimers();
+    try {
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-fresh',
+        sessions: [{
+          sessionId: 'terminal-fresh',
+          title: 'prod',
+          host: 'example.test',
+          port: 22,
+          username: 'tester',
+          status: 'connected',
+        }],
+      });
+      const base = runningAgentView('agent-retry', 'terminal-old');
+      const beforeView: AiSessionView = {
+        ...base,
+        status: 'idle',
+        summary: { ...base.summary, status: 'idle' },
+        snapshot: {
+          kind: 'agent',
+          value: {
+            ...base.snapshot.value,
+            status: 'idle',
+            ended: false,
+            header: { ...base.snapshot.value.header, executionSurface: 'direct' },
+          },
+        },
+      };
+      const afterView: AiSessionView = {
+        ...beforeView,
+        snapshot: {
+          kind: 'agent',
+          value: {
+            ...beforeView.snapshot.value,
+            header: {
+              ...beforeView.snapshot.value.header,
+              target: { ...beforeView.snapshot.value.header.target!, sessionId: 'terminal-fresh' },
+            },
+          },
+        },
+      };
+
+      let resolveAttempt!: (value: AiSessionView) => void;
+      let rejectAttempt!: (reason?: unknown) => void;
+      const reconnectTerminal = vi.fn(() => new Promise<AiSessionView>((resolve, reject) => {
+        resolveAttempt = resolve;
+        rejectAttempt = reject;
+      }));
+      const testAdapter = adapter({
+        list: vi.fn(async () => ({ sessions: [beforeView.summary] })),
+        open: vi.fn(async () => beforeView),
+        reconnectTerminal,
+      });
+      const hook = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: testAdapter }));
+      act(() => hook.result.current.openSession(beforeView.summary));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(hook.result.current.continueOnReconnectedTerminal).toBeTruthy();
+
+      // Fast failure (<150ms): never flashes busy visible and keeps description copy stable.
+      act(() => hook.result.current.continueOnReconnectedTerminal?.());
+      expect(hook.result.current.terminalReconnectBusy).toBe(true);
+      expect(hook.result.current.terminalReconnectBusyVisible).toBe(false);
+      expect(hook.result.current.agentUnavailableReason).toBe(t('ai.workspace.reconnectAvailable'));
+
+      // Duplicate clicks during the delay window are ignored.
+      act(() => hook.result.current.continueOnReconnectedTerminal?.());
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(reconnectTerminal).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        rejectAttempt(new Error('terminal reconnect requires a settled driver'));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(hook.result.current.terminalReconnectBusy).toBe(false);
+      expect(hook.result.current.terminalReconnectBusyVisible).toBe(false);
+      const firstError = hook.result.current.composer.lastError;
+      expect(firstError?.message).toBe(t('ai.workspace.reconnectUnsettled'));
+
+      // Second attempt: retains the existing error while in flight, exposes busy indicator after 150ms,
+      // and clears the error once verification succeeds.
+      act(() => hook.result.current.continueOnReconnectedTerminal?.());
+      expect(hook.result.current.composer.lastError).toBe(firstError);
+      expect(hook.result.current.terminalReconnectBusyVisible).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(reconnectTerminal).toHaveBeenCalledTimes(2);
+      expect(hook.result.current.terminalReconnectBusyVisible).toBe(true);
+      expect(hook.result.current.agentUnavailableReason).toBe(t('ai.workspace.reconnectAvailable'));
+
+      await act(async () => {
+        resolveAttempt(afterView);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(hook.result.current.terminalReconnectBusy).toBe(false);
+      expect(hook.result.current.terminalReconnectBusyVisible).toBe(false);
+      expect(hook.result.current.composer.lastError).toBeNull();
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('wires Continue generation through AiWorkspaceController without overwriting the current draft', async () => {
     connectedTerminal('terminal-1');
     const base = runningAgentView('agent-interrupted', 'terminal-1');

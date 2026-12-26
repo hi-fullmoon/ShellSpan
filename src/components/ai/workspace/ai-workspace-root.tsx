@@ -327,6 +327,7 @@ export interface AiWorkspaceRootProps {
   readonly onContinueOnReconnectedTerminal?: () => void;
   readonly onContinueInDirect?: () => void;
   readonly terminalReconnectBusy?: boolean;
+  readonly terminalReconnectBusyVisible?: boolean;
   readonly terminalReconnectDisabled?: boolean;
   readonly onReconnectTerminal?: () => void;
   readonly onStopAndReconnect?: () => void;
@@ -464,6 +465,7 @@ export function AiWorkspaceRoot({
   onContinueOnReconnectedTerminal,
   onContinueInDirect,
   terminalReconnectBusy = false,
+  terminalReconnectBusyVisible = terminalReconnectBusy,
   terminalReconnectDisabled = false,
   onReconnectTerminal,
   onStopAndReconnect,
@@ -992,11 +994,11 @@ export function AiWorkspaceRoot({
               : 'none'
   );
   const availabilityWarning = terminalConflict || agentUnavailableTone === 'warning';
-  const verifyingConnection = resolvedAvailabilityAction === 'continue' && Boolean(onContinueOnReconnectedTerminal);
+  const showReconnectBusy = terminalReconnectBusyVisible;
   const verificationReady = t('ai.workspace.reconnectAvailable');
   const verificationPending = t('ai.workspace.reconnectChecking');
   const availabilityDescription = agentUnavailableReason ?? (onContinueOnReconnectedTerminal
-    ? (terminalReconnectBusy ? verificationPending : verificationReady)
+    ? verificationReady
     : t('ai.workspace.sessions.previousTerminalReadOnly'));
   const hasDualAvailabilityActions = resolvedAvailabilityAction === 'reconnect'
     && Boolean(onReconnectTerminal && onContinueInDirect);
@@ -1044,11 +1046,21 @@ export function AiWorkspaceRoot({
       ? <AiNoticeAction onClick={onContinueInDirect}>{t('ai.workspace.continueInDirect')}</AiNoticeAction>
       : resolvedAvailabilityAction === 'continue' && onContinueOnReconnectedTerminal
         ? <AiNoticeAction
-          disabled={terminalReconnectBusy}
+          disabled={showReconnectBusy}
           aria-busy={terminalReconnectBusy || undefined}
+          aria-label={showReconnectBusy ? verificationPending : undefined}
           onClick={onContinueOnReconnectedTerminal}>
-          <StableContent className="justify-items-end" active={terminalReconnectBusy ? 1 : 0}
-            variants={[t('ai.workspace.continueOnReconnectedTerminal'), verificationPending]} />
+          <span className="inline-grid place-items-center">
+            <span
+              className={cn('col-start-1 row-start-1', showReconnectBusy && 'invisible')}
+              aria-hidden={showReconnectBusy || undefined}
+            >
+              {t('ai.workspace.continueOnReconnectedTerminal')}
+            </span>
+            {showReconnectBusy && (
+              <Spinner aria-hidden="true" className="col-start-1 row-start-1 size-3" />
+            )}
+          </span>
         </AiNoticeAction>
         : resolvedAvailabilityAction === 'openSettings' && onOpenModel
           ? <AiNoticeAction onClick={onOpenModel}>{t('ai.workspace.status.openSettings')}</AiNoticeAction>
@@ -1634,11 +1646,7 @@ export function AiWorkspaceRoot({
                     <Alert id={availabilityHintId} variant={availabilityWarning ? 'warning' : 'info'} size="sm" role="status" aria-label={t('agent.availability.title')}>
                       {availabilityWarning ? <TriangleAlertIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
                       <AlertDescription className="flex min-w-0 flex-wrap items-start gap-1 break-words">
-                        {verifyingConnection ? (
-                          <StableContent className={availabilityCopyClass} active={0} variants={[
-                            availabilityDescription, terminalReconnectBusy ? verificationReady : verificationPending,
-                          ]} />
-                        ) : <span className={availabilityCopyClass}>{availabilityDescription}</span>}
+                        <span className={availabilityCopyClass}>{availabilityDescription}</span>
                         {availabilityAction}
                       </AlertDescription>
                     </Alert>
