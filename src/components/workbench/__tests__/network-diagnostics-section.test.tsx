@@ -430,4 +430,42 @@ describe('NetworkDiagnosticsSection', () => {
     expect(screen.getByText('settings.network.detail.timedOut')).toBeInTheDocument();
     expect(screen.getByText('settings.network.probe.commandUnavailable')).toBeInTheDocument();
   });
+
+  it('frames custom target probe with labeled port InputGroup, dedicated checks row, active quick-fill preset, and dashed empty state', async () => {
+    const { container } = render(<NetworkDiagnosticsSection />);
+    await screen.findByText('en0');
+
+    const targetInput = screen.getByLabelText('settings.network.probe.targetLabel');
+    const portInput = screen.getByLabelText('settings.network.probe.portLabel');
+    const portGroup = portInput.closest('[data-slot="input-group"]');
+
+    expect(targetInput).toHaveClass('h-8', 'font-mono', 'text-xs');
+    expect(portGroup).not.toBeNull();
+    expect(portGroup).toHaveClass('h-8', 'rounded-md', 'bg-input-surface');
+    expect(portGroup?.querySelector('[data-slot="input-group-addon"]')).toHaveTextContent(
+      'settings.network.probe.portLabel',
+    );
+    expect(portInput).toHaveAttribute('data-slot', 'input-group-control');
+    expect(portInput).toHaveClass('font-mono', 'text-xs');
+
+    // Quick-fill preset reflects current target and switches cleanly on click
+    const githubPreset = screen.getByRole('button', { name: 'api.github.com' });
+    const cloudflarePreset = screen.getByRole('button', { name: '1.1.1.1' });
+    expect(githubPreset).toHaveClass('bg-muted', 'text-foreground');
+    expect(cloudflarePreset).not.toHaveClass('bg-muted');
+    fireEvent.click(cloudflarePreset);
+    expect(targetInput).toHaveValue('1.1.1.1');
+    expect(cloudflarePreset).toHaveClass('bg-muted', 'text-foreground');
+    expect(githubPreset).not.toHaveClass('bg-muted');
+
+    // Checks row has visible label and separates checks from quick-fill controls
+    const checksGroup = screen.getByRole('group', { name: 'settings.network.probe.checksLabel' });
+    expect(checksGroup.parentElement).toHaveTextContent('settings.network.probe.checksLabel');
+    expect(checksGroup.parentElement).not.toHaveTextContent('settings.network.probe.quickFill');
+
+    // Empty result panel uses the unified dashed muted empty-state styling
+    const emptyPanel = container.querySelector('[data-slot="network-probe-empty"]');
+    expect(emptyPanel).not.toBeNull();
+    expect(emptyPanel).toHaveClass('border-dashed', 'bg-muted/30', 'text-center');
+  });
 });

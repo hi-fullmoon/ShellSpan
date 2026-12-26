@@ -5,6 +5,12 @@ import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from '@/components/ui/input-group';
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/hooks/useI18n';
 import {
@@ -907,13 +913,12 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
             variant="outline"
             disabled={!hasCopyableData}
             onClick={() => void handleCopySummary()}
-            className="h-8"
           >
             {t('settings.network.probe.copySummary')}
           </Button>
         )}
       >
-        <div className="space-y-3 p-4">
+        <div className="space-y-2.5 px-4 py-3.5">
           <form
             className="flex flex-col gap-2 @min-[34rem]:flex-row @min-[34rem]:items-center"
             onSubmit={(event) => {
@@ -930,26 +935,37 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
               }}
               placeholder={t('settings.network.probe.targetPlaceholder')}
               disabled={probeRunning}
-              className="h-8 min-w-0 flex-1"
+              className="h-8 min-w-0 font-mono text-xs @min-[34rem]:flex-1"
             />
             <div className="flex items-center gap-2">
-              <Input
-                aria-label={t('settings.network.probe.portLabel')}
-                value={portInput}
-                onChange={(event) => {
-                  setPortInput(event.target.value);
-                  if (probeError) setProbeError(null);
-                }}
-                placeholder={t('settings.network.probe.portPlaceholder')}
-                inputMode="numeric"
-                disabled={probeRunning}
-                className="h-8 w-24 font-mono tabular-nums"
-              />
+              <InputGroup
+                variant="transparent"
+                data-disabled={probeRunning ? 'true' : undefined}
+                className="h-8 min-w-0 flex-1 rounded-md bg-input-surface @min-[34rem]:w-32 @min-[34rem]:flex-none"
+              >
+                <InputGroupAddon align="inline-start" className="py-0 pr-0 pl-2.5">
+                  <InputGroupText className="text-xs font-normal text-muted-foreground">
+                    {t('settings.network.probe.portLabel')}
+                  </InputGroupText>
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label={t('settings.network.probe.portLabel')}
+                  value={portInput}
+                  onChange={(event) => {
+                    setPortInput(event.target.value);
+                    if (probeError) setProbeError(null);
+                  }}
+                  placeholder={t('settings.network.probe.portPlaceholder')}
+                  inputMode="numeric"
+                  disabled={probeRunning}
+                  className="h-full min-w-0 pr-2.5 pl-1.5 font-mono text-xs tabular-nums"
+                />
+              </InputGroup>
               <Button
                 type="submit"
                 size="sm"
                 variant={probeRunning ? 'outline' : 'default'}
-                className="h-8 min-w-[5.25rem] shrink-0"
+                className="min-w-[5.25rem] shrink-0"
               >
                 {probeRunning && <Spinner aria-hidden="true" />}
                 {probeRunning
@@ -959,56 +975,31 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
             </div>
           </form>
 
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <div
-              className="flex flex-wrap items-center gap-x-4 gap-y-2"
-              role="group"
-              aria-label={t('settings.network.probe.checksLabel')}
-            >
-              {PROBE_CHECK_KEYS.map(({ key, labelKey }) => {
-                const active = checks[key];
-                const checkboxId = `network-probe-check-${key}`;
-                return (
-                  <label
-                    key={key}
-                    htmlFor={checkboxId}
-                    className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground select-none',
-                      probeRunning && 'cursor-not-allowed opacity-50',
-                    )}
-                  >
-                    <Checkbox
-                      id={checkboxId}
-                      checked={active}
-                      disabled={probeRunning}
-                      onCheckedChange={() => handleToggleProbeCheck(key)}
-                    />
-                    <span>{t(labelKey)}</span>
-                  </label>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <span>{t('settings.network.probe.quickFill')}</span>
-              {QUICK_TARGETS.map((preset, index) => (
-                <React.Fragment key={preset.label}>
-                  {index > 0 && <span aria-hidden="true" className="text-border">·</span>}
-                  <button
-                    type="button"
-                    disabled={probeRunning}
-                    onClick={() => {
-                      setTargetInput(preset.target);
-                      setPortInput(preset.port);
-                      if (probeError) setProbeError(null);
-                    }}
-                    className="font-mono text-xs text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
-                  >
-                    {preset.label}
-                  </button>
-                </React.Fragment>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            <span>{t('settings.network.probe.quickFill')}</span>
+            {QUICK_TARGETS.map((preset) => {
+              const selected = targetInput === preset.target && portInput === preset.port;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  disabled={probeRunning}
+                  onClick={() => {
+                    setTargetInput(preset.target);
+                    setPortInput(preset.port);
+                    if (probeError) setProbeError(null);
+                  }}
+                  className={cn(
+                    'rounded px-1.5 py-0.5 font-mono text-xs transition-colors disabled:opacity-50',
+                    selected
+                      ? 'bg-muted text-foreground'
+                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
 
           {probeError && (
@@ -1018,14 +1009,51 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
           )}
         </div>
 
-        <div className="p-4">
+        <div className="flex flex-col gap-2 px-4 py-3 @min-[36rem]:flex-row @min-[36rem]:items-center @min-[36rem]:justify-between @min-[36rem]:gap-4">
+          <span className="shrink-0 text-xs font-medium text-muted-foreground">
+            {t('settings.network.probe.checksLabel')}
+          </span>
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 @min-[36rem]:justify-end"
+            role="group"
+            aria-label={t('settings.network.probe.checksLabel')}
+          >
+            {PROBE_CHECK_KEYS.map(({ key, labelKey }) => {
+              const active = checks[key];
+              const checkboxId = `network-probe-check-${key}`;
+              return (
+                <label
+                  key={key}
+                  htmlFor={checkboxId}
+                  className={cn(
+                    'inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground select-none',
+                    probeRunning && 'cursor-not-allowed opacity-50',
+                  )}
+                >
+                  <Checkbox
+                    id={checkboxId}
+                    checked={active}
+                    disabled={probeRunning}
+                    onCheckedChange={() => handleToggleProbeCheck(key)}
+                  />
+                  <span>{t(labelKey)}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
           {probeRunning ? (
-            <div className="flex items-center justify-center gap-1 py-6 text-xs text-muted-foreground">
+            <div className="flex items-center justify-center gap-1 rounded-lg border border-dashed border-border/75 bg-muted/30 px-4 py-4 text-xs text-muted-foreground">
               <Spinner aria-hidden="true" />
               <span>{t('settings.network.probe.running')}</span>
             </div>
           ) : !probeResult ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">
+            <div
+              data-slot="network-probe-empty"
+              className="rounded-lg border border-dashed border-border/75 bg-muted/30 px-4 py-4 text-center text-xs text-muted-foreground"
+            >
               {t('settings.network.probe.empty')}
             </div>
           ) : (
