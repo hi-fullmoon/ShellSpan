@@ -202,39 +202,6 @@ describe('OpenSSH config sync', () => {
     }));
   });
 
-  it('migrates legacy ~/.ssh/config password profiles to auto auth, SSH Config group, and syncSource', async () => {
-    const hosts = [{
-      alias: 'legacy',
-      host: '10.0.0.12',
-      port: 22,
-      username: 'root',
-    }];
-    const existing = makeProfile({
-      id: 'p-legacy',
-      name: 'legacy',
-      host: '10.0.0.12',
-      port: 22,
-      username: 'root',
-      authMethod: 'password',
-      group: '~/.ssh/config',
-    });
-    const updateProfile = vi.fn(async () => undefined);
-
-    const result = await syncOpenSshConfigProfiles(hosts, {
-      existingProfiles: [existing],
-      addProfile: vi.fn(),
-      updateProfile,
-      removeProfile: vi.fn(),
-    });
-
-    expect(result.updatedIds).toEqual(['p-legacy']);
-    expect(updateProfile).toHaveBeenCalledWith('p-legacy', {
-      group: OPENSSH_SYNC_GROUP,
-      authMethod: 'auto',
-      syncSource: { kind: 'sshConfig', alias: 'legacy' },
-    });
-  });
-
   it('rolls back updates and added profiles when a later write fails', async () => {
     const hosts = [
       { alias: 'existing-synced', host: '10.0.0.20', port: 22, username: 'root' },
@@ -267,9 +234,8 @@ describe('OpenSSH config sync', () => {
     expect(removeProfile).toHaveBeenCalledWith('p-added-first');
   });
 
-  it('formats canonical and legacy OpenSSH sync groups with the localized label', () => {
+  it('formats canonical OpenSSH sync group with the localized label', () => {
     expect(formatConnectionGroupLabel('SSH Config', 'SSH 配置')).toBe('SSH 配置');
-    expect(formatConnectionGroupLabel('~/.ssh/config', 'SSH 配置')).toBe('SSH 配置');
     expect(formatConnectionGroupLabel('Production', 'SSH 配置')).toBe('Production');
     expect(formatConnectionGroupLabel('   ', 'SSH 配置')).toBe('');
   });

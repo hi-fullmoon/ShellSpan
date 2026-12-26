@@ -46,11 +46,9 @@ interface ConnectionImportDependencies {
 }
 
 export const OPENSSH_SYNC_GROUP = 'SSH Config';
-const LEGACY_OPENSSH_SYNC_GROUP = '~/.ssh/config';
 
 export function isOpenSshSyncGroup(group: string | undefined): boolean {
-  const trimmed = group?.trim();
-  return trimmed === OPENSSH_SYNC_GROUP || trimmed === LEGACY_OPENSSH_SYNC_GROUP;
+  return group?.trim() === OPENSSH_SYNC_GROUP;
 }
 
 export function formatConnectionGroupLabel(
@@ -551,14 +549,14 @@ function sameSyncSource(
 }
 
 function isSyncedOpenSshProfile(profile: ConnectionProfile): boolean {
-  return profile.syncSource?.kind === 'sshConfig' || isOpenSshSyncGroup(profile.group);
+  return profile.syncSource?.kind === 'sshConfig';
 }
 
 /**
  * Syncs OpenSSH config hosts into ShellSpan profiles:
  * - Adds new hosts using `authMethod: 'auto'` with structured `syncSource` metadata
  *   and default group `SSH Config`, without duplicating local private keys into Keychain.
- * - Matches existing synced hosts via `syncSource.alias` (or legacy group fallback),
+ * - Matches existing synced hosts via `syncSource.alias`,
  *   so users can freely rename or regroup synced connections without losing sync tracking.
  * - Preserves manually created profiles outside OpenSSH sync on name/endpoint conflicts
  *   and never deletes local profiles when hosts are removed from `~/.ssh/config`.
@@ -595,11 +593,6 @@ export async function syncOpenSshConfigProfiles(
         (profile) =>
           profile.syncSource?.kind === 'sshConfig'
           && profile.syncSource.alias.toLocaleLowerCase() === normalizedAlias,
-      ) ?? dependencies.existingProfiles.find(
-        (profile) =>
-          !profile.syncSource
-          && isOpenSshSyncGroup(profile.group)
-          && profile.name.toLocaleLowerCase() === normalizedAlias,
       );
 
       if (!existingSynced) {
@@ -640,18 +633,6 @@ export async function syncOpenSshConfigProfiles(
         if (!sameSyncSource(existingSynced.syncSource, nextSyncSource)) {
           updates.syncSource = nextSyncSource;
           snapshot.syncSource = existingSynced.syncSource;
-        }
-        // Migrate legacy synced profiles (created before syncSource & AuthMethod::Auto)
-        // from legacy group/password defaults to canonical SSH Config + auto auth.
-        if (!existingSynced.syncSource) {
-          if (existingSynced.group === LEGACY_OPENSSH_SYNC_GROUP) {
-            updates.group = OPENSSH_SYNC_GROUP;
-            snapshot.group = existingSynced.group;
-          }
-          if (existingSynced.authMethod === 'password') {
-            updates.authMethod = 'auto';
-            snapshot.authMethod = existingSynced.authMethod;
-          }
         }
         if (candidate.jumpHost && !sameJumpHostEndpoint(existingSynced.jumpHost, candidate.jumpHost)) {
           updates.jumpHost = candidate.jumpHost;
