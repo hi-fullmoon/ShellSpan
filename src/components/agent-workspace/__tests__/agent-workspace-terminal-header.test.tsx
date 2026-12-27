@@ -797,4 +797,111 @@ describe('AgentWorkspaceTerminalHeader', () => {
       globalThis.ResizeObserver = originalResizeObserver;
     }
   });
+
+  it('only shows bottom tooltips for file tabs and icon-only header controls, omitting redundant tab tooltips', async () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's-local',
+      title: 'zhengbiwen@local',
+      host: 'local',
+      port: 0,
+      username: 'zhengbiwen',
+    });
+    useTerminalStore.getState().addSession({
+      sessionId: 's-remote',
+      title: 'root@175.178.66.45',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().setStatus('s-local', { sessionId: 's-local', status: 'connected' });
+    useTerminalStore.getState().setStatus('s-remote', { sessionId: 's-remote', status: 'disconnected' });
+    useTerminalStore.getState().setActiveSession('s-local');
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'terminal',
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      rightPaneTab: 'terminal',
+      companionTabs: [
+        { id: AGENT_WORKSPACE_CHANGES_TAB_ID, kind: 'changes' },
+        { id: 'file:/repo/src/lib.rs', kind: 'file', path: '/repo/src/lib.rs', title: 'lib.rs' },
+      ],
+      activeCompanionTabId: AGENT_WORKSPACE_CHANGES_TAB_ID,
+      rightPaneTabOrder: [
+        AGENT_WORKSPACE_CHANGES_TAB_ID,
+        'file:/repo/src/lib.rs',
+        'terminal:s-local',
+        'terminal:s-remote',
+      ],
+    });
+
+    render(
+      <TooltipProvider delay={0}>
+        <AgentWorkspaceTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    const tablist = document.querySelector<HTMLElement>('[data-slot="agent-workspace-right-tabs"]')!;
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 400 });
+    Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 200 });
+    fireEvent.scroll(tablist);
+
+    // Non-file tabs (terminal and changes) do not show hover tooltips.
+    for (const tab of [
+      screen.getByRole('tab', { name: 'zhengbiwen@local' }),
+      screen.getByRole('tab', { name: 'root@175.178.66.45' }),
+      screen.getByRole('tab', { name: t('agentWorkspace.rightPane.changesTab') }),
+    ]) {
+      fireEvent.mouseEnter(tab);
+      fireEvent.mouseMove(tab);
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+      fireEvent.mouseLeave(tab);
+    }
+
+    const sidebarLabel = t(
+      useAgentWorkspaceStore.getState().sidebarOpen
+        ? 'agentWorkspace.collapseSidebar'
+        : 'agentWorkspace.expandSidebar',
+    );
+    const targets: Array<[HTMLElement, string]> = [
+      [
+        screen.getByRole('tab', { name: 'lib.rs' }),
+        '/repo/src/lib.rs',
+      ],
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.rightPane.allTabs') }),
+        t('agentWorkspace.rightPane.allTabs'),
+      ],
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.rightPane.addTab') }),
+        t('agentWorkspace.rightPane.addTab'),
+      ],
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.restoreRightPane') }),
+        t('agentWorkspace.restoreRightPane'),
+      ],
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.collapseTerminal') }),
+        t('agentWorkspace.collapseTerminal'),
+      ],
+      [
+        screen.getByRole('button', { name: sidebarLabel }),
+        sidebarLabel,
+      ],
+    ];
+
+    for (const [trigger, expectedText] of targets) {
+      fireEvent.mouseEnter(trigger);
+      fireEvent.mouseMove(trigger);
+      const tooltip = await screen.findByText(expectedText, {
+        selector: '[data-slot="tooltip-content"]',
+      });
+      expect(tooltip).toHaveAttribute('data-side', 'bottom');
+      fireEvent.mouseLeave(trigger);
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+      });
+    }
+  });
 });

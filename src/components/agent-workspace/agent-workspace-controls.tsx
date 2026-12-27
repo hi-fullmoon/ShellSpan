@@ -66,7 +66,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
         >
           {sidebarOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
         </TooltipTrigger>
-        <TooltipContent>
+        <TooltipContent side="bottom">
           {t(sidebarOpen ? 'agentWorkspace.collapseSidebar' : 'agentWorkspace.expandSidebar')}
         </TooltipContent>
       </Tooltip>
@@ -90,7 +90,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           >
             <PanelRightOpenIcon />
           </TooltipTrigger>
-          <TooltipContent>{expandLabel}</TooltipContent>
+          <TooltipContent side="bottom">{expandLabel}</TooltipContent>
         </Tooltip>
       </div>
     );
@@ -114,7 +114,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           >
             {rightPaneMaximized ? <MinimizeIcon /> : <MaximizeIcon />}
           </TooltipTrigger>
-          <TooltipContent>{maximizeLabel}</TooltipContent>
+          <TooltipContent side="bottom">{maximizeLabel}</TooltipContent>
         </Tooltip>
       )}
       <Tooltip>
@@ -130,7 +130,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
         >
           {terminalOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
         </TooltipTrigger>
-        <TooltipContent>
+        <TooltipContent side="bottom">
           {terminalOpen ? collapseLabel : expandLabel}
         </TooltipContent>
       </Tooltip>

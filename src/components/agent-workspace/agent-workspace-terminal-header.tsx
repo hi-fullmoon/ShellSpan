@@ -21,7 +21,6 @@ import { useLastValue } from '@/hooks/useLastValue';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { writeClipboardText } from '@/lib/clipboard';
 import { invokeRevealPath, invokeWriteLocalFile, isTauriRuntime } from '@/lib/ipc/tauri';
-import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
 import { UnsavedChangesDialog } from '@/components/code-editor/unsaved-changes-dialog';
 import {
   buildLocalDocumentKey,
@@ -507,7 +506,7 @@ export function AgentWorkspaceTerminalHeader({
             let icon: ReactNode;
             let label: string;
             let badge: ReactNode = null;
-            let tooltipText: string;
+            let tooltipText: string | null = null;
             let closeLabel = '';
 
             if (item.kind === 'changes') {
@@ -529,15 +528,11 @@ export function AgentWorkspaceTerminalHeader({
                   </span>
                 );
               }
-              tooltipText = changedFileCount > 0
-                ? t('agentWorkspace.changes.scopeAll', { count: changedFileCount })
-                : t('agentWorkspace.rightPane.changesTab');
               closeLabel = t('agentWorkspace.rightPane.closeTab', { title: label });
             } else if (item.kind === 'launcher') {
               slotName = 'agent-workspace-right-tab-launcher';
               icon = <SearchIcon aria-hidden="true" className="size-3.5 shrink-0" />;
               label = t('agentWorkspace.rightPane.launcherTab');
-              tooltipText = t('agentWorkspace.launcher.ariaLabel');
               closeLabel = t('agentWorkspace.rightPane.closeTab', { title: label });
             } else if (item.kind === 'file') {
               slotName = 'agent-workspace-right-tab-file';
@@ -549,17 +544,55 @@ export function AgentWorkspaceTerminalHeader({
               slotName = 'agent-workspace-right-tab-terminal';
               icon = <TerminalTabIcon session={item.session} active={item.active} />;
               label = item.session.title;
-              const identity = item.session.port === 0
-                ? t('ai.workspace.localTarget')
-                : terminalLoginLabel(item.session) ?? item.session.host;
-              tooltipText = `${item.session.title} · ${identity} · ${t(`terminal.status.${item.session.status}`)}`;
               closeLabel = t('sessionTab.close', { title: item.session.title });
             } else {
               slotName = 'agent-workspace-right-tab-terminal';
               icon = <SquareTerminalIcon aria-hidden="true" className="size-3.5 shrink-0" />;
               label = t('agentWorkspace.rightPane.terminalTab');
-              tooltipText = t('terminal.empty');
             }
+
+            const tabButton = (
+              <button
+                ref={(node) => {
+                  if (node) tabRefs.current.set(item.key, node);
+                  else tabRefs.current.delete(item.key);
+                }}
+                type="button"
+                role="tab"
+                aria-selected={item.active}
+                tabIndex={item.active || (activeTabKey === null && index === 0) ? 0 : -1}
+                data-slot={slotName}
+                data-active={item.active || undefined}
+                data-preview={isPreviewFile || undefined}
+                data-terminal-session-id={item.kind === 'terminal' ? item.session.sessionId : undefined}
+                data-file-path={item.kind === 'file' ? item.tab.path : undefined}
+                className={cn(
+                  'flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-2.5 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                  closable ? 'pr-6' : 'pr-2.5',
+                )}
+                onClick={() => selectRenderedTab(item)}
+                onDoubleClick={() => {
+                  if (isPreviewFile) {
+                    const tabKey = item.key;
+                    pinFileTab(tabKey);
+                    requestAnimationFrame(() => {
+                      tabRefs.current.get(tabKey)?.focus();
+                    });
+                  }
+                }}
+                onMouseDown={(event) => {
+                  if (event.button === 1 && closable) {
+                    event.preventDefault();
+                    handleCloseRenderedTab(item);
+                  }
+                }}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+              >
+                {icon}
+                <span className={cn('min-w-0 truncate', isPreviewFile && 'pr-0.5 italic')}>{label}</span>
+                {badge}
+              </button>
+            );
 
             const tabElement = (
               <div
@@ -575,53 +608,12 @@ export function AgentWorkspaceTerminalHeader({
                     : 'text-muted-foreground hover:bg-accent hover:text-foreground',
                 )}
               >
-                <Tooltip disabled={openContextMenuKey !== null}>
-                  <TooltipTrigger
-                    render={(
-                      <button
-                        ref={(node) => {
-                          if (node) tabRefs.current.set(item.key, node);
-                          else tabRefs.current.delete(item.key);
-                        }}
-                        type="button"
-                        role="tab"
-                        aria-selected={item.active}
-                        tabIndex={item.active || (activeTabKey === null && index === 0) ? 0 : -1}
-                        data-slot={slotName}
-                        data-active={item.active || undefined}
-                        data-preview={isPreviewFile || undefined}
-                        data-terminal-session-id={item.kind === 'terminal' ? item.session.sessionId : undefined}
-                        data-file-path={item.kind === 'file' ? item.tab.path : undefined}
-                        className={cn(
-                          'flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-2.5 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                          closable ? 'pr-6' : 'pr-2.5',
-                        )}
-                        onClick={() => selectRenderedTab(item)}
-                        onDoubleClick={() => {
-                          if (isPreviewFile) {
-                            const tabKey = item.key;
-                            pinFileTab(tabKey);
-                            requestAnimationFrame(() => {
-                              tabRefs.current.get(tabKey)?.focus();
-                            });
-                          }
-                        }}
-                        onMouseDown={(event) => {
-                          if (event.button === 1 && closable) {
-                            event.preventDefault();
-                            handleCloseRenderedTab(item);
-                          }
-                        }}
-                        onKeyDown={(event) => handleTabKeyDown(event, index)}
-                      />
-                    )}
-                  >
-                    {icon}
-                    <span className={cn('min-w-0 truncate', isPreviewFile && 'pr-0.5 italic')}>{label}</span>
-                    {badge}
-                  </TooltipTrigger>
-                  <TooltipContent>{tooltipText}</TooltipContent>
-                </Tooltip>
+                {tooltipText ? (
+                  <Tooltip disabled={openContextMenuKey !== null}>
+                    <TooltipTrigger render={tabButton} />
+                    <TooltipContent side="bottom">{tooltipText}</TooltipContent>
+                  </Tooltip>
+                ) : tabButton}
                 {closable && (
                   <>
                     {isDirtyFile && (
@@ -780,7 +772,7 @@ export function AgentWorkspaceTerminalHeader({
               >
                 <ChevronDownIcon aria-hidden="true" />
               </TooltipTrigger>
-              <TooltipContent>{t('agentWorkspace.rightPane.allTabs')}</TooltipContent>
+              <TooltipContent side="bottom">{t('agentWorkspace.rightPane.allTabs')}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="end" sideOffset={6} className="w-max min-w-44 max-w-64">
               <DropdownMenuGroup>
@@ -847,7 +839,7 @@ export function AgentWorkspaceTerminalHeader({
           >
             <PlusIcon aria-hidden="true" />
           </TooltipTrigger>
-          <TooltipContent>{t('agentWorkspace.rightPane.addTab')}</TooltipContent>
+          <TooltipContent side="bottom">{t('agentWorkspace.rightPane.addTab')}</TooltipContent>
         </Tooltip>
       </div>
 

@@ -2246,7 +2246,7 @@ export function AgentWorkspaceSidebar({
                 >
                   <XIcon className="size-3" />
                 </TooltipTrigger>
-                <TooltipContent>{t('agentWorkspace.sidebar.clearSearch')}</TooltipContent>
+                <TooltipContent side="bottom">{t('agentWorkspace.sidebar.clearSearch')}</TooltipContent>
               </Tooltip>
             </InputGroupAddon>
           )}
@@ -2266,7 +2266,7 @@ export function AgentWorkspaceSidebar({
             >
               <SquarePenIcon data-icon="inline-start" />
             </TooltipTrigger>
-            <TooltipContent>{t('agentWorkspace.sidebar.newGeneralSession')}</TooltipContent>
+            <TooltipContent side="bottom">{t('agentWorkspace.sidebar.newGeneralSession')}</TooltipContent>
           </Tooltip>
 
           <DropdownMenu open={filterMenuOpen} onOpenChange={setFilterMenuOpen}>
@@ -2297,7 +2297,7 @@ export function AgentWorkspaceSidebar({
                   />
                 )}
               </TooltipTrigger>
-              <TooltipContent>{t('agentWorkspace.sidebar.viewOptions')}</TooltipContent>
+              <TooltipContent side="bottom">{t('agentWorkspace.sidebar.viewOptions')}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="start" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
               <DropdownMenuGroup>

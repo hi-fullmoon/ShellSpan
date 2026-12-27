@@ -2288,4 +2288,49 @@ describe('AgentWorkspaceSidebar', () => {
     expect(useTerminalStore.getState().activeSessionId).toBe('term-local-zsh');
     expect(useAgentWorkspaceStore.getState().rightPaneTabRevealNonce).toBeGreaterThan(nonceBeforeSessionClick);
   });
+
+  it('places sidebar top header tooltips consistently below the header bar', async () => {
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider delay={0}>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge({ sessions: [] })}
+          terminalBridge={makeBridge({ sessions: [] })}
+        />
+      </TooltipProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox', {
+      name: t('agentWorkspace.sidebar.searchPlaceholder'),
+    });
+    await user.type(searchInput, 'alpha');
+
+    const headerButtons: Array<[HTMLElement, string]> = [
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.sidebar.clearSearch') }),
+        t('agentWorkspace.sidebar.clearSearch'),
+      ],
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.sidebar.newGeneralSession') }),
+        t('agentWorkspace.sidebar.newGeneralSession'),
+      ],
+      [
+        screen.getByRole('button', { name: t('agentWorkspace.sidebar.viewOptions') }),
+        t('agentWorkspace.sidebar.viewOptions'),
+      ],
+    ];
+
+    for (const [button, expectedText] of headerButtons) {
+      fireEvent.mouseEnter(button);
+      fireEvent.mouseMove(button);
+      const tooltip = await screen.findByText(expectedText, {
+        selector: '[data-slot="tooltip-content"]',
+      });
+      expect(tooltip).toHaveAttribute('data-side', 'bottom');
+      fireEvent.mouseLeave(button);
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+      });
+    }
+  });
 });
