@@ -15,6 +15,7 @@ export interface SplitPaneProps {
   defaultSplit?: number;
   split?: number;
   onSplitChange?: (split: number) => void;
+  onResizingChange?: (resizing: boolean) => void;
   className?: string;
   dividerStyle?: 'default' | 'subtle';
   id?: string;
@@ -38,6 +39,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   defaultSplit = 0.5,
   split: controlledSplit,
   onSplitChange,
+  onResizingChange,
   className,
   dividerStyle = 'default',
   id,
@@ -51,6 +53,39 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   const effectiveSplit = clampSplit(controlledSplit ?? internalSplit);
   const effectiveSplitRef = useRef(effectiveSplit);
   effectiveSplitRef.current = effectiveSplit;
+  const resizingRef = useRef(false);
+  const onResizingChangeRef = useRef(onResizingChange);
+  onResizingChangeRef.current = onResizingChange;
+  const endResizeListenersRef = useRef<(() => void) | null>(null);
+
+  const stopResizing = useCallback(() => {
+    endResizeListenersRef.current?.();
+    endResizeListenersRef.current = null;
+    if (!resizingRef.current) return;
+    resizingRef.current = false;
+    onResizingChangeRef.current?.(false);
+  }, []);
+
+  const startResizing = useCallback(() => {
+    if (!onResizingChangeRef.current || resizingRef.current) return;
+    resizingRef.current = true;
+    onResizingChangeRef.current(true);
+    const finish = (): void => {
+      stopResizing();
+    };
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', finish);
+    endResizeListenersRef.current = () => {
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('blur', finish);
+    };
+  }, [stopResizing]);
+
+  useEffect(() => () => {
+    stopResizing();
+  }, [stopResizing]);
 
   const defaultLayout = useMemo<Layout>(() => ({
     [firstPanelId]: effectiveSplit * 100,
@@ -58,13 +93,16 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   }), [effectiveSplit, firstPanelId, secondPanelId]);
 
   const handleLayoutChanged = useCallback((layout: Layout, meta: { isUserInteraction: boolean }) => {
+    if (resizingRef.current) {
+      stopResizing();
+    }
     if (!meta.isUserInteraction) return;
     const firstSize = layout[firstPanelId];
     if (typeof firstSize !== 'number') return;
     const next = clampSplit(firstSize / 100);
     if (controlledSplit === undefined) setInternalSplit(next);
     onSplitChange?.(next);
-  }, [controlledSplit, firstPanelId, onSplitChange]);
+  }, [controlledSplit, firstPanelId, onSplitChange, stopResizing]);
 
   // The resizable primitive owns live drag state. This effect only synchronizes
   // a genuinely controlled value changed by the parent.
@@ -108,6 +146,9 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         id={`${groupId}-divider`}
         data-slot="split-pane-divider"
         className={splitPaneDividerClassName(direction, dividerStyle)}
+        onPointerDown={(event) => {
+          if (event.button === 0) startResizing();
+        }}
       />
       <ResizablePanel
         id={secondPanelId}

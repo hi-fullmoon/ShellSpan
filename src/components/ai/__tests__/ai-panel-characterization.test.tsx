@@ -128,12 +128,21 @@ describe('AI panel production path and immutable shell', () => {
       releasePointerCapture: { configurable: true, value: vi.fn() },
     });
 
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: 500 });
-    fireEvent.pointerMove(handle, { pointerId: 7, clientX: 420 });
-    act(flushAnimationFrames);
-    expect(screen.getByRole('complementary', { name: 'ai.workbench.title' })).toHaveStyle({ width: '480px' });
-    fireEvent.pointerUp(handle, { pointerId: 7, clientX: 420 });
-    expect(handle).not.toHaveAttribute('data-resizing');
+    const releaseDefer = vi.fn();
+    const deferPtyResizeSpy = vi.spyOn(terminalRegistry, 'deferPtyResize').mockReturnValue(releaseDefer);
+    try {
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: 500 });
+      expect(deferPtyResizeSpy).toHaveBeenCalledTimes(1);
+      expect(releaseDefer).not.toHaveBeenCalled();
+      fireEvent.pointerMove(handle, { pointerId: 7, clientX: 420 });
+      act(flushAnimationFrames);
+      expect(screen.getByRole('complementary', { name: 'ai.workbench.title' })).toHaveStyle({ width: '480px' });
+      fireEvent.pointerUp(handle, { pointerId: 7, clientX: 420 });
+      expect(handle).not.toHaveAttribute('data-resizing');
+      expect(releaseDefer).toHaveBeenCalledTimes(1);
+    } finally {
+      deferPtyResizeSpy.mockRestore();
+    }
   });
 
   it('resizes by the 24 px keyboard contract', () => {

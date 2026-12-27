@@ -45,6 +45,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { splitPaneDividerClassName } from '@/components/ui/split-pane';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { terminalRegistry } from './registry/terminal-registry';
 import type { TerminalGroupSlot, TerminalSplitDirection } from './terminal-split';
 import {
   TerminalAgentActiveIndicator,
@@ -764,6 +765,11 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   const autoScrollSpeedRef = useRef(0);
   const dragSourceSlotRef = useRef<TerminalGroupSlot | null>(null);
   const resizeDragRef = useRef<{ pointerId: number; startX: number; startWidth: number; currentWidth: number } | null>(null);
+  const ptyResizeDeferRef = useRef<(() => void) | null>(null);
+  const releasePtyResizeDefer = (): void => {
+    ptyResizeDeferRef.current?.();
+    ptyResizeDeferRef.current = null;
+  };
 
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [dropTarget, setDropTargetState] = useState<SideDropTarget | null>(null);
@@ -901,8 +907,16 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     axis: 'vertical',
   });
 
+  useEffect(() => {
+    if (collapsed) {
+      resizeDragRef.current = null;
+      releasePtyResizeDefer();
+    }
+  }, [collapsed]);
+
   useEffect(() => () => {
     resizeDragRef.current = null;
+    releasePtyResizeDefer();
   }, []);
 
   useTerminalTabPointerFallback({
@@ -1522,6 +1536,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         resizeDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startWidth: sideWidth, currentWidth: sideWidth };
+        if (!ptyResizeDeferRef.current) {
+          ptyResizeDeferRef.current = terminalRegistry.deferPtyResize();
+        }
         setSeparatorState('active');
       }}
       onPointerMove={(e) => {
@@ -1538,6 +1555,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         resizeDragRef.current = null;
         setPreviewSideWidth(null);
         setSideWidth(finalWidth);
+        releasePtyResizeDefer();
         setSeparatorState(e.currentTarget.matches(':hover') ? 'hover' : undefined);
         if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
       }}
@@ -1547,12 +1565,14 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
           resizeDragRef.current = null;
           setPreviewSideWidth(null);
           setSideWidth(finalWidth);
+          releasePtyResizeDefer();
           setSeparatorState(undefined);
         }
       }}
       onPointerCancel={() => {
         resizeDragRef.current = null;
         setPreviewSideWidth(null);
+        releasePtyResizeDefer();
         setSeparatorState(undefined);
       }}
       onKeyDown={(e) => {

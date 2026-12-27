@@ -1263,6 +1263,22 @@ const Terminal: React.FC = () => {
     );
   };
 
+  const splitResizeDeferRef = useRef<(() => void) | null>(null);
+  const handleSplitResizingChange = useCallback((resizing: boolean) => {
+    if (resizing) {
+      if (!splitResizeDeferRef.current) {
+        splitResizeDeferRef.current = terminalRegistry.deferPtyResize();
+      }
+    } else {
+      splitResizeDeferRef.current?.();
+      splitResizeDeferRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => {
+    splitResizeDeferRef.current?.();
+    splitResizeDeferRef.current = null;
+  }, []);
+
   const renderLayout = (
     node: TerminalLayoutNode,
     path: TerminalLayoutPath = [],
@@ -1279,6 +1295,7 @@ const Terminal: React.FC = () => {
         minWidth={TERMINAL_MIN_PANE_SIZE}
         split={node.split ?? 0.5}
         className={isSideTabBar ? '[&>[data-slot=split-pane-divider]]:w-[0.5px] [&[data-direction=vertical]>[data-slot=split-pane-divider]]:h-[0.5px] [&[data-direction=vertical]>[data-slot=split-pane-divider]]:w-full' : undefined}
+        onResizingChange={handleSplitResizingChange}
         onSplitChange={(nextSplit) => {
           setSplit((current) => current
             ? updateTerminalSplitAtPath(current, path, nextSplit) as TerminalSplitState

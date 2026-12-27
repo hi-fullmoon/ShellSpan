@@ -348,6 +348,11 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
     return terminalRegistry.suspendResize();
   }, [isDesktopTransitioning]);
 
+  useLayoutEffect(() => {
+    if (!resizing) return;
+    return terminalRegistry.deferPtyResize();
+  }, [resizing]);
+
   // Preserve loaded sessions across closes, without eagerly
   // mounting a controller before the user first opens the panel.
   if (!open && !isClosing && !hasOpened) return null;

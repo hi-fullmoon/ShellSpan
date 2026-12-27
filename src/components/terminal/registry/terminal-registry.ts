@@ -173,6 +173,7 @@ const DEFAULT_TERMINAL_PREFERENCES: TerminalDisplayPreferences = {
   bellStyle: 'none',
 };
 
+const PTY_RESIZE_DEBOUNCE_MS = 150;
 const RESIZE_RETRY_BASE_MS = 250;
 const RESIZE_RETRY_MAX_MS = 2000;
 const OUTPUT_PAUSE_HIGH_WATERMARK = 512 * 1024;
@@ -328,6 +329,7 @@ class TerminalControllerImpl implements TerminalController {
   private linkProviderDisposable?: IDisposable;
   private resizeHandler?: ReturnType<typeof createTerminalResizeHandler>;
   private readonly isResizeSuspended: () => boolean;
+  private readonly isPtyResizeDeferred: () => boolean;
   // Last size acknowledged by the pty resize command. The backend relays every resize as an
   // SSH window-change even when the size is unchanged, and the resulting
   // SIGWINCH makes the remote shell redraw its prompt — sometimes leaving
@@ -336,6 +338,8 @@ class TerminalControllerImpl implements TerminalController {
   private sendingDimensions: { cols: number; rows: number } | null = null;
   private resizeInFlight: Promise<void> | null = null;
   private queuedResizeDimensions: { cols: number; rows: number } | null = null;
+  private deferredResizeDimensions: { cols: number; rows: number } | null = null;
+  private deferredResizeTimer: number | null = null;
   private resizeRetryTimer: number | null = null;
   private resizeRetryAttempts = 0;
   private edgeBackground?: IDisposable;
@@ -365,6 +369,7 @@ class TerminalControllerImpl implements TerminalController {
     preferences: TerminalDisplayPreferences,
     ptyInfo?: SessionPtyInfo,
     isResizeSuspended: () => boolean = () => false,
+    isPtyResizeDeferred: () => boolean = () => false,
   ) {
     this.sessionId = sessionId;
     this.setStatus = setStatus;
@@ -374,6 +379,7 @@ class TerminalControllerImpl implements TerminalController {
     this.removeFromRegistry = removeFromRegistry;
     this.preferences = preferences;
     this.isResizeSuspended = isResizeSuspended;
+    this.isPtyResizeDeferred = isPtyResizeDeferred;
     this.hasConnected = getStatus(sessionId) === 'connected';
 
     this.terminal = new Terminal({
@@ -1223,7 +1229,7 @@ class TerminalControllerImpl implements TerminalController {
     if (!this.resizeObserver) {
       this.resizeHandler = createTerminalResizeHandler(
         this.terminal, this.fitAddon, this.container,
-        (cols, rows) => this.sendResize(cols, rows),
+        (cols, rows) => this.sendResize(cols, rows, { defer: true }),
         this.isResizeSuspended,
         () => {
           const preResize = this.snapshotOriginObservation();
@@ -1256,11 +1262,50 @@ class TerminalControllerImpl implements TerminalController {
   // controller never reflows or sends a resize IPC for a stale session.
   cancelPendingResize(): void {
     this.resizeHandler?.cancel();
+    this.cancelDeferredResize();
+  }
+
+  pauseDeferredResizeTimer(): void {
+    if (this.deferredResizeTimer !== null) {
+      window.clearTimeout(this.deferredResizeTimer);
+      this.deferredResizeTimer = null;
+    }
+  }
+
+  flushDeferredResize(force = false): void {
+    if (this.disposed || !this.host || this.isResizeSuspended()) return;
+    if (!force && this.isPtyResizeDeferred()) return;
+    const dimensions = this.deferredResizeDimensions;
+    if (!dimensions) return;
+    this.cancelDeferredResize();
+    this.sendResize(dimensions.cols, dimensions.rows);
+  }
+
+  flushAfterResizeDeferral(): void {
+    if (this.disposed || !this.host || this.isResizeSuspended() || this.isPtyResizeDeferred()) return;
+    if (this.container.offsetParent !== null) {
+      let proposed: { cols: number; rows: number } | undefined;
+      try {
+        proposed = this.fitAddon.proposeDimensions();
+      } catch {
+        proposed = undefined;
+      }
+      if (proposed && (proposed.cols !== this.terminal.cols || proposed.rows !== this.terminal.rows)) {
+        this.fit();
+        return;
+      }
+    }
+    this.flushDeferredResize();
   }
 
   fitIfVisible(): void {
     if (this.disposed || !this.host || this.container.offsetParent === null) return;
     this.fit();
+  }
+
+  private cancelDeferredResize(): void {
+    this.pauseDeferredResizeTimer();
+    this.deferredResizeDimensions = null;
   }
 
   private cancelResizeRetry(): void {
@@ -1277,8 +1322,29 @@ class TerminalControllerImpl implements TerminalController {
     return left?.cols === right.cols && left.rows === right.rows;
   }
 
-  private sendResize(cols: number, rows: number): void {
+  private sendResize(cols: number, rows: number, options?: { defer?: boolean }): void {
     const dimensions = { cols, rows };
+    if (options?.defer) {
+      if (
+        (!this.sendingDimensions && !this.queuedResizeDimensions && this.sameDimensions(this.lastSentDimensions, dimensions))
+        || (this.sendingDimensions && !this.queuedResizeDimensions && this.sameDimensions(this.sendingDimensions, dimensions))
+      ) {
+        this.cancelDeferredResize();
+        this.cancelResizeRetry();
+        this.resizeRetryAttempts = 0;
+        return;
+      }
+      this.deferredResizeDimensions = dimensions;
+      this.pauseDeferredResizeTimer();
+      if (!this.isPtyResizeDeferred()) {
+        this.deferredResizeTimer = window.setTimeout(() => {
+          this.deferredResizeTimer = null;
+          this.flushDeferredResize();
+        }, PTY_RESIZE_DEBOUNCE_MS);
+      }
+      return;
+    }
+    this.cancelDeferredResize();
     if (!this.sendingDimensions && this.sameDimensions(this.lastSentDimensions, dimensions)) {
       this.queuedResizeDimensions = null;
       this.cancelResizeRetry();
@@ -1349,6 +1415,7 @@ class TerminalControllerImpl implements TerminalController {
     // shell has printed its prompt and SIGWINCH can leave duplicated glyphs.
     // Also refresh the rows when a previously hidden terminal becomes visible.
     if (this.host) {
+      const hadDeferredResize = this.deferredResizeDimensions !== null;
       this.cancelPendingResize();
       if (this.isResizeSuspended()) return;
       const previousCols = this.terminal.cols;
@@ -1367,7 +1434,13 @@ class TerminalControllerImpl implements TerminalController {
       } catch {
         // The host can still be unmeasurable during a section transition.
       }
-      if (dimensionsChanged || (this.opened && this.lastSentDimensions === null)) {
+      const currentDimensions = { cols: this.terminal.cols, rows: this.terminal.rows };
+      if (
+        dimensionsChanged
+        || hadDeferredResize
+        || (this.opened && this.lastSentDimensions === null)
+        || (this.opened && !this.sendingDimensions && !this.sameDimensions(this.lastSentDimensions, currentDimensions))
+      ) {
         this.sendResize(this.terminal.cols, this.terminal.rows);
       }
       if (forceRefresh || dimensionsChanged) {
@@ -1510,14 +1583,29 @@ class TerminalControllerImpl implements TerminalController {
   private recordPreResizeOriginSnapshot(snapshot: PreResizeOriginSnapshot | undefined): void {
     if (!snapshot || this.disposed || !this.originEligible) return;
     const now = snapshot.capturedAt;
-    this.originPreResizeSnapshots = this.originPreResizeSnapshots
-      .filter(entry => now - entry.capturedAt <= PRE_RESIZE_ORIGIN_TTL_MS
-        && !(entry.terminalSessionId === snapshot.terminalSessionId
-          && entry.terminalGeneration === snapshot.terminalGeneration
-          && entry.observation.columns === snapshot.observation.columns
-          && entry.observation.rows === snapshot.observation.rows))
-      .slice(-(MAX_PRE_RESIZE_ORIGIN_SNAPSHOTS - 1));
-    this.originPreResizeSnapshots.push(snapshot);
+    const filtered = this.originPreResizeSnapshots.filter(entry =>
+      now - entry.capturedAt <= PRE_RESIZE_ORIGIN_TTL_MS
+      && !(entry.terminalSessionId === snapshot.terminalSessionId
+        && entry.terminalGeneration === snapshot.terminalGeneration
+        && entry.observation.columns === snapshot.observation.columns
+        && entry.observation.rows === snapshot.observation.rows),
+    );
+    const baseline = this.lastSentDimensions;
+    if (filtered.length >= MAX_PRE_RESIZE_ORIGIN_SNAPSHOTS && baseline) {
+      const baselineIndex = filtered.findIndex(
+        entry => entry.observation.columns === baseline.cols && entry.observation.rows === baseline.rows,
+      );
+      if (baselineIndex >= 0) {
+        const [baselineEntry] = filtered.splice(baselineIndex, 1);
+        this.originPreResizeSnapshots = [
+          baselineEntry,
+          ...filtered.slice(-(MAX_PRE_RESIZE_ORIGIN_SNAPSHOTS - 2)),
+          snapshot,
+        ];
+        return;
+      }
+    }
+    this.originPreResizeSnapshots = [...filtered.slice(-(MAX_PRE_RESIZE_ORIGIN_SNAPSHOTS - 1)), snapshot];
   }
 
   private takePreResizeOriginSnapshot(request: TerminalPromptOriginRequest): NativePromptOriginObservation | undefined {
@@ -1680,6 +1768,7 @@ class TerminalControllerImpl implements TerminalController {
       return Promise.resolve(false);
     }
     if (!this.canWriteUserInput()) return Promise.resolve(false);
+    this.flushDeferredResize(true);
     const session = useTerminalStore.getState().sessions.find(item => item.sessionId === this.sessionId);
     const hasLineBreakOrInterrupt = /[\r\n\u0003]/.test(data);
     if (hasLineBreakOrInterrupt) {
@@ -1707,6 +1796,7 @@ class TerminalControllerImpl implements TerminalController {
       return Promise.resolve(false);
     }
     if (!this.canWriteUserInput()) return Promise.resolve(false);
+    this.flushDeferredResize(true);
     if (bytes.some(byte => byte === 0x0d || byte === 0x0a || byte === 0x03)) {
       this.originPreResizeSnapshots = [];
     }
@@ -2131,6 +2221,7 @@ interface TerminalRegistry {
   updateOptions(preferences: TerminalDisplayPreferences): void;
   refreshTheme(): void;
   suspendResize(): () => void;
+  deferPtyResize(): () => void;
   dispose(sessionId: string): void;
   disposeAll(): void;
   subscribe(listener: () => void): () => void;
@@ -2140,6 +2231,7 @@ interface TerminalRegistry {
 // Keep their registry identity shared with controllers created after that update.
 const retainedCandidate = import.meta.hot?.data?.terminalRegistry as Partial<TerminalRegistry> | undefined;
 const retainedRegistry = typeof retainedCandidate?.suspendResize === 'function'
+  && typeof retainedCandidate?.deferPtyResize === 'function'
   ? (retainedCandidate as TerminalRegistry)
   : undefined;
 export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
@@ -2147,7 +2239,9 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
   const listeners = new Set<() => void>();
   let preferences = DEFAULT_TERMINAL_PREFERENCES;
   let resizeSuspensionCount = 0;
+  let ptyResizeDeferralCount = 0;
   const isResizeSuspended = (): boolean => resizeSuspensionCount > 0;
+  const isPtyResizeDeferred = (): boolean => ptyResizeDeferralCount > 0;
 
   const notify = (): void => {
     for (const listener of listeners) {
@@ -2188,6 +2282,7 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
         preferences,
         ptyInfo,
         isResizeSuspended,
+        isPtyResizeDeferred,
       );
       controllers.set(sessionId, controller);
       notify();
@@ -2235,6 +2330,25 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
         if (resizeSuspensionCount === 0) {
           for (const controller of controllers.values()) {
             controller.fitIfVisible();
+          }
+        }
+      };
+    },
+    deferPtyResize() {
+      ptyResizeDeferralCount += 1;
+      if (ptyResizeDeferralCount === 1) {
+        for (const controller of controllers.values()) {
+          controller.pauseDeferredResizeTimer();
+        }
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        ptyResizeDeferralCount = Math.max(0, ptyResizeDeferralCount - 1);
+        if (ptyResizeDeferralCount === 0) {
+          for (const controller of controllers.values()) {
+            controller.flushAfterResizeDeferral();
           }
         }
       };

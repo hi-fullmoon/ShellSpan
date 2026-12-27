@@ -226,6 +226,38 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
     return terminalRegistry.suspendResize();
   }, [isAnyTransitioning]);
 
+  const sidebarDragDeferRef = useRef<(() => void) | null>(null);
+  const splitDragDeferRef = useRef<(() => void) | null>(null);
+
+  const handleSidebarResizingChange = useCallback((resizing: boolean) => {
+    if (resizing) {
+      if (!sidebarDragDeferRef.current) {
+        sidebarDragDeferRef.current = terminalRegistry.deferPtyResize();
+      }
+    } else {
+      sidebarDragDeferRef.current?.();
+      sidebarDragDeferRef.current = null;
+    }
+  }, []);
+
+  const handleSplitResizingChange = useCallback((resizing: boolean) => {
+    if (resizing) {
+      if (!splitDragDeferRef.current) {
+        splitDragDeferRef.current = terminalRegistry.deferPtyResize();
+      }
+    } else {
+      splitDragDeferRef.current?.();
+      splitDragDeferRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => {
+    sidebarDragDeferRef.current?.();
+    sidebarDragDeferRef.current = null;
+    splitDragDeferRef.current?.();
+    splitDragDeferRef.current = null;
+  }, []);
+
   const handleProjectBridge = useCallback((bridge: AiSidebarBridge) => {
     setProjectBridge(bridge);
   }, []);
@@ -311,7 +343,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
               hidden={sidebarHidden}
               className={cn('agent-workspace-sidebar-gutter flex min-h-0 shrink-0', sidebarHidden && 'hidden')}
             >
-              <AgentWorkspaceSidebarDivider />
+              <AgentWorkspaceSidebarDivider onResizingChange={handleSidebarResizingChange} />
             </div>
           </>
         )}
@@ -350,7 +382,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
             hidden={gutterHidden || isRightMaximized}
             className={cn('agent-workspace-gutter flex min-h-0 shrink-0', (gutterHidden || isRightMaximized) && 'hidden')}
           >
-            <AgentWorkspaceDivider />
+            <AgentWorkspaceDivider onResizingChange={handleSplitResizingChange} />
           </div>
           <div
             ref={terminalRef}

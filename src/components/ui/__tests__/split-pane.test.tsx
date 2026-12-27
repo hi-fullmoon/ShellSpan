@@ -218,4 +218,32 @@ describe('SplitPane', () => {
     expect(onSplitChange).toHaveBeenCalledTimes(2);
     expect(Number(separator.getAttribute('aria-valuenow'))).toBeGreaterThan(50);
   });
+
+  it('notifies onResizingChange across divider pointer drags and cleans up on cancel or unmount', () => {
+    const onResizingChange = vi.fn();
+    const { unmount } = render(
+      <SplitPane
+        onResizingChange={onResizingChange}
+        left={<div>Left</div>}
+        right={<div>Right</div>}
+      />,
+    );
+
+    const separator = screen.getByRole('separator');
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 1 });
+    expect(onResizingChange).toHaveBeenCalledTimes(1);
+    expect(onResizingChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(onResizingChange).toHaveBeenCalledTimes(2);
+    expect(onResizingChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.pointerDown(separator, { button: 0, pointerId: 2 });
+    expect(onResizingChange).toHaveBeenCalledTimes(3);
+    expect(onResizingChange).toHaveBeenLastCalledWith(true);
+
+    unmount();
+    expect(onResizingChange).toHaveBeenCalledTimes(4);
+    expect(onResizingChange).toHaveBeenLastCalledWith(false);
+  });
 });

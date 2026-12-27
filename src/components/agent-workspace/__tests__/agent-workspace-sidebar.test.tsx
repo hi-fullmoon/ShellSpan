@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { AgentWorkspaceLayout } from '../agent-workspace-layout';
 import { AgentWorkspaceSidebar } from '../agent-workspace-sidebar';
 import { AgentWorkspaceAgent } from '../agent-workspace';
@@ -2127,57 +2128,68 @@ describe('AgentWorkspaceSidebar', () => {
       attachCaptureMock(splitDivider);
 
       const rendersBeforeDrag = childRenderCount;
+      const releaseDefer = vi.fn();
+      const deferPtyResizeSpy = vi.spyOn(terminalRegistry, 'deferPtyResize').mockReturnValue(releaseDefer);
 
-      // Drag left sidebar divider with multiple pointermove events in the same frame.
-      fireEvent.pointerDown(sidebarDivider, { button: 0, pointerId: 1, clientX: 256 });
-      expect(layout).toHaveAttribute('data-sidebar-resizing', 'row');
-      expect(workspaceRootProbe).not.toHaveAttribute('data-drag-freeze-container');
-      fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 280 });
-      fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 310 });
-      fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 340 });
-      // Coalesced into a single animation frame, zero store commits or child re-renders yet.
-      expect(queuedFrames.size).toBe(1);
-      expect(layoutRectSpy).toHaveBeenCalledTimes(1);
-      expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(256);
+      try {
+        // Drag left sidebar divider with multiple pointermove events in the same frame.
+        fireEvent.pointerDown(sidebarDivider, { button: 0, pointerId: 1, clientX: 256 });
+        expect(deferPtyResizeSpy).toHaveBeenCalledTimes(1);
+        expect(releaseDefer).not.toHaveBeenCalled();
+        expect(layout).toHaveAttribute('data-sidebar-resizing', 'row');
+        expect(workspaceRootProbe).not.toHaveAttribute('data-drag-freeze-container');
+        fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 280 });
+        fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 310 });
+        fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 340 });
+        // Coalesced into a single animation frame, zero store commits or child re-renders yet.
+        expect(queuedFrames.size).toBe(1);
+        expect(layoutRectSpy).toHaveBeenCalledTimes(1);
+        expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(256);
 
-      flushFrames();
-      expect(sidebarPane.style.width).toBe('340px');
-      expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('');
-      expect(sidebarDivider).toHaveAttribute('aria-valuenow', '340');
-      expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(256);
-      expect(childRenderCount).toBe(rendersBeforeDrag);
+        flushFrames();
+        expect(sidebarPane.style.width).toBe('340px');
+        expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('');
+        expect(sidebarDivider).toHaveAttribute('aria-valuenow', '340');
+        expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(256);
+        expect(childRenderCount).toBe(rendersBeforeDrag);
 
-      fireEvent.pointerUp(sidebarDivider, { pointerId: 1, clientX: 340 });
-      expect(layout).not.toHaveAttribute('data-sidebar-resizing');
-      expect(sidebarPane.style.width).toBe('');
-      expect(sidebarPane.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('340px');
-      expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(340);
-      expect(childRenderCount).toBe(rendersBeforeDrag);
+        fireEvent.pointerUp(sidebarDivider, { pointerId: 1, clientX: 340 });
+        expect(releaseDefer).toHaveBeenCalledTimes(1);
+        expect(layout).not.toHaveAttribute('data-sidebar-resizing');
+        expect(sidebarPane.style.width).toBe('');
+        expect(sidebarPane.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('340px');
+        expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(340);
+        expect(childRenderCount).toBe(rendersBeforeDrag);
 
-      // Drag right split divider with multiple pointermove events in the same frame.
-      frameRectSpy.mockClear();
-      fireEvent.pointerDown(splitDivider, { button: 0, pointerId: 2, clientX: 800 });
-      expect(frame).toHaveAttribute('data-resizing', 'true');
-      expect(workspaceRootProbe).not.toHaveAttribute('data-drag-freeze-container');
-      fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 720 });
-      fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 650 });
-      expect(queuedFrames.size).toBe(1);
-      expect(frameRectSpy).toHaveBeenCalledTimes(1);
-      expect(useAgentWorkspaceStore.getState().split).toBe(0.6);
+        // Drag right split divider with multiple pointermove events in the same frame.
+        frameRectSpy.mockClear();
+        fireEvent.pointerDown(splitDivider, { button: 0, pointerId: 2, clientX: 800 });
+        expect(deferPtyResizeSpy).toHaveBeenCalledTimes(2);
+        expect(frame).toHaveAttribute('data-resizing', 'true');
+        expect(workspaceRootProbe).not.toHaveAttribute('data-drag-freeze-container');
+        fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 720 });
+        fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 650 });
+        expect(queuedFrames.size).toBe(1);
+        expect(frameRectSpy).toHaveBeenCalledTimes(1);
+        expect(useAgentWorkspaceStore.getState().split).toBe(0.6);
 
-      flushFrames();
-      expect(terminalPane.style.width).toBe('549px');
-      expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('');
-      expect(splitDivider).toHaveAttribute('aria-valuenow', '45');
-      expect(useAgentWorkspaceStore.getState().split).toBe(0.6);
-      expect(childRenderCount).toBe(rendersBeforeDrag);
+        flushFrames();
+        expect(terminalPane.style.width).toBe('549px');
+        expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('');
+        expect(splitDivider).toHaveAttribute('aria-valuenow', '45');
+        expect(useAgentWorkspaceStore.getState().split).toBe(0.6);
+        expect(childRenderCount).toBe(rendersBeforeDrag);
 
-      fireEvent.pointerUp(splitDivider, { pointerId: 2, clientX: 650 });
-      expect(frame).not.toHaveAttribute('data-resizing');
-      expect(terminalPane.style.width).toBe('');
-      expect(terminalPane.style.getPropertyValue('--agent-workspace-split')).toBe('0.45');
-      expect(useAgentWorkspaceStore.getState().split).toBe(0.45);
-      expect(childRenderCount).toBe(rendersBeforeDrag);
+        fireEvent.pointerUp(splitDivider, { pointerId: 2, clientX: 650 });
+        expect(releaseDefer).toHaveBeenCalledTimes(2);
+        expect(frame).not.toHaveAttribute('data-resizing');
+        expect(terminalPane.style.width).toBe('');
+        expect(terminalPane.style.getPropertyValue('--agent-workspace-split')).toBe('0.45');
+        expect(useAgentWorkspaceStore.getState().split).toBe(0.45);
+        expect(childRenderCount).toBe(rendersBeforeDrag);
+      } finally {
+        deferPtyResizeSpy.mockRestore();
+      }
 
       // Double-click reset still updates leaf pane variables synchronously without re-rendering layout children.
       fireEvent.doubleClick(sidebarDivider);

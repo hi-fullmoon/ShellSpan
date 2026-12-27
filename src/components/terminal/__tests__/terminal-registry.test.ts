@@ -914,7 +914,7 @@ describe('terminalRegistry', () => {
     expect(controller.resizeObserver).not.toBe(firstObserver);
   });
 
-  it('coalesces resize within a frame, keeps updating during a drag, and drops an unchanged grid size', async () => {
+  it('updates xterm per animation frame while debouncing PTY resize IPC and dropping unchanged grids', async () => {
     const originalResizeObserver = globalThis.ResizeObserver;
     const callbacks = new Map<ResizeObserver, ResizeObserverCallback>();
     class RecordingResizeObserver implements ResizeObserver {
@@ -956,28 +956,206 @@ describe('terminalRegistry', () => {
       await act(async () => {
         vi.advanceTimersToNextFrame();
         await Promise.resolve();
-        await Promise.resolve();
-        await Promise.resolve();
-        await Promise.resolve();
       });
-      expect(invokeResizeSession).toHaveBeenCalledOnce();
-      expect(invokeResizeSession).toHaveBeenCalledWith('s1', 101, 31);
+      // Local xterm grid updates immediately for visual feedback while PTY SIGWINCH is debounced.
+      expect(controller.terminal.cols).toBe(101);
+      expect(controller.terminal.rows).toBe(31);
+      expect(invokeResizeSession).not.toHaveBeenCalled();
 
+      // Another frame during the debounce window updates xterm again and resets the PTY timer.
       vi.mocked(controller.fitAddon.proposeDimensions).mockReturnValue({ cols: 102, rows: 32 });
       resizeCallback([], controller.resizeObserver!);
       await act(async () => {
         vi.advanceTimersToNextFrame();
         await Promise.resolve();
+      });
+      expect(controller.terminal.cols).toBe(102);
+      expect(controller.terminal.rows).toBe(32);
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      // Once dimensions settle past the debounce window, a single PTY resize is sent.
+      await act(async () => {
+        vi.advanceTimersByTime(150);
+        await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(invokeResizeSession).toHaveBeenCalledTimes(2);
+      expect(invokeResizeSession).toHaveBeenCalledOnce();
       expect(invokeResizeSession).toHaveBeenLastCalledWith('s1', 102, 32);
 
+      // Unchanged grid produces no additional PTY resize.
       resizeCallback([], controller.resizeObserver!);
-      vi.advanceTimersToNextFrame();
-      expect(invokeResizeSession).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersByTime(200);
+        await Promise.resolve();
+      });
+      expect(invokeResizeSession).toHaveBeenCalledOnce();
+    } finally {
+      terminalRegistry.disposeAll();
+      vi.useRealTimers();
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
+  it('cancels debounced PTY resize when dimensions return to the last sent size and flushes before user input', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const callbacks = new Map<ResizeObserver, ResizeObserverCallback>();
+    class RecordingResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.set(this, callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords(): ResizeObserverEntry[] {
+        return [];
+      }
+    }
+    globalThis.ResizeObserver = RecordingResizeObserver;
+    vi.useFakeTimers();
+
+    try {
+      const { invokeResizeSession, invokeWriteSession } = await import('@/lib/ipc/tauri');
+      const controller = createController('s1');
+      Object.defineProperty(controller.container, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      controller.attach(document.createElement('div'));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      const initialCols = controller.terminal.cols;
+      const initialRows = controller.terminal.rows;
+      vi.mocked(invokeResizeSession).mockClear();
+      vi.mocked(invokeWriteSession).mockClear();
+
+      const proposeSpy = vi.spyOn(controller.fitAddon, 'proposeDimensions');
+      const resizeCallback = callbacks.get(controller.resizeObserver!)!;
+
+      // Shrink then restore within the debounce window -> zero PTY resize IPC.
+      proposeSpy.mockReturnValue({ cols: initialCols - 10, rows: initialRows });
+      resizeCallback([], controller.resizeObserver!);
+      await act(async () => {
+        vi.advanceTimersToNextFrame();
+      });
+      expect(controller.terminal.cols).toBe(initialCols - 10);
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      proposeSpy.mockReturnValue({ cols: initialCols, rows: initialRows });
+      resizeCallback([], controller.resizeObserver!);
+      await act(async () => {
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersByTime(200);
+        await Promise.resolve();
+      });
+      expect(controller.terminal.cols).toBe(initialCols);
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      // Shrink then type input before debounce expires -> flushes PTY resize immediately before writing input.
+      proposeSpy.mockReturnValue({ cols: initialCols - 12, rows: initialRows });
+      resizeCallback([], controller.resizeObserver!);
+      await act(async () => {
+        vi.advanceTimersToNextFrame();
+      });
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      await act(async () => {
+        controller.simulateInput('ls\r');
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(invokeResizeSession).toHaveBeenCalledOnce();
+      expect(invokeResizeSession).toHaveBeenCalledWith('s1', initialCols - 12, initialRows);
+      expect(invokeWriteSession).toHaveBeenCalledWith('s1', 'ls\r');
+      expect(
+        vi.mocked(invokeResizeSession).mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        vi.mocked(invokeWriteSession).mock.invocationCallOrder[0],
+      );
+    } finally {
+      terminalRegistry.disposeAll();
+      vi.useRealTimers();
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
+  it('defers PTY resize during drag tokens even past debounce timeout and flushes immediately on release', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const callbacks = new Map<ResizeObserver, ResizeObserverCallback>();
+    class RecordingResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.set(this, callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords(): ResizeObserverEntry[] {
+        return [];
+      }
+    }
+    globalThis.ResizeObserver = RecordingResizeObserver;
+    vi.useFakeTimers();
+
+    try {
+      const { invokeResizeSession } = await import('@/lib/ipc/tauri');
+      const controller = createController('s1');
+      Object.defineProperty(controller.container, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      controller.attach(document.createElement('div'));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.mocked(invokeResizeSession).mockClear();
+
+      const proposeSpy = vi.spyOn(controller.fitAddon, 'proposeDimensions');
+      const resizeCallback = callbacks.get(controller.resizeObserver!)!;
+
+      const releaseOuter = terminalRegistry.deferPtyResize();
+      const releaseInner = terminalRegistry.deferPtyResize();
+
+      proposeSpy.mockReturnValue({ cols: 92, rows: 30 });
+      resizeCallback([], controller.resizeObserver!);
+      await act(async () => {
+        vi.advanceTimersToNextFrame();
+        // Pausing mid-drag longer than the debounce window must not send SIGWINCH yet.
+        vi.advanceTimersByTime(500);
+        await Promise.resolve();
+      });
+      expect(controller.terminal.cols).toBe(92);
+      expect(controller.terminal.rows).toBe(30);
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      // Releasing one nested token keeps deferral active.
+      releaseInner();
+      releaseInner(); // idempotent
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      // Final pixel changes right before pointerup (before rAF fires) are reconciled on release.
+      proposeSpy.mockReturnValue({ cols: 74, rows: 30 });
+      resizeCallback([], controller.resizeObserver!);
+      await act(async () => {
+        releaseOuter();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(controller.terminal.cols).toBe(74);
+      expect(invokeResizeSession).toHaveBeenCalledOnce();
+      expect(invokeResizeSession).toHaveBeenCalledWith('s1', 74, 30);
+
+      // No delayed duplicate PTY resize fires afterward.
+      await act(async () => {
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersByTime(300);
+        await Promise.resolve();
+      });
+      expect(invokeResizeSession).toHaveBeenCalledOnce();
     } finally {
       terminalRegistry.disposeAll();
       vi.useRealTimers();
