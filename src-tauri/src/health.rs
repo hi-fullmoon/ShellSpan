@@ -15,6 +15,30 @@ impl Default for HealthState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AppProcessRole {
+    Main,
+    WebContent,
+    Gpu,
+    Networking,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AppProcessDetail {
+    pub(crate) pid: u32,
+    pub(crate) role: AppProcessRole,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) name: Option<String>,
+    pub(crate) rss_bytes: u64,
+    pub(crate) vsz_bytes: u64,
+    pub(crate) cpu_percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) threads: Option<usize>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppProcessInfo {
@@ -25,6 +49,9 @@ pub(crate) struct AppProcessInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) threads: Option<usize>,
     pub(crate) uptime_secs: u64,
+    pub(crate) main_rss_bytes: u64,
+    pub(crate) webview_rss_bytes: u64,
+    pub(crate) processes: Vec<AppProcessDetail>,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,30 +123,22 @@ pub(crate) fn get_system_health(
     // the first sample 0 and every later sample accurate.
     sys.refresh_cpu_usage();
     sys.refresh_memory();
+    let mut helper_targets = discover_webview_helpers(&mut sys, pid);
+    helper_targets.retain(|(helper_pid, _, _)| *helper_pid != pid);
+
+    let mut pids_to_refresh = Vec::with_capacity(1 + helper_targets.len());
+    pids_to_refresh.push(sys_pid);
+    for (helper_pid, _, _) in &helper_targets {
+        pids_to_refresh.push(Pid::from_u32(*helper_pid));
+    }
+
     sys.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[sys_pid]),
+        ProcessesToUpdate::Some(&pids_to_refresh),
         true,
         ProcessRefreshKind::everything(),
     );
 
-    let app_proc = match sys.process(sys_pid) {
-        Some(proc) => AppProcessInfo {
-            pid,
-            rss_bytes: proc.memory(),
-            vsz_bytes: proc.virtual_memory(),
-            cpu_percent: proc.cpu_usage() as f64,
-            threads: process_thread_count(pid),
-            uptime_secs: proc.run_time(),
-        },
-        None => AppProcessInfo {
-            pid,
-            rss_bytes: 0,
-            vsz_bytes: 0,
-            cpu_percent: 0.0,
-            threads: None,
-            uptime_secs: 0,
-        },
-    };
+    let app_proc = build_app_process_info(&sys, pid, &helper_targets);
 
     let total_mem = sys.total_memory();
     let used_mem = sys.used_memory();
@@ -153,6 +172,326 @@ pub(crate) fn get_system_health(
         disk,
         app_info,
     })
+}
+
+fn build_app_process_info(
+    sys: &System,
+    main_pid: u32,
+    helper_targets: &[(u32, AppProcessRole, Option<String>)],
+) -> AppProcessInfo {
+    let mut main_rss_bytes = 0u64;
+    let mut webview_rss_bytes = 0u64;
+    let mut total_vsz_bytes = 0u64;
+    let mut total_cpu_percent = 0.0f64;
+    let mut total_threads: Option<usize> = None;
+    let mut uptime_secs = 0u64;
+    let mut processes = Vec::with_capacity(1 + helper_targets.len());
+
+    if let Some(proc) = sys.process(Pid::from_u32(main_pid)) {
+        let rss = proc.memory();
+        let vsz = proc.virtual_memory();
+        let cpu = proc.cpu_usage() as f64;
+        let threads = process_thread_count(main_pid);
+        let name = proc.name().to_string_lossy().into_owned();
+
+        main_rss_bytes = rss;
+        total_vsz_bytes = total_vsz_bytes.saturating_add(vsz);
+        total_cpu_percent += cpu;
+        if let Some(n) = threads {
+            total_threads = Some(total_threads.unwrap_or(0).saturating_add(n));
+        }
+        uptime_secs = proc.run_time();
+        processes.push(AppProcessDetail {
+            pid: main_pid,
+            role: AppProcessRole::Main,
+            name: if name.is_empty() { None } else { Some(name) },
+            rss_bytes: rss,
+            vsz_bytes: vsz,
+            cpu_percent: cpu,
+            threads,
+        });
+    }
+
+    let mut helpers = Vec::with_capacity(helper_targets.len());
+    for (helper_pid, role, fallback_name) in helper_targets {
+        let Some(proc) = sys.process(Pid::from_u32(*helper_pid)) else {
+            continue;
+        };
+        let rss = proc.memory();
+        let vsz = proc.virtual_memory();
+        let cpu = proc.cpu_usage() as f64;
+        let threads = process_thread_count(*helper_pid);
+        let proc_name = proc.name().to_string_lossy().into_owned();
+        let name = fallback_name.clone().or_else(|| {
+            if proc_name.is_empty() {
+                None
+            } else {
+                Some(proc_name)
+            }
+        });
+
+        webview_rss_bytes = webview_rss_bytes.saturating_add(rss);
+        total_vsz_bytes = total_vsz_bytes.saturating_add(vsz);
+        total_cpu_percent += cpu;
+        if let Some(n) = threads {
+            total_threads = Some(total_threads.unwrap_or(0).saturating_add(n));
+        }
+        helpers.push(AppProcessDetail {
+            pid: *helper_pid,
+            role: *role,
+            name,
+            rss_bytes: rss,
+            vsz_bytes: vsz,
+            cpu_percent: cpu,
+            threads,
+        });
+    }
+
+    helpers.sort_by(|a, b| {
+        b.rss_bytes
+            .cmp(&a.rss_bytes)
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    processes.extend(helpers);
+
+    AppProcessInfo {
+        pid: main_pid,
+        rss_bytes: main_rss_bytes.saturating_add(webview_rss_bytes),
+        vsz_bytes: total_vsz_bytes,
+        cpu_percent: total_cpu_percent,
+        threads: total_threads,
+        uptime_secs,
+        main_rss_bytes,
+        webview_rss_bytes,
+        processes,
+    }
+}
+
+#[allow(dead_code)]
+fn classify_macos_webkit_role(path_or_name: &str) -> Option<AppProcessRole> {
+    if !path_or_name.contains("com.apple.WebKit.") {
+        return None;
+    }
+    if path_or_name.contains("com.apple.WebKit.WebContent") {
+        Some(AppProcessRole::WebContent)
+    } else if path_or_name.contains("com.apple.WebKit.GPU") {
+        Some(AppProcessRole::Gpu)
+    } else if path_or_name.contains("com.apple.WebKit.Networking") {
+        Some(AppProcessRole::Networking)
+    } else {
+        Some(AppProcessRole::Other)
+    }
+}
+
+#[allow(dead_code)]
+fn classify_linux_webkit_role(name: &str) -> Option<AppProcessRole> {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("webkitwebprocess") {
+        Some(AppProcessRole::WebContent)
+    } else if lower.contains("webkitgpuprocess") {
+        Some(AppProcessRole::Gpu)
+    } else if lower.contains("webkitnetworkprocess") {
+        Some(AppProcessRole::Networking)
+    } else {
+        None
+    }
+}
+
+#[allow(dead_code)]
+fn classify_windows_webview_role(name: &str, args: &[String]) -> Option<AppProcessRole> {
+    if !name.eq_ignore_ascii_case("msedgewebview2.exe") {
+        return None;
+    }
+    for arg in args {
+        let lower = arg.to_ascii_lowercase();
+        if let Some(kind) = lower.strip_prefix("--type=") {
+            return Some(match kind {
+                "renderer" => AppProcessRole::WebContent,
+                "gpu-process" => AppProcessRole::Gpu,
+                "utility" => {
+                    let is_network = args
+                        .iter()
+                        .any(|item| item.to_ascii_lowercase().contains("network.mojom"));
+                    if is_network {
+                        AppProcessRole::Networking
+                    } else {
+                        AppProcessRole::Other
+                    }
+                }
+                _ => AppProcessRole::Other,
+            });
+        }
+    }
+    Some(AppProcessRole::Other)
+}
+
+#[cfg(target_os = "macos")]
+fn discover_webview_helpers(
+    _sys: &mut System,
+    main_pid: u32,
+) -> Vec<(u32, AppProcessRole, Option<String>)> {
+    use std::os::raw::{c_char, c_int, c_void};
+    use std::sync::OnceLock;
+
+    const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+
+    #[link(name = "proc", kind = "dylib")]
+    extern "C" {
+        fn proc_listallpids(buffer: *mut c_void, buffersize: c_int) -> c_int;
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+    }
+
+    type ResponsibilityFn = unsafe extern "C" fn(c_int) -> c_int;
+
+    fn responsible_pid_fn() -> Option<ResponsibilityFn> {
+        static FN: OnceLock<Option<ResponsibilityFn>> = OnceLock::new();
+        *FN.get_or_init(|| {
+            let lib_path = b"/usr/lib/system/libquarantine.dylib\0";
+            let sym_name = b"responsibility_get_pid_responsible_for_pid\0";
+            // SAFETY: dynamically looks up the system library symbol once and
+            // retains the handle for the process lifetime.
+            unsafe {
+                let handle = libc::dlopen(
+                    lib_path.as_ptr() as *const c_char,
+                    libc::RTLD_LAZY | libc::RTLD_LOCAL,
+                );
+                if handle.is_null() {
+                    return None;
+                }
+                let sym = libc::dlsym(handle, sym_name.as_ptr() as *const c_char);
+                if sym.is_null() {
+                    return None;
+                }
+                Some(std::mem::transmute::<*mut c_void, ResponsibilityFn>(sym))
+            }
+        })
+    }
+
+    let Some(get_responsible_pid) = responsible_pid_fn() else {
+        return Vec::new();
+    };
+
+    // Query required count, then allocate with headroom for concurrent spawns.
+    // SAFETY: passing NULL/0 requests the current number of PIDs.
+    let estimated = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
+    if estimated <= 0 {
+        return Vec::new();
+    }
+    let capacity = (estimated as usize).saturating_add(64);
+    let mut pids = vec![0 as c_int; capacity];
+    let byte_len = (pids.len() * std::mem::size_of::<c_int>()) as c_int;
+    // SAFETY: `pids` buffer has exact capacity `byte_len`.
+    let count = unsafe { proc_listallpids(pids.as_mut_ptr() as *mut c_void, byte_len) };
+    if count <= 0 {
+        return Vec::new();
+    }
+
+    let mut path_buf = [0u8; PROC_PIDPATHINFO_MAXSIZE];
+    let mut helpers = Vec::new();
+    for raw_pid in pids.into_iter().take(count as usize) {
+        if raw_pid <= 0 || raw_pid as u32 == main_pid {
+            continue;
+        }
+        // SAFETY: `path_buf` holds `PROC_PIDPATHINFO_MAXSIZE` bytes.
+        let path_len = unsafe {
+            proc_pidpath(
+                raw_pid,
+                path_buf.as_mut_ptr() as *mut c_void,
+                PROC_PIDPATHINFO_MAXSIZE as u32,
+            )
+        };
+        if path_len <= 0 {
+            continue;
+        }
+        let path_bytes = &path_buf[..(path_len as usize).min(PROC_PIDPATHINFO_MAXSIZE)];
+        let path = String::from_utf8_lossy(path_bytes);
+        let Some(role) = classify_macos_webkit_role(&path) else {
+            continue;
+        };
+        // SAFETY: `raw_pid` is a positive PID returned by `proc_listallpids`.
+        let owner_pid = unsafe { get_responsible_pid(raw_pid) };
+        if owner_pid != main_pid as c_int {
+            continue;
+        }
+        let short_name = Path::new(path.as_ref())
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(str::to_string);
+        helpers.push((raw_pid as u32, role, short_name));
+    }
+
+    helpers
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn discover_webview_helpers(
+    sys: &mut System,
+    main_pid: u32,
+) -> Vec<(u32, AppProcessRole, Option<String>)> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+
+    #[cfg(target_os = "windows")]
+    let refresh_kind = ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::OnlyIfNotSet);
+    #[cfg(target_os = "linux")]
+    let refresh_kind = ProcessRefreshKind::nothing();
+
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
+
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (pid, proc) in sys.processes() {
+        if let Some(parent) = proc.parent() {
+            children
+                .entry(parent.as_u32())
+                .or_default()
+                .push(pid.as_u32());
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(main_pid);
+    queue.push_back(main_pid);
+
+    let mut helpers = Vec::new();
+    while let Some(current) = queue.pop_front() {
+        let Some(kids) = children.get(&current) else {
+            continue;
+        };
+        for &kid in kids {
+            if !visited.insert(kid) {
+                continue;
+            }
+            queue.push_back(kid);
+            let Some(proc) = sys.process(Pid::from_u32(kid)) else {
+                continue;
+            };
+            let name = proc.name().to_string_lossy().into_owned();
+            #[cfg(target_os = "linux")]
+            let role = classify_linux_webkit_role(&name);
+            #[cfg(target_os = "windows")]
+            let role = {
+                let args: Vec<String> = proc
+                    .cmd()
+                    .iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect();
+                classify_windows_webview_role(&name, &args)
+            };
+            if let Some(role) = role {
+                helpers.push((kid, role, if name.is_empty() { None } else { Some(name) }));
+            }
+        }
+    }
+
+    helpers
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn discover_webview_helpers(
+    _sys: &mut System,
+    _main_pid: u32,
+) -> Vec<(u32, AppProcessRole, Option<String>)> {
+    Vec::new()
 }
 
 /// Disk usage of the volume hosting the app data directory (longest mount-point
@@ -322,5 +661,85 @@ mod tests {
         assert!(info.total_bytes > 0, "expected a real volume, got {info:?}");
         assert!((0.0..=100.0).contains(&info.usage_percent));
         assert!(!info.mount_point.is_empty());
+    }
+
+    #[test]
+    fn classifies_platform_webview_roles() {
+        assert_eq!(
+            classify_macos_webkit_role(
+                "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.EnhancedSecurity.xpc/Contents/MacOS/com.apple.WebKit.WebContent.EnhancedSecurity"
+            ),
+            Some(AppProcessRole::WebContent)
+        );
+        assert_eq!(
+            classify_macos_webkit_role("com.apple.WebKit.GPU"),
+            Some(AppProcessRole::Gpu)
+        );
+        assert_eq!(
+            classify_macos_webkit_role("com.apple.WebKit.Networking"),
+            Some(AppProcessRole::Networking)
+        );
+        assert_eq!(classify_macos_webkit_role("/bin/zsh"), None);
+
+        assert_eq!(
+            classify_linux_webkit_role("WebKitWebProcess"),
+            Some(AppProcessRole::WebContent)
+        );
+        assert_eq!(
+            classify_linux_webkit_role("WebKitNetworkProcess"),
+            Some(AppProcessRole::Networking)
+        );
+        assert_eq!(classify_linux_webkit_role("bash"), None);
+
+        assert_eq!(
+            classify_windows_webview_role("msedgewebview2.exe", &["--type=renderer".to_string()]),
+            Some(AppProcessRole::WebContent)
+        );
+        assert_eq!(
+            classify_windows_webview_role(
+                "msedgewebview2.exe",
+                &["--type=gpu-process".to_string()]
+            ),
+            Some(AppProcessRole::Gpu)
+        );
+        assert_eq!(
+            classify_windows_webview_role(
+                "msedgewebview2.exe",
+                &[
+                    "--type=utility".to_string(),
+                    "--utility-sub-type=network.mojom.NetworkService".to_string(),
+                ]
+            ),
+            Some(AppProcessRole::Networking)
+        );
+        assert_eq!(classify_windows_webview_role("powershell.exe", &[]), None);
+    }
+
+    #[test]
+    fn build_app_process_info_includes_main_process_entry() {
+        let pid = std::process::id();
+        let sys_pid = Pid::from_u32(pid);
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[sys_pid]),
+            true,
+            ProcessRefreshKind::everything(),
+        );
+        let info = build_app_process_info(&sys, pid, &[]);
+        assert_eq!(info.pid, pid);
+        assert_eq!(info.rss_bytes, info.main_rss_bytes);
+        assert_eq!(info.webview_rss_bytes, 0);
+        assert_eq!(info.processes.len(), 1);
+        assert_eq!(info.processes[0].role, AppProcessRole::Main);
+        assert_eq!(info.processes[0].pid, pid);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_helper_discovery_does_not_include_self() {
+        let pid = std::process::id();
+        let mut sys = System::new();
+        let helpers = discover_webview_helpers(&mut sys, pid);
+        assert!(helpers.iter().all(|(helper_pid, _, _)| *helper_pid != pid));
     }
 }

@@ -1,6 +1,8 @@
 export interface TrendPathOptions {
   min?: number;
   max?: number;
+  /** Fits the y-axis around the data range with padding so stable series stay legible. */
+  autoScale?: boolean;
 }
 
 export interface TrendPath {
@@ -15,6 +17,18 @@ export function computeTrendRange(
 ): { min: number; max: number } {
   if (data.length === 0) {
     return { min: opts.min ?? 0, max: opts.max ?? 1 };
+  }
+  if (opts.autoScale && opts.min === undefined && opts.max === undefined) {
+    const low = Math.min(...data);
+    const high = Math.max(...data);
+    const span = high - low;
+    const pad = span > 0
+      ? Math.max(span * 0.25, Math.abs(high) * 0.01, 1)
+      : Math.max(Math.abs(high) * 0.05, 1);
+    return {
+      min: low >= 0 ? Math.max(0, low - pad) : low - pad,
+      max: high + pad,
+    };
   }
   const min = opts.min ?? 0;
   const max = opts.max ?? Math.max(...data, 1);

@@ -20,6 +20,22 @@ describe('computeTrendRange', () => {
     const range = computeTrendRange([5, 5], { min: 5, max: 5 });
     expect(range).toEqual({ min: 5, max: 6 });
   });
+
+  it('centers a flat series inside a padded range when autoScale is enabled', () => {
+    const range = computeTrendRange([100, 100, 100], { autoScale: true });
+    expect(range.min).toBe(95);
+    expect(range.max).toBe(105);
+
+    const { line } = buildTrendPath([100, 100, 100], 200, 40, { autoScale: true });
+    expect(line).toBe('M0.00,20.00 L100.00,20.00 L200.00,20.00');
+  });
+
+  it('fits fluctuating values with non-negative floor when autoScale is enabled', () => {
+    const range = computeTrendRange([620, 625, 630], { autoScale: true });
+    expect(range.min).toBeGreaterThan(0);
+    expect(range.min).toBeLessThan(620);
+    expect(range.max).toBeGreaterThan(630);
+  });
 });
 
 describe('buildTrendPath', () => {

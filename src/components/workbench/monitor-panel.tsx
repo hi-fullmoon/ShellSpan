@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIcon,
   CircleAlertIcon,
@@ -16,7 +16,14 @@ import { useAppStore } from '@/stores/appStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { getSftpPaneSource, useSftpStore } from '@/stores/sftpStore';
 import { MONITOR_POLL_INTERVAL_MS, useMonitorStore } from '@/stores/monitorStore';
-import type { ClosedReasonKind, DisconnectEvent, HealthStatus } from '@/types';
+import type {
+  AppProcessDetail,
+  AppProcessInfo,
+  AppProcessRole,
+  ClosedReasonKind,
+  DisconnectEvent,
+  HealthStatus,
+} from '@/types';
 import type { LocaleKey } from '@/locales';
 import { cn, formatBytes } from '@/lib/utils';
 import { formatClockTime, formatDiskHint, formatUptime } from '@/lib/host/monitor';
@@ -31,6 +38,15 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   PanelEmptyState,
   Spinner,
@@ -161,33 +177,262 @@ const UsageBar: React.FC<{ percent: number; tone?: Tone }> = ({ percent, tone = 
   );
 };
 
+const PROCESS_ROLE_LABEL_KEY: Record<AppProcessRole, LocaleKey> = {
+  main: 'workbench.monitor.processRole.main',
+  web_content: 'workbench.monitor.processRole.webContent',
+  gpu: 'workbench.monitor.processRole.gpu',
+  networking: 'workbench.monitor.processRole.networking',
+  other: 'workbench.monitor.processRole.other',
+};
+
+const PROCESS_ROLE_BAR_CLASS: Record<AppProcessRole, string> = {
+  main: 'bg-foreground/80',
+  web_content: 'bg-[var(--app-syntax-title)]',
+  gpu: 'bg-app-warning',
+  networking: 'bg-app-success',
+  other: 'bg-muted-foreground/60',
+};
+
+const PROCESS_ROLE_ORDER: AppProcessRole[] = [
+  'main',
+  'web_content',
+  'gpu',
+  'networking',
+  'other',
+];
+
 const ProcessTrend: React.FC<{
   icon: React.ElementType;
   label: string;
   value: string;
   detail: string;
+  action?: React.ReactNode;
   data: number[];
+  autoScale?: boolean;
   tone?: 'primary' | 'warning';
-}> = ({ icon: Icon, label, value, detail, data, tone = 'primary' }) => (
+}> = ({ icon: Icon, label, value, detail, action, data, autoScale, tone = 'primary' }) => (
   <div className="flex min-h-28 min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5">
-    <div className="flex items-start justify-between gap-3">
+    <div className="flex items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted-foreground">
         <Icon aria-hidden className="size-3.5 shrink-0" />
         <span className="truncate">{label}</span>
+        {action}
       </div>
-      <span className="font-mono text-xl font-semibold tracking-tight text-foreground tabular-nums">
+      <span className="shrink-0 font-mono text-xl font-semibold tracking-tight text-foreground tabular-nums">
         {value}
       </span>
     </div>
-    <span className="truncate text-xs text-muted-foreground">{detail}</span>
+    <span className="truncate text-xs text-muted-foreground tabular-nums">{detail}</span>
     <TrendArea
       data={data}
       height={38}
+      autoScale={autoScale}
       className={cn('mt-auto', tone === 'warning' ? 'text-app-warning' : 'text-app-primary')}
       aria-label={label}
     />
   </div>
 );
+
+const MemoryDetailDialog: React.FC<{
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  app: AppProcessInfo;
+  totalSystemMemoryBytes: number;
+}> = ({ open, onOpenChange, app, totalSystemMemoryBytes }) => {
+  const { t } = useI18n();
+  const mainRssBytes = app.mainRssBytes ?? app.rssBytes;
+  const webviewRssBytes = app.webviewRssBytes ?? 0;
+  const totalRssBytes = Math.max(app.rssBytes, mainRssBytes + webviewRssBytes);
+  const systemShare = totalSystemMemoryBytes > 0
+    ? `${usageRatio(totalRssBytes, totalSystemMemoryBytes).toFixed(1)}%`
+    : '—';
+
+  const processes: AppProcessDetail[] = useMemo(() => {
+    if (app.processes && app.processes.length > 0) {
+      return app.processes;
+    }
+    return [{
+      pid: app.pid,
+      role: 'main',
+      rssBytes: mainRssBytes,
+      vszBytes: app.vszBytes,
+      cpuPercent: app.cpuPercent,
+      threads: app.threads,
+    }];
+  }, [app, mainRssBytes]);
+
+  const segments = useMemo(() => {
+    const totals = new Map<AppProcessRole, number>();
+    for (const item of processes) {
+      totals.set(item.role, (totals.get(item.role) ?? 0) + item.rssBytes);
+    }
+    return PROCESS_ROLE_ORDER
+      .map((role) => ({
+        role,
+        bytes: totals.get(role) ?? 0,
+        percent: usageRatio(totals.get(role) ?? 0, totalRssBytes),
+      }))
+      .filter((segment) => segment.bytes > 0);
+  }, [processes, totalRssBytes]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl">
+        <DialogHeader className="shrink-0 pr-8">
+          <DialogTitle>{t('workbench.monitor.memoryDetailsTitle')}</DialogTitle>
+          <DialogDescription>
+            {t('workbench.monitor.memoryDetailsDescription')}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="ai-selectable-content flex min-h-0 flex-1 flex-col gap-3">
+          <div className="flex flex-col gap-2.5 rounded-lg bg-muted/40 p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {t('workbench.monitor.memoryDetailsTotal')}
+                </span>
+                <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
+                  {formatBytes(totalRssBytes)}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {t('workbench.monitor.memoryDetailsShare')}{' '}
+                  <span className="font-mono font-medium text-foreground">{systemShare}</span>
+                </span>
+                <span className="font-mono">
+                  {t('workbench.monitor.rssBreakdown', {
+                    main: formatBytes(mainRssBytes),
+                    webview: formatBytes(webviewRssBytes),
+                  })}
+                </span>
+              </div>
+            </div>
+
+            {segments.length > 0 && (
+              <>
+                <div
+                  className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
+                  role="img"
+                  aria-label={t('workbench.monitor.memoryDetailsTitle')}
+                >
+                  {segments.map((segment) => (
+                    <div
+                      key={segment.role}
+                      className={cn('h-full transition-[width] duration-300', PROCESS_ROLE_BAR_CLASS[segment.role])}
+                      style={{ width: `${Math.max(segment.percent, 0.5)}%` }}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  {segments.map((segment) => (
+                    <span key={segment.role} className="inline-flex items-center gap-1 tabular-nums">
+                      <span
+                        aria-hidden
+                        className={cn('size-2 shrink-0 rounded-full', PROCESS_ROLE_BAR_CLASS[segment.role])}
+                      />
+                      <span>{t(PROCESS_ROLE_LABEL_KEY[segment.role])}</span>
+                      <span className="font-mono text-foreground">{formatBytes(segment.bytes)}</span>
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          <ScrollArea className="min-h-0 flex-1 rounded-lg border border-border/70">
+            <div className="group-data-[has-overflow-y]/scroll-area:pr-4">
+              {processes.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+                  {t('workbench.monitor.memoryDetailsEmpty')}
+                </div>
+              ) : (
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border/60 text-[11px] text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">
+                        {t('workbench.monitor.processColumn.role')}
+                      </th>
+                      <th className="px-2 py-2 text-right font-medium">
+                        {t('workbench.monitor.processColumn.pid')}
+                      </th>
+                      <th className="px-2 py-2 text-right font-medium">
+                        {t('workbench.monitor.processColumn.rss')}
+                      </th>
+                      <th className="px-2 py-2 text-right font-medium">
+                        {t('workbench.monitor.processColumn.share')}
+                      </th>
+                      <th className="px-2 py-2 text-right font-medium">
+                        {t('workbench.monitor.processColumn.cpu')}
+                      </th>
+                      <th className="px-3 py-2 text-right font-medium">
+                        {t('workbench.monitor.processColumn.threads')}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {processes.map((proc) => (
+                      <tr
+                        key={`${proc.role}-${proc.pid}`}
+                        className="border-b border-border/50 last:border-b-0"
+                      >
+                        <td className="max-w-[16rem] px-3 py-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              aria-hidden
+                              className={cn(
+                                'size-2 shrink-0 rounded-full',
+                                PROCESS_ROLE_BAR_CLASS[proc.role],
+                              )}
+                            />
+                            <span className="truncate font-medium text-foreground">
+                              {t(PROCESS_ROLE_LABEL_KEY[proc.role])}
+                            </span>
+                          </div>
+                          {proc.name && (
+                            <div className="mt-0.5 truncate pl-3.5 font-mono text-[11px] text-muted-foreground">
+                              {proc.name}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                          {proc.pid}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono font-medium text-foreground tabular-nums">
+                          {formatBytes(proc.rssBytes)}
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                          {usageRatio(proc.rssBytes, totalRssBytes).toFixed(1)}%
+                        </td>
+                        <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                          {proc.cpuPercent.toFixed(1)}%
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                          {proc.threads != null ? proc.threads : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </ScrollArea>
+
+          <Alert surface="soft" size="sm">
+            <AlertDescription>{t('workbench.monitor.memoryDetailsNote')}</AlertDescription>
+          </Alert>
+        </div>
+
+        <DialogFooter className="shrink-0">
+          <DialogClose render={<Button variant="outline" size="sm" />}>
+            {t('common.close')}
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
 
 const RuntimeStat: React.FC<{ label: string; value: string; tooltip?: string }> = ({
   label,
@@ -568,6 +813,7 @@ export const MonitorPanel: React.FC = () => {
   const activeSection = useAppStore((state) => state.activeSection);
   const sessions = useTerminalStore((state) => state.sessions);
   const sftpConnections = useSftpStore((state) => state.connections);
+  const [memoryDetailOpen, setMemoryDetailOpen] = useState(false);
 
   useEffect(() => {
     if (activeSection !== 'workbench' || paused) return;
@@ -575,6 +821,12 @@ export const MonitorPanel: React.FC = () => {
     const timer = setInterval(() => void refresh(), MONITOR_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [activeSection, paused, refresh]);
+
+  useEffect(() => {
+    if (!snapshot && memoryDetailOpen) {
+      setMemoryDetailOpen(false);
+    }
+  }, [snapshot, memoryDetailOpen]);
 
   const rssHistory = useMemo(() => history.map((sample) => sample.rssBytes), [history]);
   const cpuHistory = useMemo(() => history.map((sample) => sample.cpuPercent), [history]);
@@ -625,6 +877,14 @@ export const MonitorPanel: React.FC = () => {
   const appMemoryShare = snapshot && snapshot.system.totalMemoryBytes > 0
     ? `${usageRatio(snapshot.app.rssBytes, snapshot.system.totalMemoryBytes).toFixed(1)}%`
     : '—';
+  const mainRssBytes = snapshot ? (snapshot.app.mainRssBytes ?? snapshot.app.rssBytes) : 0;
+  const webviewRssBytes = snapshot ? (snapshot.app.webviewRssBytes ?? 0) : 0;
+  const rssDetail = webviewRssBytes > 0
+    ? t('workbench.monitor.rssBreakdown', {
+        main: formatBytes(mainRssBytes),
+        webview: formatBytes(webviewRssBytes),
+      })
+    : t('workbench.monitor.memoryTrend');
   const systemCpuPercent = snapshot && Number.isFinite(snapshot.system.cpuPercent)
     ? Math.min(100, Math.max(0, snapshot.system.cpuPercent))
     : 0;
@@ -734,8 +994,19 @@ export const MonitorPanel: React.FC = () => {
                           icon={MemoryStickIcon}
                           label={t('workbench.monitor.rss')}
                           value={formatBytes(snapshot.app.rssBytes)}
-                          detail={t('workbench.monitor.memoryTrend')}
+                          detail={rssDetail}
+                          action={(
+                            <Button
+                              variant="soft"
+                              size="xs"
+                              className="ml-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+                              onClick={() => setMemoryDetailOpen(true)}
+                            >
+                              {t('workbench.monitor.memoryDetails')}
+                            </Button>
+                          )}
                           data={rssHistory}
+                          autoScale
                         />
                         <ProcessTrend
                           icon={CpuIcon}
@@ -938,6 +1209,15 @@ export const MonitorPanel: React.FC = () => {
             <RemoteHealthSection />
           </WorkbenchPageContent>
         </WorkbenchPageScrollArea>
+
+        {snapshot && (
+          <MemoryDetailDialog
+            open={memoryDetailOpen}
+            onOpenChange={setMemoryDetailOpen}
+            app={snapshot.app}
+            totalSystemMemoryBytes={snapshot.system.totalMemoryBytes}
+          />
+        )}
       </WorkbenchPage>
     </TooltipProvider>
   );

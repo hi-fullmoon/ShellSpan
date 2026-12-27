@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MonitorPanel } from '../monitor-panel';
 import { useAppStore } from '@/stores/appStore';
@@ -253,5 +253,85 @@ describe('MonitorPanel health layers', () => {
 
     expect(screen.getByText('workbench.monitor.noData')).toBeInTheDocument();
     expect(document.querySelector('[data-slot="monitor-local-skeleton"]')).toBeNull();
+  });
+
+  it('shows main/webview breakdown and opens the memory detail dialog', () => {
+    const detailedSnapshot: SystemHealth = {
+      ...snapshot,
+      app: {
+        ...snapshot.app,
+        pid: 46045,
+        rssBytes: 630 * 1024 * 1024,
+        mainRssBytes: 103 * 1024 * 1024,
+        webviewRssBytes: 527 * 1024 * 1024,
+        cpuPercent: 6.8,
+        threads: 54,
+        processes: [
+          {
+            pid: 46045,
+            role: 'main',
+            name: 'ShellSpan',
+            rssBytes: 103 * 1024 * 1024,
+            vszBytes: 400 * 1024 * 1024,
+            cpuPercent: 2.1,
+            threads: 27,
+          },
+          {
+            pid: 46050,
+            role: 'web_content',
+            name: 'com.apple.WebKit.WebContent',
+            rssBytes: 483 * 1024 * 1024,
+            vszBytes: 560 * 1024 * 1024,
+            cpuPercent: 3.9,
+            threads: 16,
+          },
+          {
+            pid: 46049,
+            role: 'gpu',
+            name: 'com.apple.WebKit.GPU',
+            rssBytes: 39 * 1024 * 1024,
+            vszBytes: 120 * 1024 * 1024,
+            cpuPercent: 0.7,
+            threads: 8,
+          },
+          {
+            pid: 46051,
+            role: 'networking',
+            name: 'com.apple.WebKit.Networking',
+            rssBytes: 5 * 1024 * 1024,
+            vszBytes: 80 * 1024 * 1024,
+            cpuPercent: 0.1,
+            threads: 3,
+          },
+        ],
+      },
+    };
+
+    useMonitorStore.setState({
+      snapshot: detailedSnapshot,
+      history: [
+        { ts: 1, rssBytes: 626 * 1024 * 1024, cpuPercent: 5.2 },
+        { ts: 2, rssBytes: 630 * 1024 * 1024, cpuPercent: 6.8 },
+      ],
+      lastUpdatedAt: 2,
+    });
+
+    render(<MonitorPanel />);
+
+    expect(
+      screen.getByText('workbench.monitor.rssBreakdown(main=103.0 MB,webview=527.0 MB)'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'workbench.monitor.memoryDetails' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('workbench.monitor.memoryDetailsTitle')).toBeInTheDocument();
+    expect(within(dialog).getByText('workbench.monitor.memoryDetailsNote')).toBeInTheDocument();
+    expect(within(dialog).getByText('com.apple.WebKit.WebContent')).toBeInTheDocument();
+    const webContentRow = within(dialog).getByText('46050').closest('tr');
+    expect(webContentRow).not.toBeNull();
+    expect(within(webContentRow!).getByText('483.0 MB')).toBeInTheDocument();
+    const closeButtons = within(dialog).getAllByRole('button', { name: 'common.close' });
+    expect(closeButtons.length).toBeGreaterThanOrEqual(1);
   });
 });

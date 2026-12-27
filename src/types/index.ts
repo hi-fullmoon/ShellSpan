@@ -1244,6 +1244,23 @@ export interface SftpBookmarkRow {
 
 export type HealthStatus = 'ok' | 'warning' | 'error';
 
+export type AppProcessRole =
+  | 'main'
+  | 'web_content'
+  | 'gpu'
+  | 'networking'
+  | 'other';
+
+export interface AppProcessDetail {
+  pid: number;
+  role: AppProcessRole;
+  name?: string;
+  rssBytes: number;
+  vszBytes: number;
+  cpuPercent: number;
+  threads?: number;
+}
+
 export interface AppProcessInfo {
   pid: number;
   rssBytes: number;
@@ -1251,6 +1268,9 @@ export interface AppProcessInfo {
   cpuPercent: number;
   threads?: number;
   uptimeSecs: number;
+  mainRssBytes?: number;
+  webviewRssBytes?: number;
+  processes?: AppProcessDetail[];
 }
 
 export interface SystemInfo {

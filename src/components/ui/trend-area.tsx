@@ -10,6 +10,7 @@ interface TrendAreaProps {
   fillOpacity?: number;
   min?: number;
   max?: number;
+  autoScale?: boolean;
   'aria-label'?: string;
 }
 
@@ -21,12 +22,13 @@ export const TrendArea: React.FC<TrendAreaProps> = ({
   fillOpacity = 0.12,
   min,
   max,
+  autoScale,
   'aria-label': ariaLabel,
 }) => {
   const width = 300;
   const { line, area } = useMemo(
-    () => buildTrendPath(data, width, height, { min, max }),
-    [data, height, min, max],
+    () => buildTrendPath(data, width, height, { min, max, autoScale }),
+    [data, height, min, max, autoScale],
   );
 
   if (data.length < 2) {
