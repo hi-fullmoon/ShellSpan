@@ -321,6 +321,20 @@ class TerminalControllerImpl implements TerminalController {
   private submittedContinuationText = '';
   private lastInputLineBreak: { terminalSessionId?: string; generation?: number; revision?: number } | null = null;
   private unverifiedUserSubmission = false;
+  private trackedInputBaseline: {
+    pendingUserInputText: string;
+    submittedContinuationText: string;
+    unverifiedUserSubmission: boolean;
+    lastInputLineBreak: { terminalSessionId?: string; generation?: number; revision?: number } | null;
+  } | null = null;
+  private inFlightTrackedInputs: Array<{
+    readonly data: string;
+    readonly trackText: boolean;
+    readonly lineBreak: { terminalSessionId?: string; generation?: number; revision?: number } | null;
+    readonly generation: number;
+    preserveUnverifiedSubmission: boolean;
+    settled: 'pending' | 'accepted' | 'rejected';
+  }> = [];
   private recentOutputTail = '';
   private reconnectRequestedRef = false;
   private listenerGeneration = 0;
@@ -803,6 +817,12 @@ class TerminalControllerImpl implements TerminalController {
       if (!isCurrent()) return;
       if (text) {
         this.unverifiedUserSubmission = false;
+        if (this.trackedInputBaseline) {
+          this.trackedInputBaseline.unverifiedUserSubmission = false;
+        }
+        for (const entry of this.inFlightTrackedInputs) {
+          entry.preserveUnverifiedSubmission = false;
+        }
         this.recentOutputTail = text.length >= 4096
           ? text.slice(-4096)
           : `${this.recentOutputTail}${text}`.slice(-4096);
@@ -1489,12 +1509,18 @@ class TerminalControllerImpl implements TerminalController {
   }
 
   hasUnconfirmedLineBreak(): boolean {
-    if (!this.lastInputLineBreak) return false;
+    return this.isLineBreakUnconfirmed(this.lastInputLineBreak);
+  }
+
+  private isLineBreakUnconfirmed(
+    lineBreak: { terminalSessionId?: string; generation?: number; revision?: number } | null,
+  ): boolean {
+    if (!lineBreak) return false;
     const session = useTerminalStore.getState().sessions.find(item => item.sessionId === this.sessionId);
-    return !session?.promptReady || session.terminalSessionId !== this.lastInputLineBreak.terminalSessionId
-      || session.terminalGeneration !== this.lastInputLineBreak.generation
-      || session.promptReadyRevision === undefined || this.lastInputLineBreak.revision === undefined
-      || session.promptReadyRevision <= this.lastInputLineBreak.revision;
+    return !session?.promptReady || session.terminalSessionId !== lineBreak.terminalSessionId
+      || session.terminalGeneration !== lineBreak.generation
+      || session.promptReadyRevision === undefined || lineBreak.revision === undefined
+      || session.promptReadyRevision <= lineBreak.revision;
   }
 
   private reconcileSubmittedContinuation(): void {
@@ -1523,6 +1549,75 @@ class TerminalControllerImpl implements TerminalController {
     this.pendingUserInputText = state.pendingUserInputText;
     this.submittedContinuationText = state.submittedContinuationText;
     this.unverifiedUserSubmission = state.unverifiedUserSubmission;
+  }
+
+  private captureTrackedInputSnapshot() {
+    return {
+      pendingUserInputText: this.pendingUserInputText,
+      submittedContinuationText: this.submittedContinuationText,
+      unverifiedUserSubmission: this.unverifiedUserSubmission,
+      lastInputLineBreak: this.lastInputLineBreak,
+    };
+  }
+
+  private applyTrackedInputEntry(
+    state: {
+      pendingUserInputText: string;
+      submittedContinuationText: string;
+      unverifiedUserSubmission: boolean;
+      lastInputLineBreak: { terminalSessionId?: string; generation?: number; revision?: number } | null;
+    },
+    entry: (typeof this.inFlightTrackedInputs)[number],
+  ): void {
+    if (entry.lineBreak) {
+      state.lastInputLineBreak = entry.lineBreak;
+    }
+    if (entry.trackText) {
+      const beforeUnverified = state.unverifiedUserSubmission;
+      applyTrackedUserInput(state, entry.data);
+      if (!entry.preserveUnverifiedSubmission && !beforeUnverified) {
+        state.unverifiedUserSubmission = false;
+      }
+    }
+  }
+
+  private settleTrackedInput(
+    entry: (typeof this.inFlightTrackedInputs)[number],
+    outcome: 'accepted' | 'rejected',
+  ): void {
+    if (this.disposed || entry.generation !== this.outputGeneration) return;
+    entry.settled = outcome;
+    const baseline = this.trackedInputBaseline;
+    if (!baseline) return;
+    if (baseline.submittedContinuationText && !this.isLineBreakUnconfirmed(baseline.lastInputLineBreak)) {
+      baseline.submittedContinuationText = '';
+    }
+    if (outcome === 'rejected') {
+      const index = this.inFlightTrackedInputs.indexOf(entry);
+      if (index !== -1) this.inFlightTrackedInputs.splice(index, 1);
+      const next = { ...baseline };
+      for (const remaining of this.inFlightTrackedInputs) {
+        if (next.submittedContinuationText && !this.isLineBreakUnconfirmed(next.lastInputLineBreak)) {
+          next.submittedContinuationText = '';
+        }
+        this.applyTrackedInputEntry(next, remaining);
+      }
+      this.pendingUserInputText = next.pendingUserInputText;
+      this.submittedContinuationText = next.submittedContinuationText;
+      this.unverifiedUserSubmission = next.unverifiedUserSubmission;
+      this.lastInputLineBreak = next.lastInputLineBreak;
+      this.reconcileSubmittedContinuation();
+    }
+    while (this.inFlightTrackedInputs[0]?.settled === 'accepted') {
+      if (baseline.submittedContinuationText && !this.isLineBreakUnconfirmed(baseline.lastInputLineBreak)) {
+        baseline.submittedContinuationText = '';
+      }
+      const accepted = this.inFlightTrackedInputs.shift()!;
+      this.applyTrackedInputEntry(baseline, accepted);
+    }
+    if (this.inFlightTrackedInputs.length === 0) {
+      this.trackedInputBaseline = null;
+    }
   }
 
   private isReadOnly(): boolean {
@@ -1778,17 +1873,40 @@ class TerminalControllerImpl implements TerminalController {
     }
     if (session?.foregroundHandoffActive) return this.writeInput(data).then(() => true);
     this.reconcileSubmittedContinuation();
-    if (hasLineBreakOrInterrupt) {
+    const lineBreak = hasLineBreakOrInterrupt
       // Do not parse shell syntax to decide whether Enter completed a command.
       // Only a newer, trusted prompt event confirms that no accepted
       // continuation lines remain. Ctrl+U and ordinary PTY output cannot do so.
-      this.lastInputLineBreak = { terminalSessionId: session?.terminalSessionId,
-        generation: session?.terminalGeneration, revision: session?.integrationStateRevision };
+      ? { terminalSessionId: session?.terminalSessionId,
+        generation: session?.terminalGeneration, revision: session?.integrationStateRevision }
+      : null;
+    const trackText = this.terminal.buffer.active.type !== 'alternate';
+    const trackedEntry = (trackText || lineBreak)
+      ? {
+        data,
+        trackText,
+        lineBreak,
+        generation: this.outputGeneration,
+        preserveUnverifiedSubmission: true,
+        settled: 'pending' as 'pending' | 'accepted' | 'rejected',
+      }
+      : null;
+    if (trackedEntry) {
+      this.trackedInputBaseline ??= this.captureTrackedInputSnapshot();
+      this.inFlightTrackedInputs.push(trackedEntry);
+      if (trackedEntry.lineBreak) this.lastInputLineBreak = trackedEntry.lineBreak;
+      if (trackedEntry.trackText) this.trackUserInput(data);
     }
-    if (this.terminal.buffer.active.type !== 'alternate') {
-      this.trackUserInput(data);
-    }
-    const written = this.writeInput(data).then(() => true);
+    const written = this.writeInput(data).then(
+      () => {
+        if (trackedEntry) this.settleTrackedInput(trackedEntry, 'accepted');
+        return true;
+      },
+      (error) => {
+        if (trackedEntry) this.settleTrackedInput(trackedEntry, 'rejected');
+        throw error;
+      },
+    );
     if (broadcast) this.broadcastInput((target) => target.writeUserInput(data));
     return written;
   }
@@ -1984,6 +2102,8 @@ class TerminalControllerImpl implements TerminalController {
     this.submittedContinuationText = '';
     this.lastInputLineBreak = null;
     this.unverifiedUserSubmission = false;
+    this.trackedInputBaseline = null;
+    this.inFlightTrackedInputs = [];
     this.recentOutputTail = '';
     this.userInputSuppressions.clear();
     this.outputFilters.clear();

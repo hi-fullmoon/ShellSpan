@@ -1558,6 +1558,132 @@ describe('terminalRegistry', () => {
     expect(controller.hasKnownCredentialPrompt()).toBe(false);
   });
 
+  it('rolls back tracked pending input when backend rejects writes', async () => {
+    const { invokeWriteSession, listenToSshData } = await import('@/lib/ipc/tauri');
+    let dataHandler: ((event: TauriEvent<string>) => void) | undefined;
+    vi.mocked(listenToSshData).mockImplementation(async (_sessionId, callback) => {
+      dataHandler = callback;
+      return () => {};
+    });
+    const controller = createController('s1');
+    await vi.waitFor(() => expect(dataHandler).toBeDefined());
+
+    vi.mocked(invokeWriteSession).mockRejectedValueOnce(
+      new Error('TERMINAL_INPUT_BLOCKED_BY_AGENT: user input is blocked while an Agent owns the terminal'),
+    );
+    const rejected = controller.writeUserInput('ls');
+    expect(controller.hasPendingUserInput()).toBe(true);
+    await expect(rejected).rejects.toThrow('TERMINAL_INPUT_BLOCKED_BY_AGENT');
+    expect(controller.hasPendingUserInput()).toBe(false);
+    expect(controller.hasUnverifiedUserSubmission()).toBe(false);
+
+    // Mixed concurrent writes: rejected first write must not erase accepted second write.
+    let rejectFirst!: (error: Error) => void;
+    let resolveSecond!: () => void;
+    vi.mocked(invokeWriteSession)
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirst = reject; }))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveSecond = resolve; }));
+    const first = controller.writeUserInput('blocked ');
+    const second = controller.writeUserInput('kept');
+    rejectFirst(new Error('TERMINAL_INPUT_BLOCKED_BY_AGENT'));
+    await expect(first).rejects.toThrow('TERMINAL_INPUT_BLOCKED_BY_AGENT');
+    resolveSecond();
+    await expect(second).resolves.toBe(true);
+    expect(controller.hasPendingUserInput()).toBe(true);
+
+    // Rejected Enter after an accepted draft preserves the draft and does not leave unverified submission state.
+    vi.mocked(invokeWriteSession).mockRejectedValueOnce(new Error('TERMINAL_INPUT_BLOCKED_BY_AGENT'));
+    await expect(controller.writeUserInput('\r')).rejects.toThrow('TERMINAL_INPUT_BLOCKED_BY_AGENT');
+    expect(controller.hasPendingUserInput()).toBe(true);
+    expect(controller.hasUnverifiedUserSubmission()).toBe(false);
+    expect(controller.hasUnconfirmedLineBreak()).toBe(false);
+
+    // Output that clears an accepted submission stays cleared if a later concurrent write rejects.
+    let resolveSubmit!: () => void;
+    let rejectTrailing!: (error: Error) => void;
+    vi.mocked(invokeWriteSession)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveSubmit = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectTrailing = reject; }));
+    const submit = controller.writeUserInput('\r');
+    const trailing = controller.writeUserInput('x');
+    dataHandler!({ event: 'ssh-data:s1', id: 1, payload: 'ok\r\n' });
+    expect(controller.hasUnverifiedUserSubmission()).toBe(false);
+    rejectTrailing(new Error('TERMINAL_INPUT_BLOCKED_BY_AGENT'));
+    await expect(trailing).rejects.toThrow('TERMINAL_INPUT_BLOCKED_BY_AGENT');
+    resolveSubmit();
+    await expect(submit).resolves.toBe(true);
+    expect(controller.hasPendingUserInput()).toBe(false);
+    expect(controller.hasUnverifiedUserSubmission()).toBe(false);
+
+    // A rejected write started before rebind must not disturb the rebound session state.
+    let rejectStale!: (error: Error) => void;
+    vi.mocked(invokeWriteSession).mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectStale = reject; }),
+    );
+    const stale = controller.writeUserInput('old');
+    terminalRegistry.rebindSession('s1', 's2');
+    await controller.whenOutputReady();
+    terminalInputReadiness.finish('s2');
+    vi.mocked(invokeWriteSession).mockResolvedValueOnce(undefined);
+    await expect(controller.writeUserInput('new')).resolves.toBe(true);
+    rejectStale(new Error('stale write failed'));
+    await expect(stale).rejects.toThrow('stale write failed');
+    expect(controller.hasPendingUserInput()).toBe(true);
+  });
+
+  it('retires a confirmed baseline continuation before replaying a newer continuation on rejection', async () => {
+    const { invokeWriteSession } = await import('@/lib/ipc/tauri');
+    const store = useTerminalStore.getState();
+    store.addSession({
+      sessionId: 'cont-1',
+      title: 'Continuation',
+      host: 'local',
+      port: 0,
+      username: 'test',
+      terminalSessionId: 'pty-cont-1',
+      terminalGeneration: 1,
+    });
+    useTerminalStore.setState(({ sessions }) => ({
+      sessions: sessions.map((session) => session.sessionId !== 'cont-1' ? session : {
+        ...session,
+        integrationStateRevision: 1,
+        promptReady: false,
+      }),
+    }));
+    const controller = createController('cont-1');
+
+    // Start and accept an incomplete continuation at integration revision 1.
+    vi.mocked(invokeWriteSession).mockResolvedValueOnce(undefined);
+    await expect(controller.writeUserInput('echo "unclosed\r')).resolves.toBe(true);
+    expect(controller.hasPendingUserInput()).toBe(true);
+
+    // Queue a draft that will be rejected while the prior continuation is still unconfirmed.
+    let rejectDraft!: (error: Error) => void;
+    vi.mocked(invokeWriteSession).mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectDraft = reject; }),
+    );
+    const draft = controller.writeUserInput('a');
+
+    // A fresh prompt retires revision 1; a newer continuation starts at revision 2.
+    useTerminalStore.setState(({ sessions }) => ({
+      sessions: sessions.map((session) => session.sessionId !== 'cont-1' ? session : {
+        ...session,
+        promptReady: true,
+        promptReadyRevision: 2,
+        integrationStateRevision: 2,
+      }),
+    }));
+    vi.mocked(invokeWriteSession).mockResolvedValueOnce(undefined);
+    const newer = controller.writeUserInput('echo ok\r');
+
+    rejectDraft(new Error('TERMINAL_INPUT_BLOCKED_BY_AGENT'));
+    await expect(draft).rejects.toThrow('TERMINAL_INPUT_BLOCKED_BY_AGENT');
+    await expect(newer).resolves.toBe(true);
+    // Because the stale revision-1 continuation was cleared before replaying `echo ok\r`,
+    // the new line is complete and must not remain stuck as pending continuation text.
+    expect(controller.hasPendingUserInput()).toBe(false);
+  });
+
   it('pauses backend output at the parser high watermark and resumes after draining', async () => {
     const { invokeSetSessionOutputPaused, listenToSshData } = await import('@/lib/ipc/tauri');
     let dataHandler: ((event: TauriEvent<string>) => void) | undefined;
