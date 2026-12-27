@@ -751,12 +751,14 @@ export const PlainTextPreview: React.FC<{
   fileName?: string;
   active?: boolean;
   preferences?: TextPreviewPreferences;
+  extraActions?: React.ReactNode;
   renderToolbar?: (context: PlainTextPreviewToolbarContext) => React.ReactNode;
 }> = ({
   content,
   fileName,
   active = true,
   preferences,
+  extraActions,
   renderToolbar,
 }) => {
   const isJsonFile = fileName?.trim().toLowerCase().endsWith('.json') ?? false;
@@ -798,18 +800,21 @@ export const PlainTextPreview: React.FC<{
       {renderToolbar ? renderToolbar(toolbarContext) : (
         <SftpPreviewToolbar size="sm">
           <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
-          <TextPreviewActions
-            content={effectiveContent}
-            wrap={controls.wrap}
-            onToggleWrap={toolbarContext.onToggleWrap}
-            showLineNumbers={controls.showLineNumbers}
-            onToggleLineNumbers={toolbarContext.onToggleLineNumbers}
-            showFind={controls.showFind}
-            onToggleFind={toolbarContext.onToggleFind}
-            canFormatJson={toolbarContext.canFormatJson}
-            formatJson={toolbarContext.formatJson}
-            onToggleFormatJson={toolbarContext.onToggleFormatJson}
-          />
+          <div className="flex shrink-0 items-center gap-1">
+            <TextPreviewActions
+              content={effectiveContent}
+              wrap={controls.wrap}
+              onToggleWrap={toolbarContext.onToggleWrap}
+              showLineNumbers={controls.showLineNumbers}
+              onToggleLineNumbers={toolbarContext.onToggleLineNumbers}
+              showFind={controls.showFind}
+              onToggleFind={toolbarContext.onToggleFind}
+              canFormatJson={toolbarContext.canFormatJson}
+              formatJson={toolbarContext.formatJson}
+              onToggleFormatJson={toolbarContext.onToggleFormatJson}
+            />
+            {extraActions}
+          </div>
         </SftpPreviewToolbar>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -859,8 +864,10 @@ const PreviewTabs: React.FC<{
   source: string;
   sourceFileName?: string;
   summary?: React.ReactNode;
+  sourceStatus?: React.ReactNode;
   previewActions?: React.ReactNode;
   sourceExtraActions?: React.ReactNode;
+  trailingActions?: React.ReactNode;
   renderSource?: (context: PreviewTabsSourceRenderContext) => React.ReactNode;
   active?: boolean;
   preferences?: TextPreviewPreferences;
@@ -874,8 +881,10 @@ const PreviewTabs: React.FC<{
   source,
   sourceFileName,
   summary,
+  sourceStatus,
   previewActions,
   sourceExtraActions,
+  trailingActions,
   renderSource,
   active = true,
   preferences,
@@ -932,7 +941,7 @@ const PreviewTabs: React.FC<{
       className="min-h-0 flex-1 gap-0"
     >
       {!hideToolbar && (
-        <SftpPreviewToolbar>
+        <SftpPreviewToolbar wrap={Boolean(trailingActions)}>
           <TabsList className="h-6 shrink-0 gap-0.5 rounded-md bg-muted/80 p-0.5 group-data-horizontal/tabs:h-6 dark:bg-muted/50">
             <TabsTrigger
               value="preview"
@@ -949,31 +958,42 @@ const PreviewTabs: React.FC<{
           </TabsList>
           {showSource ? (
             <div className="flex min-w-0 items-center gap-2">
-              <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
+              <div className={cn('flex min-w-0 items-center gap-1.5', trailingActions && 'hidden @min-md/preview:flex')}>
+                <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
+                {sourceStatus}
+              </div>
               {sourceExtraActions}
-              <TextPreviewActions
-                content={source}
-                wrap={controls.wrap}
-                onToggleWrap={() => controls.setWrap((value) => !value)}
-                showLineNumbers={controls.showLineNumbers}
-                onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
-                showFind={effectiveFindOpen}
-                onToggleFind={() => {
-                  if (renderSource) {
-                    setCustomFindOpen((value) => !value);
-                  } else if (controls.showFind) {
-                    handleCloseBuiltInFind();
-                  } else {
-                    controls.setShowFind(true);
-                    onFindOpenChange?.(true);
-                  }
-                }}
-              />
+              <div className="flex shrink-0 items-center gap-1">
+                <TextPreviewActions
+                  content={source}
+                  wrap={controls.wrap}
+                  onToggleWrap={() => controls.setWrap((value) => !value)}
+                  showLineNumbers={controls.showLineNumbers}
+                  onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
+                  showFind={effectiveFindOpen}
+                  onToggleFind={() => {
+                    if (renderSource) {
+                      setCustomFindOpen((value) => !value);
+                    } else if (controls.showFind) {
+                      handleCloseBuiltInFind();
+                    } else {
+                      controls.setShowFind(true);
+                      onFindOpenChange?.(true);
+                    }
+                  }}
+                />
+                {trailingActions}
+              </div>
             </div>
           ) : (
             <div className="flex min-w-0 items-center gap-2">
               {summary && <span className="min-w-0 truncate">{summary}</span>}
-              {previewActions}
+              {(previewActions || trailingActions) && (
+                <div className="flex shrink-0 items-center gap-1">
+                  {previewActions}
+                  {trailingActions}
+                </div>
+              )}
             </div>
           )}
         </SftpPreviewToolbar>
@@ -1077,7 +1097,10 @@ export const MarkdownPreview: React.FC<{
   fileName?: string;
   active?: boolean;
   preferences?: TextPreviewPreferences;
+  summary?: React.ReactNode;
+  sourceStatus?: React.ReactNode;
   sourceExtraActions?: React.ReactNode;
+  trailingActions?: React.ReactNode;
   renderSource?: (context: PreviewTabsSourceRenderContext) => React.ReactNode;
   viewMode?: PreviewTabsViewMode;
   onViewModeChange?: (mode: PreviewTabsViewMode) => void;
@@ -1089,7 +1112,10 @@ export const MarkdownPreview: React.FC<{
   fileName,
   active = true,
   preferences,
+  summary,
+  sourceStatus,
   sourceExtraActions,
+  trailingActions,
   renderSource,
   viewMode,
   onViewModeChange,
@@ -1139,8 +1165,11 @@ export const MarkdownPreview: React.FC<{
       preview={rendered}
       source={content}
       sourceFileName={fileName}
+      summary={summary}
+      sourceStatus={sourceStatus}
       previewActions={<CopyButton key={content} text={content} label={t('sftp.preview.copyContent')} iconOnly size="icon-xs" className="[&_svg]:size-3.5" />}
       sourceExtraActions={sourceExtraActions}
+      trailingActions={trailingActions}
       renderSource={renderSource}
       active={active}
       preferences={preferences}

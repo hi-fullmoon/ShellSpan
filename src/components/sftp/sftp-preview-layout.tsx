@@ -47,11 +47,20 @@ export function SftpPreviewScrollArea({ className, size = 'default', ...props }:
   );
 }
 
-export function SftpPreviewToolbar({ children, size = 'default' }: { children: ReactNode; size?: 'default' | 'sm' }) {
+export function SftpPreviewToolbar({
+  children,
+  size = 'default',
+  wrap = false,
+}: {
+  children: ReactNode;
+  size?: 'default' | 'sm';
+  wrap?: boolean;
+}) {
   return (
     <div data-slot="sftp-preview-toolbar" className="shrink-0 bg-app-bg">
       <div className={cn(
-        'flex min-w-0 items-center justify-between gap-3 px-3 text-xs text-muted-foreground',
+        'flex min-w-0 items-center justify-between px-3 text-xs text-muted-foreground',
+        wrap ? 'flex-wrap gap-x-2 gap-y-1 py-1 @min-sm/preview:gap-x-3' : 'gap-3',
         size === 'sm' ? 'min-h-8' : 'min-h-9',
       )}>
         {children}

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
 import { describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
@@ -1138,14 +1139,256 @@ describe('SftpPreviewDialog', () => {
       />,
     );
 
-    const editButton = screen.getByRole('button', { name: 'editor.edit' });
+    const header = document.querySelector<HTMLElement>('[data-slot="dialog-header"]');
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]');
+    expect(header).toBeInTheDocument();
+    expect(toolbar).toBeInTheDocument();
+    expect(within(header!).queryByRole('button', { name: 'editor.edit' })).not.toBeInTheDocument();
+
+    const editButton = within(toolbar!).getByRole('button', { name: 'editor.edit' });
+    expect(editButton).toHaveAttribute('data-variant', 'soft');
+    expect(editButton.querySelector('svg')).not.toBeInTheDocument();
     fireEvent.click(editButton);
 
     await waitFor(() => {
       expect(readForEdit).toHaveBeenCalledWith('/srv/nginx.conf');
       expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: 'editor.save' })).toBeDisabled();
+    const editToolbar = document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]');
+    expect(editToolbar).toBeInTheDocument();
+    expect(within(header!).queryByRole('button', { name: 'editor.save' })).not.toBeInTheDocument();
+    expect(within(editToolbar!).getByRole('button', { name: 'editor.save' })).toBeDisabled();
+    expect(within(editToolbar!).getByRole('button', { name: 'common.cancel' })).toBeEnabled();
+    expect(editToolbar!.querySelector('[data-slot="sftp-preview-editing-status"]')).toHaveTextContent('editor.editing');
+
+    // Exiting edit mode on a clean draft returns directly to read-only preview without closing the dialog.
+    fireEvent.click(within(editToolbar!).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor"]')).not.toBeInTheDocument();
+      expect(within(document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]')!).getByRole('button', { name: 'editor.edit' })).toBeInTheDocument();
+    });
+  });
+
+  it('keeps the partial-preview edit label compact inside the toolbar and auto-switches Markdown to source on edit', async () => {
+    const readForEdit = vi.fn().mockResolvedValue({
+      path: '/srv/README.md',
+      name: 'README.md',
+      content: '# Full title\n\nBody\n',
+      size: 19,
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'md-hash-1',
+      modifiedMs: 1_000,
+    });
+    const saveFile = vi.fn();
+
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/README.md',
+          name: 'README.md',
+          content: '# Preview\n',
+          size: 1024,
+          truncated: true,
+        })}
+        onClose={vi.fn()}
+        editActions={{
+          isRemote: true,
+          maxEditBytes: 5 * 1024 * 1024,
+          readForEdit,
+          saveFile,
+        }}
+      />,
+    );
+
+    const header = document.querySelector<HTMLElement>('[data-slot="dialog-header"]');
+    const toolbar = document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]');
+    expect(within(header!).queryByRole('button', { name: 'editor.edit' })).not.toBeInTheDocument();
+    expect(within(header!).queryByRole('button', { name: 'editor.loadFullToEdit' })).not.toBeInTheDocument();
+
+    // Markdown opens in Preview tab with concise Edit button in the content toolbar.
+    expect(within(toolbar!).getByRole('tab', { name: 'sftp.preview.view.preview', selected: true })).toBeInTheDocument();
+    expect(header!.querySelector('[data-preview-partial="true"]')).toBeInTheDocument();
+    const editButton = within(toolbar!).getByRole('button', { name: 'editor.edit' });
+    fireEvent.click(editButton);
+
+    // Entering edit mode switches Markdown directly to Source tab with CodeEditor and hides stale partial badge.
+    await waitFor(() => {
+      expect(readForEdit).toHaveBeenCalledWith('/srv/README.md');
+      expect(within(document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]')!).getByRole('tab', { name: 'sftp.preview.view.source', selected: true })).toBeInTheDocument();
+      expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
+    });
+    expect(header!.querySelector('[data-preview-partial="true"]')).not.toBeInTheDocument();
+    expect(header!.querySelector('[data-slot="sftp-preview-file-size"]')).toHaveTextContent('19 B');
+
+    // Exiting edit mode restores the Preview tab.
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]')!).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor"]')).not.toBeInTheDocument();
+      expect(within(document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]')!).getByRole('tab', { name: 'sftp.preview.view.preview', selected: true })).toBeInTheDocument();
+    });
+  });
+
+  it('guards dirty edit cancellation, switches Cancel to Done after saving, and disables toolbar Save on conflict', async () => {
+    const onClose = vi.fn();
+    const readForEdit = vi.fn().mockResolvedValue({
+      path: '/srv/app.conf',
+      name: 'app.conf',
+      content: 'port=8080\n',
+      size: 10,
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'hash-1',
+      modifiedMs: 1_000,
+    });
+    const saveFile = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'conflict',
+        path: '/srv/app.conf',
+        size: 15,
+        sha256: 'hash-remote',
+        modifiedMs: 2_000,
+      })
+      .mockResolvedValueOnce({
+        status: 'saved',
+        path: '/srv/app.conf',
+        size: 24,
+        sha256: 'hash-2',
+        modifiedMs: 3_000,
+      });
+
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/app.conf', name: 'app.conf', content: 'port=8080\n', size: 10 })}
+        onClose={onClose}
+        editActions={{
+          isRemote: true,
+          maxEditBytes: 5 * 1024 * 1024,
+          readForEdit,
+          saveFile,
+        }}
+      />,
+    );
+
+    const getToolbar = () => document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]')!;
+    fireEvent.click(within(getToolbar()).getByRole('button', { name: 'editor.edit' }));
+    await waitFor(() => expect(document.querySelector('.cm-editor')).toBeInTheDocument());
+
+    // Edit content inside CodeEditor.
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>('.cm-editor')!);
+    expect(view).not.toBeNull();
+    act(() => {
+      view!.dispatch({ changes: { from: 0, insert: '# local change\n' } });
+    });
+
+    const saveBtn = within(getToolbar()).getByRole('button', { name: 'editor.save' });
+    expect(saveBtn).toBeEnabled();
+    expect(saveBtn).toHaveAttribute('data-variant', 'default');
+
+    // Trigger save conflict -> conflict banner appears and toolbar Save disables to defer to banner choices.
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(document.querySelector('[data-slot="code-editor-conflict-alert"]')).toBeInTheDocument());
+    expect(within(getToolbar()).getByRole('button', { name: 'editor.save' })).toBeDisabled();
+    expect(within(getToolbar()).getByRole('button', { name: 'editor.save' })).toHaveAttribute('data-variant', 'soft');
+
+    // Force overwrite via conflict banner succeeds, updates header size, and switches Cancel -> Done.
+    fireEvent.click(screen.getByRole('button', { name: 'editor.conflict.overwrite' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor-conflict-alert"]')).not.toBeInTheDocument();
+      expect(within(getToolbar()).getByRole('button', { name: 'editor.done' })).toBeInTheDocument();
+    });
+    expect(document.querySelector('[data-slot="sftp-preview-file-size"]')).toHaveTextContent('24 B');
+    expect(within(getToolbar()).getByRole('button', { name: 'editor.save' })).toBeDisabled();
+
+    // Edit again and click Cancel -> UnsavedChangesDialog guards exit; Discard exits edit without closing dialog.
+    act(() => {
+      view!.dispatch({ changes: { from: 0, insert: '# unsaved\n' } });
+    });
+    fireEvent.click(within(getToolbar()).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(document.querySelector('[data-slot="unsaved-changes-dialog"]')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'editor.unsavedDialog.discard' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor"]')).not.toBeInTheDocument();
+      expect(within(getToolbar()).getByRole('button', { name: 'editor.edit' })).toBeInTheDocument();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('resets Markdown source find state across edit sessions and keeps CSV/archive toolbars unaffected', async () => {
+    const readForEdit = vi.fn().mockResolvedValue({
+      path: '/srv/notes.md',
+      name: 'notes.md',
+      content: '# Title\nhello world\n',
+      size: 20,
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'md-1',
+      modifiedMs: 1_000,
+    });
+
+    const { rerender } = render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/notes.md', name: 'notes.md', content: '# Title\nhello world\n', size: 20 })}
+        onClose={vi.fn()}
+        editActions={{
+          isRemote: false,
+          maxEditBytes: 5 * 1024 * 1024,
+          readForEdit,
+          saveFile: vi.fn(),
+        }}
+      />,
+    );
+
+    const getToolbar = () => document.querySelector<HTMLElement>('[data-slot="sftp-preview-toolbar"]')!;
+    // Switch to Source tab first, enter edit, open Find, exit edit, then re-enter edit.
+    fireEvent.click(within(getToolbar()).getByRole('tab', { name: 'sftp.preview.view.source' }));
+    fireEvent.click(within(getToolbar()).getByRole('button', { name: 'editor.edit' }));
+    await waitFor(() => expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument());
+
+    fireEvent.click(within(getToolbar()).getByRole('button', { name: 'sftp.preview.findInFile' }));
+    await waitFor(() => expect(document.querySelector('[data-slot="code-editor-find-bar"]')).toBeInTheDocument());
+
+    fireEvent.click(within(getToolbar()).getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(document.querySelector('[data-slot="code-editor"]')).not.toBeInTheDocument());
+
+    fireEvent.click(within(getToolbar()).getByRole('button', { name: 'editor.edit' }));
+    await waitFor(() => expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument());
+    expect(document.querySelector('[data-slot="code-editor-find-bar"]')).not.toBeInTheDocument();
+
+    // CSV toolbar without preview/trailing actions must not render an empty right-side wrapper or flex-wrap.
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/data.csv', name: 'data.csv', content: 'a,b\n1,2\n', size: 8 })}
+        onClose={vi.fn()}
+      />,
+    );
+    const csvToolbarRow = getToolbar().firstElementChild as HTMLElement;
+    expect(csvToolbarRow).not.toHaveClass('flex-wrap');
+    const summaryGroup = csvToolbarRow.children[1] as HTMLElement;
+    expect(summaryGroup.children).toHaveLength(1);
   });
 
   it('ignores stale readForEdit completion after navigating to another file', async () => {

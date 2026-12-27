@@ -73,6 +73,7 @@ import {
   OfficeDocumentPreview,
   PlainTextPreview,
   StructuredDataPreview,
+  type PreviewTabsViewMode,
   type TextPreviewPreferences,
 } from './sftp-rich-preview';
 
@@ -100,6 +101,7 @@ interface SftpEditSession {
   readonly largeFileMode: boolean;
   readonly dirty: boolean;
   readonly saving: boolean;
+  readonly savedOnce: boolean;
   readonly conflict: { readonly currentSha256: string | null; readonly currentModifiedMs: number | null } | null;
   readonly revision: number;
 }
@@ -122,7 +124,12 @@ interface PreviewRendererProps {
   active: boolean;
   textPreferences: TextPreviewPreferences;
   noticeActions?: React.ReactNode;
+  canEnterEdit?: boolean;
+  isPartial?: boolean;
+  loadingEdit?: boolean;
   editSession?: SftpEditSession | null;
+  onEnterEdit?: () => void;
+  onExitEdit?: () => void;
   onEditDraftChange?: (nextValue: string) => void;
   onSaveEdit?: (force?: boolean) => void;
   onReloadEditFromDisk?: () => void;
@@ -131,6 +138,27 @@ interface PreviewRendererProps {
 const TRANSPARENT_IMAGE_EXTENSIONS = new Set(['png', 'svg', 'webp', 'gif', 'ico', 'avif', 'apng']);
 const HEX_PREVIEW_BYTE_LIMIT = 4096;
 const SWITCH_SPINNER_DELAY_MS = 120;
+const BUSY_INDICATOR_DELAY_MS = 150;
+
+function useDelayedBusy(busy: boolean): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!busy) {
+      setVisible(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setVisible(true), BUSY_INDICATOR_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
+  return busy && visible;
+}
+
+const StableBusyLabel: React.FC<{ label: string; busy: boolean }> = ({ label, busy }) => (
+  <span className="inline-grid place-items-center">
+    <span className={cn('col-start-1 row-start-1', busy && 'invisible')}>{label}</span>
+    {busy && <Spinner aria-hidden="true" className="col-start-1 row-start-1 size-3" />}
+  </span>
+);
 
 function isEditableOrInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -734,7 +762,12 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
   active,
   textPreferences,
   noticeActions,
+  canEnterEdit = false,
+  isPartial = false,
+  loadingEdit = false,
   editSession,
+  onEnterEdit,
+  onExitEdit,
   onEditDraftChange,
   onSaveEdit,
   onReloadEditFromDisk,
@@ -742,13 +775,105 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
   const { t } = useI18n();
   const platform = usePlatform();
   const [findOpen, setFindOpen] = useState(false);
+  const [markdownViewMode, setMarkdownViewMode] = useState<PreviewTabsViewMode>('preview');
+  const markdownViewModeRef = useRef<PreviewTabsViewMode>(markdownViewMode);
+  markdownViewModeRef.current = markdownViewMode;
+  const preEditMarkdownModeRef = useRef<PreviewTabsViewMode>('preview');
   const { url: dataUrl, failed: mediaFailed } = usePreviewMediaUrl(content, descriptor);
   const findShortcut = platform === 'macos' ? '⌘F' : 'Ctrl+F';
+  const saveShortcut = platform === 'macos' ? '⌘S' : 'Ctrl+S';
   const activeEdit = editSession && editSession.path === content.path ? editSession : null;
+  const isEditing = activeEdit !== null;
+  const prevEditingRef = useRef(isEditing);
+  const showEditSpinner = useDelayedBusy(loadingEdit);
+  const showSaveSpinner = useDelayedBusy(Boolean(activeEdit?.saving));
 
   useEffect(() => {
     setFindOpen(false);
-  }, [content.path, activeEdit !== null]);
+    setMarkdownViewMode('preview');
+    preEditMarkdownModeRef.current = 'preview';
+    prevEditingRef.current = false;
+  }, [content.path]);
+
+  useEffect(() => {
+    setFindOpen(false);
+    if (isEditing && !prevEditingRef.current) {
+      preEditMarkdownModeRef.current = markdownViewModeRef.current;
+      setMarkdownViewMode('source');
+    } else if (!isEditing && prevEditingRef.current) {
+      setMarkdownViewMode(preEditMarkdownModeRef.current);
+    }
+    prevEditingRef.current = isEditing;
+  }, [isEditing]);
+
+  const canSave = Boolean(activeEdit && activeEdit.dirty && !activeEdit.conflict);
+  const toolbarEditControls = activeEdit ? (
+    <>
+      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-app-border/70" />
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        data-slot="sftp-preview-cancel-edit"
+        className="text-muted-foreground hover:text-foreground"
+        disabled={activeEdit.saving}
+        onClick={onExitEdit}
+      >
+        {!activeEdit.dirty && activeEdit.savedOnce ? t('editor.done') : t('common.cancel')}
+      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <Button
+              type="button"
+              variant={canSave ? 'default' : 'soft'}
+              size="xs"
+              data-slot="sftp-preview-save"
+              disabled={activeEdit.saving || !canSave}
+              onClick={() => onSaveEdit?.(false)}
+            />
+          )}
+        >
+          <StableBusyLabel label={t('editor.save')} busy={showSaveSpinner} />
+        </TooltipTrigger>
+        <TooltipContent>{`${t('editor.save')} (${saveShortcut})`}</TooltipContent>
+      </Tooltip>
+    </>
+  ) : canEnterEdit && onEnterEdit ? (
+    <>
+      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-app-border/70" />
+      {isPartial ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <Button
+                type="button"
+                variant="soft"
+                size="xs"
+                data-slot="sftp-preview-edit"
+                disabled={loadingEdit}
+                onClick={onEnterEdit}
+              />
+            )}
+          >
+            <StableBusyLabel label={t('editor.edit')} busy={showEditSpinner} />
+          </TooltipTrigger>
+          <TooltipContent>{t('editor.loadFullToEdit')}</TooltipContent>
+        </Tooltip>
+      ) : (
+        <Button
+          type="button"
+          variant="soft"
+          size="xs"
+          data-slot="sftp-preview-edit"
+          disabled={loadingEdit}
+          onClick={onEnterEdit}
+        >
+          <StableBusyLabel label={t('editor.edit')} busy={showEditSpinner} />
+        </Button>
+      )}
+    </>
+  ) : null;
 
   const editBanners = activeEdit && (
     <>
@@ -827,6 +952,10 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
               <span className="min-w-0 truncate tabular-nums">
                 {t('sftp.preview.lineCount', { count: lineCount })}
               </span>
+              <span aria-hidden="true" className="hidden text-muted-foreground/50 @min-sm/preview:inline">·</span>
+              <span data-slot="sftp-preview-editing-status" className="hidden shrink-0 font-medium text-primary @min-sm/preview:inline">
+                {t('editor.editing')}
+              </span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <Tooltip>
@@ -890,6 +1019,7 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
                 size="icon-xs"
                 className="[&_svg]:size-3.5"
               />
+              {toolbarEditControls}
             </div>
           </SftpPreviewToolbar>
           {editBanners}
@@ -919,7 +1049,15 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
         </div>
       );
     }
-    return <PlainTextPreview content={content.content} fileName={content.name} active={active} preferences={textPreferences} />;
+    return (
+      <PlainTextPreview
+        content={content.content}
+        fileName={content.name}
+        active={active}
+        preferences={textPreferences}
+        extraActions={toolbarEditControls}
+      />
+    );
   }
   if (descriptor.kind === 'markdown') {
     if (activeEdit) {
@@ -931,6 +1069,24 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
             fileName={content.name}
             active={active}
             preferences={textPreferences}
+            viewMode={markdownViewMode}
+            onViewModeChange={setMarkdownViewMode}
+            findOpen={findOpen}
+            onFindOpenChange={setFindOpen}
+            summary={(
+              <span data-slot="sftp-preview-editing-status" className="hidden font-medium text-primary @min-sm/preview:inline">
+                {t('editor.editing')}
+              </span>
+            )}
+            sourceStatus={(
+              <>
+                <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+                <span data-slot="sftp-preview-editing-status" className="shrink-0 font-medium text-primary">
+                  {t('editor.editing')}
+                </span>
+              </>
+            )}
+            trailingActions={toolbarEditControls}
             renderSource={(sourceCtx) => (
               <Suspense
                 fallback={(
@@ -960,7 +1116,19 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
         </div>
       );
     }
-    return <MarkdownPreview content={content.content} fileName={content.name} active={active} preferences={textPreferences} />;
+    return (
+      <MarkdownPreview
+        content={content.content}
+        fileName={content.name}
+        active={active}
+        preferences={textPreferences}
+        viewMode={markdownViewMode}
+        onViewModeChange={setMarkdownViewMode}
+        findOpen={findOpen}
+        onFindOpenChange={setFindOpen}
+        trailingActions={toolbarEditControls}
+      />
+    );
   }
   if (descriptor.kind === 'data') {
     return (
@@ -1025,7 +1193,6 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   navigation,
 }) => {
   const { t } = useI18n();
-  const platform = usePlatform();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [wrap, setWrap] = useState(false);
   const [showLineNumbers, setShowLineNumbers] = useState(true);
@@ -1039,7 +1206,6 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const openRef = useRef(open);
   openRef.current = open;
   const editLoadRequestIdRef = useRef(0);
-  const saveShortcut = platform === 'macos' ? '⌘S' : 'Ctrl+S';
 
   useEffect(() => {
     if (!open) {
@@ -1100,6 +1266,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         largeFileMode: loaded.largeFileMode,
         dirty: false,
         saving: false,
+        savedOnce: false,
         conflict: null,
         revision: (previous?.revision ?? 0) + 1,
       }));
@@ -1117,7 +1284,8 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const handleSaveEdit = useCallback(async (force = false): Promise<boolean> => {
     const current = editSessionRef.current;
     if (!editActions || !current || current.saving) return false;
-    if (!current.dirty && !force && !current.conflict) return true;
+    if (!force && current.conflict) return false;
+    if (!current.dirty && !force) return true;
 
     const isSameSession = (prev: SftpEditSession | null): prev is SftpEditSession =>
       prev !== null && prev.path === current.path && prev.revision === current.revision;
@@ -1152,6 +1320,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         size: response.size,
         dirty: prev.draftContent !== contentToSave,
         saving: false,
+        savedOnce: true,
         conflict: null,
       } : prev));
       editActions.onSaved?.(current.path, contentToSave, response);
@@ -1172,6 +1341,10 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
       dirty: nextValue !== prev.baseContent,
     } : prev));
   }, []);
+
+  const handleExitEditMode = useCallback(() => {
+    guardDirtyAction(() => setEditSession(null));
+  }, [guardDirtyAction]);
 
   useEffect(() => {
     if (!open || !navigation) return undefined;
@@ -1318,7 +1491,11 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
     ? extension.toUpperCase()
     : headerDescriptor ? t(`sftp.preview.kind.${headerDescriptor.kind}`) : undefined;
   const displaySize = matchingContent?.size ?? displayTarget.size;
-  const formattedSize = displaySize !== undefined ? formatSize(Number(displaySize)) : undefined;
+  const activeEditSession = editSession && matchingContent && editSession.path === matchingContent.path
+    ? editSession
+    : null;
+  const headerSize = activeEditSession?.size ?? displaySize;
+  const formattedSize = headerSize !== undefined ? formatSize(Number(headerSize)) : undefined;
   const isPartial = Boolean(matchingContent?.truncated && matchingContent.contentEncoding !== 'none');
   const icon = defaultApplicationIcon?.path === displayTarget.path && defaultApplicationIcon.name === displayTarget.name
     && defaultApplicationIcon.lookup === lookupDefaultIcon ? defaultApplicationIcon.icon : undefined;
@@ -1341,9 +1518,6 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
     ? t('sftp.preview.loadingLocal')
     : t('sftp.preview.loading');
 
-  const activeEditSession = editSession && matchingContent && editSession.path === matchingContent.path
-    ? editSession
-    : null;
   const canEnterEdit = Boolean(
     editActions
     && !activeEditSession
@@ -1396,39 +1570,6 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
                 />
               )}
             </DialogTitle>
-            {canEnterEdit && matchingContent && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-slot="sftp-preview-edit"
-                disabled={loadingEdit}
-                onClick={() => void handleEnterEditMode(matchingContent.path)}
-              >
-                {loadingEdit && <Spinner className="size-3.5" aria-hidden="true" />}
-                {isPartial ? t('editor.loadFullToEdit') : t('editor.edit')}
-              </Button>
-            )}
-            {activeEditSession && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={(
-                    <Button
-                      type="button"
-                      variant={activeEditSession.dirty ? 'default' : 'outline'}
-                      size="sm"
-                      data-slot="sftp-preview-save"
-                      disabled={activeEditSession.saving || (!activeEditSession.dirty && !activeEditSession.conflict)}
-                      onClick={() => void handleSaveEdit(false)}
-                    />
-                  )}
-                >
-                  {activeEditSession.saving && <Spinner className="size-3.5" aria-hidden="true" />}
-                  {t('editor.save')}
-                </TooltipTrigger>
-                <TooltipContent>{`${t('editor.save')} (${saveShortcut})`}</TooltipContent>
-              </Tooltip>
-            )}
             {navigation && (
               <div data-slot="sftp-preview-navigation" className="flex shrink-0 items-center gap-0.5">
                 <Tooltip>
@@ -1522,7 +1663,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
                     {formattedSize}
                   </span>
                 )}
-                {isPartial && (
+                {isPartial && !activeEditSession && (
                   <Tooltip>
                     <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
                       <Badge variant="secondary" data-preview-partial="true" className={BADGE_TONES.amber}>
@@ -1575,7 +1716,12 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
                 active={open && !loading}
                 textPreferences={textPreferences}
                 noticeActions={noticeActions}
+                canEnterEdit={canEnterEdit}
+                isPartial={isPartial}
+                loadingEdit={loadingEdit}
                 editSession={activeEditSession}
+                onEnterEdit={() => void handleEnterEditMode(resolvedContent.path)}
+                onExitEdit={handleExitEditMode}
                 onEditDraftChange={handleEditDraftChange}
                 onSaveEdit={(force) => void handleSaveEdit(force)}
                 onReloadEditFromDisk={() => void handleEnterEditMode(resolvedContent.path)}
