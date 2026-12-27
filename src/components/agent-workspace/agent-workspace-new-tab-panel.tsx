@@ -454,6 +454,11 @@ export function AgentWorkspaceNewTabPanel({
     }
   }, [clampedActiveIndex, closeCompanionTab, flatRows, query]);
 
+  const hasFileRows = sections.workspaceRows.length > 0
+    || sections.modifiedRows.length > 0
+    || sections.recentRows.length > 0;
+  const iconSlotWidthClass = hasFileRows ? 'w-5' : 'w-4';
+
   const rowIndexMap = useMemo(() => {
     const map = new Map<string, number>();
     flatRows.forEach((row, idx) => map.set(row.id, idx));
@@ -495,7 +500,7 @@ export function AgentWorkspaceNewTabPanel({
             )}
           >
             <span className="flex min-w-0 flex-1 items-center gap-1">
-              <span className="inline-flex h-4 min-w-4 w-5 shrink-0 items-center justify-center">
+              <span className={cn('inline-flex h-4 min-w-4 shrink-0 items-center justify-center', iconSlotWidthClass)}>
                 {typeof row.icon === 'function' ? row.icon(isHighlighted) : row.icon}
               </span>
               <span

@@ -289,8 +289,32 @@ describe('AgentWorkspaceNewTabPanel', () => {
       expect(item).toHaveClass('h-7', 'px-2', 'text-xs');
       const leading = item.firstElementChild;
       expect(leading).toHaveClass('items-center', 'gap-1');
-      expect(leading?.firstElementChild).toHaveClass('inline-flex', 'h-4', 'min-w-4', 'w-5', 'items-center', 'justify-center');
+      expect(leading?.firstElementChild).toHaveClass('inline-flex', 'h-4', 'min-w-4', 'w-4', 'items-center', 'justify-center');
       expect(leading?.children[1]).toHaveClass('agent-workspace-launcher-text-trim');
+    }
+  });
+
+  it('expands launcher icon slots to w-5 when file rows are present so wide badges stay aligned', () => {
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      rightPaneTab: 'launcher',
+      companionTabs: [{ id: AGENT_WORKSPACE_LAUNCHER_TAB_ID, kind: 'launcher' }],
+      activeCompanionTabId: AGENT_WORKSPACE_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: [AGENT_WORKSPACE_LAUNCHER_TAB_ID],
+      recentFilePaths: ['/repo/src/component.tsx'],
+    });
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceNewTabPanel />
+      </TooltipProvider>,
+    );
+
+    const items = document.querySelectorAll('[data-slot="agent-workspace-launcher-item"]');
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) {
+      expect(item.firstElementChild?.firstElementChild).toHaveClass('w-5');
     }
   });
 
