@@ -805,5 +805,125 @@ describe('Workbench local workspace mode (M1)', () => {
     expect(submitted.target.targetId).toMatch(rustIdentifier);
     expect(submitted.target.sessionId).toMatch(rustIdentifier);
     expect(submitted.target.profileId).toMatch(rustIdentifier);
+    expect(document.querySelector('.ai-sandbox-trigger')).toBeNull();
+  });
+
+  it('cold-creates a remote project session for @ file references before the first message and resets when switching projects', async () => {
+    const profile = {
+      id: 'prof-175',
+      name: 'prod-175',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      authMethod: 'key' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    useProfileStore.setState({ profiles: [profile] });
+    const firstKey = useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: profile.id,
+      host: profile.host,
+      port: profile.port,
+      username: profile.username,
+      path: '/srv/for-you',
+      alias: profile.name,
+    });
+    const secondKey = useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: profile.id,
+      host: profile.host,
+      port: profile.port,
+      username: profile.username,
+      path: '/srv/api-gateway',
+      alias: profile.name,
+    });
+    expect(firstKey).not.toBeNull();
+    expect(secondKey).not.toBeNull();
+    useWorkbenchWorkspaceStore.getState().setSelectedProject(firstKey!);
+
+    let createdCount = 0;
+    const create = vi.fn(async (input) => {
+      createdCount += 1;
+      const id = `agent-workspace-project-cold-${createdCount}`;
+      return {
+        kind: 'agent' as const,
+        summary: {
+          id,
+          kind: 'agent' as const,
+          title: input.request.goal,
+          status: 'idle' as const,
+          updatedAt: 1,
+          targetId: input.request.target?.targetId,
+          workspaceRoot: input.request.target?.rootPath,
+        },
+        status: 'idle' as const,
+        nodes: [],
+        snapshot: {
+          kind: 'agent' as const,
+          value: {
+            header: {
+              sessionId: id,
+              taskId: input.request.taskId,
+              goal: input.request.goal,
+              title: input.request.goal,
+              target: input.request.target,
+              permissionMode: input.request.permissionMode,
+              executionSurface: input.request.executionSurface,
+            },
+            surface: { messages: [] },
+          },
+        },
+      } as never;
+    });
+    const listFileReferences = vi.fn(async () => ({
+      entries: [],
+      scope: null,
+      status: 'ready' as const,
+      code: null,
+      excluded: 0,
+    }));
+    const adapter = createMockAdapter({ create, listFileReferences });
+
+    let latestBridge: { readonly listFileReferences?: (query: string, signal: AbortSignal) => Promise<unknown> } | null = null;
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController
+          scope="workbench"
+          agentWorkspaceMode
+          adapter={adapter}
+          onChangesBridge={(bridge) => { latestBridge = bridge; }}
+        />
+      </TooltipProvider>,
+    );
+
+    const firstSignal = new AbortController().signal;
+    await waitFor(() => expect(latestBridge?.listFileReferences).toBeTypeOf('function'));
+    await act(async () => {
+      await latestBridge!.listFileReferences!('', firstSignal);
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].request.target).toEqual(expect.objectContaining({
+      kind: 'remote',
+      targetId: 'project-remote-prof-175',
+      sessionId: 'direct-prof-175',
+      profileId: 'prof-175',
+      rootPath: '/srv/for-you',
+    }));
+    expect(listFileReferences).toHaveBeenCalledWith('agent-workspace-project-cold-1', '', firstSignal);
+
+    // Switching to another remote project before sending invalidates the cold session.
+    act(() => {
+      useWorkbenchWorkspaceStore.getState().setSelectedProject(secondKey!);
+    });
+    await waitFor(() => expect(useWorkbenchWorkspaceStore.getState().selectedProjectKey).toBe(secondKey));
+    const secondSignal = new AbortController().signal;
+    await act(async () => {
+      await latestBridge!.listFileReferences!('', secondSignal);
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1][0].request.target).toEqual(expect.objectContaining({
+      kind: 'remote',
+      rootPath: '/srv/api-gateway',
+    }));
+    expect(listFileReferences).toHaveBeenCalledWith('agent-workspace-project-cold-2', '', secondSignal);
   });
 });

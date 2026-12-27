@@ -3558,7 +3558,10 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
         subagent: None,
     };
     let remote_snapshot = store.create(remote_project_req).unwrap();
-    let remote_target = remote_snapshot.header.target.expect("remote project target");
+    let remote_target = remote_snapshot
+        .header
+        .target
+        .expect("remote project target");
     assert_eq!(remote_target.root_path.as_deref(), Some("/srv/for-you"));
     assert!(store
         .append(

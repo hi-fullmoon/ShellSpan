@@ -799,15 +799,29 @@ pub(super) fn apply_connection_sandbox(
         if request.execution_surface != super::AgentExecutionSurface::Direct {
             return Err(crate::remote_sandbox::DIRECT_REQUIRED.into());
         }
-        if target
-            .root_path
-            .as_deref()
-            .is_none_or(|root| !policy.contains(root))
-        {
-            target.root_path = Some(policy.workspace);
-        }
+        apply_remote_sandbox_root(target, &policy)?;
     }
     Ok(created_local_sandbox)
+}
+
+fn apply_remote_sandbox_root(
+    target: &mut super::AgentSessionTarget,
+    policy: &crate::remote_sandbox::Policy,
+) -> Result<(), String> {
+    if target
+        .root_path
+        .as_deref()
+        .is_none_or(|root| !policy.contains(root))
+    {
+        if target.target_id.starts_with("project-remote-") {
+            return Err(
+                "SANDBOX_WORKSPACE_MISMATCH: the selected remote project directory is outside the configured remote sandbox workspace"
+                    .into(),
+            );
+        }
+        target.root_path = Some(policy.workspace.clone());
+    }
+    Ok(())
 }
 
 #[cfg(all(
@@ -2380,5 +2394,54 @@ mod workbench_workspace_tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remote_sandbox_rejects_remote_project_outside_workspace_and_clamps_terminal_targets() {
+        let policy = crate::remote_sandbox::Policy {
+            mode: crate::remote_sandbox::Mode::WorkspaceWrite,
+            workspace: "/srv/sandbox".into(),
+            strict_l3: None,
+            network: None,
+        };
+        let remote_target = |target_id: &str, session_id: &str, root_path: Option<&str>| {
+            super::super::AgentSessionTarget {
+                kind: "remote".into(),
+                target_id: target_id.into(),
+                session_id: session_id.into(),
+                label: Some("prod".into()),
+                profile_id: Some("prof-1".into()),
+                host: Some("10.0.0.1".into()),
+                port: Some(22),
+                username: Some("ops".into()),
+                cwd: None,
+                root_path: root_path.map(str::to_owned),
+                local_root: None,
+                source_root: None,
+                remote_sandbox_required: Some(true),
+                local_sandbox_required: None,
+            }
+        };
+
+        let mut outside_project =
+            remote_target("project-remote-prof-1", "direct-prof-1", Some("/srv/other"));
+        let err = apply_remote_sandbox_root(&mut outside_project, &policy).unwrap_err();
+        assert!(err.starts_with("SANDBOX_WORKSPACE_MISMATCH:"));
+        assert_eq!(outside_project.root_path.as_deref(), Some("/srv/other"));
+
+        let mut inside_project = remote_target(
+            "project-remote-prof-1",
+            "direct-prof-1",
+            Some("/srv/sandbox/sub"),
+        );
+        apply_remote_sandbox_root(&mut inside_project, &policy).unwrap();
+        assert_eq!(
+            inside_project.root_path.as_deref(),
+            Some("/srv/sandbox/sub")
+        );
+
+        let mut terminal = remote_target("terminal-ssh-1", "ssh-1", Some("/srv/other"));
+        apply_remote_sandbox_root(&mut terminal, &policy).unwrap();
+        assert_eq!(terminal.root_path.as_deref(), Some("/srv/sandbox"));
     }
 }

@@ -493,6 +493,21 @@ export function useAiSessionController({
   const workbenchSelectedProjectKey = useWorkbenchWorkspaceStore((state) => (
     projectAgentWorkspaceMode ? state.selectedProjectKey : null
   ));
+  const workbenchSelectedRemoteProject = useWorkbenchWorkspaceStore((state) => {
+    if (!projectAgentWorkspaceMode || !state.selectedProjectKey) return null;
+    const entry = state.projects.find((item) => item.key === state.selectedProjectKey);
+    return entry?.location.kind === 'remote' ? entry.location : null;
+  });
+  const [view, setView] = useState<AiSessionView | null>(null);
+  const activeProjectRemoteTarget = projectAgentWorkspaceMode
+    && view?.snapshot.value.header.target?.kind === 'remote'
+    ? view.snapshot.value.header.target
+    : null;
+  const isActiveProjectRemote = Boolean(
+    activeProjectRemoteTarget || (projectAgentWorkspaceMode && !view && workbenchSelectedRemoteProject),
+  );
+  const activeProjectRemoteProfileId = activeProjectRemoteTarget?.profileId
+    ?? (projectAgentWorkspaceMode && !view ? workbenchSelectedRemoteProject?.profileId : undefined);
   const [localSandboxOptOutByTerminal, setLocalSandboxOptOutByTerminal] = useState<Readonly<Record<string, boolean>>>({});
   const localSandboxKey = projectAgentWorkspaceMode ? WORKBENCH_AI_TARGET_ID : (activeTerminal?.sessionId ?? '');
   const localSandboxOptOut = Boolean(localSandboxKey && localSandboxOptOutByTerminal[localSandboxKey]);
@@ -500,7 +515,8 @@ export function useAiSessionController({
     scope === 'terminal' ? activeTerminal : undefined,
     {
       localSandboxOptOut,
-      localWorkspace: projectAgentWorkspaceMode,
+      localWorkspace: projectAgentWorkspaceMode && !isActiveProjectRemote,
+      remoteProfileId: activeProjectRemoteProfileId,
     },
   );
   const {
@@ -555,7 +571,6 @@ export function useAiSessionController({
         activeTerminal.username,
       ])
     : '';
-  const [view, setView] = useState<AiSessionView | null>(null);
   const [historicalSources, setHistoricalSources] = useState<readonly AiSessionView[]>([]);
   const [historicalContinuationBusy, setHistoricalContinuationBusy] = useState(false);
   const [historicalContinuationError, setHistoricalContinuationError] = useState<string | null>(null);
@@ -817,8 +832,11 @@ export function useAiSessionController({
     || waitingForTerminalRestore);
   const currentAgentTarget = view?.snapshot.value.header.target;
   const sameSandboxTarget = scope === 'workbench'
-    ? currentAgentTarget?.targetId === WORKBENCH_AI_TARGET_ID
-      && Boolean(currentAgentTarget.localRoot || currentAgentTarget.cwd)
+    ? (currentAgentTarget?.targetId === WORKBENCH_AI_TARGET_ID
+        && Boolean(currentAgentTarget.localRoot || currentAgentTarget.cwd))
+      || (projectAgentWorkspaceMode
+        && currentAgentTarget?.kind === 'remote'
+        && Boolean(currentAgentTarget.profileId))
     : matchesActiveTerminalTarget(view, activeTerminal);
   const sandboxRequired = sameSandboxTarget && currentAgentTarget?.remoteSandboxRequired === true;
   const currentLocalSandboxKind = sameSandboxTarget
@@ -1029,7 +1047,12 @@ export function useAiSessionController({
     coldSkillSession.current = null;
     terminalDirectory.current = null;
     setSkillRoot(null);
-  }, [workspaceScopeKey, openedSessionId, agentWorkspaceMode ? activeTerminal?.sessionId : null]);
+  }, [
+    workspaceScopeKey,
+    openedSessionId,
+    projectAgentWorkspaceMode ? workbenchSelectedProjectKey : null,
+    agentWorkspaceMode ? activeTerminal?.sessionId : null,
+  ]);
 
   const createInput = useCallback((
     content: string,
@@ -1073,7 +1096,7 @@ export function useAiSessionController({
                 host: profile.host,
                 port: profile.port,
                 username: profile.username,
-                rootPath: loc.path,
+                rootPath: workspaceRoot ?? loc.path,
               },
               permissionMode: permissionMode(
                 wsState.permissionMode ?? useAiSettingsStore.getState().agentPermissionMode,
@@ -1157,14 +1180,16 @@ export function useAiSessionController({
     };
   }, [activeTerminal, executionCanToggleLocalSandbox, agentWorkspaceMode, localSandboxOptOut, localSandboxPreview, newLocalSandboxKind, projectAgentWorkspaceMode, scope, t, terminalCreationSurface, workbenchSelectedRoot]);
 
-  const projectKey = `${workspaceScopeKey}:${openedSessionId ?? 'new'}:${skillNavigation}:${agentWorkspaceMode ? activeTerminal?.sessionId ?? '' : ''}`;
+  const projectKey = `${workspaceScopeKey}:${openedSessionId ?? 'new'}:${projectAgentWorkspaceMode && !openedSessionId ? (workbenchSelectedProjectKey ?? '') : ''}:${skillNavigation}:${agentWorkspaceMode ? activeTerminal?.sessionId ?? '' : ''}`;
   const projectEpoch = useRef({ key: projectKey });
   if (projectEpoch.current.key !== projectKey) projectEpoch.current = { key: projectKey };
   const resolveProjectRoot = useCallback(async (root?: string): Promise<string | null> => {
     const epoch = projectEpoch.current;
     let selectedRoot = normalizedWorkspaceRoot(root);
     if (!selectedRoot && scope === 'workbench') {
-      selectedRoot = normalizedWorkspaceRoot(workbenchSelectedRoot ?? undefined);
+      selectedRoot = normalizedWorkspaceRoot(
+        workbenchSelectedRemoteProject?.path ?? workbenchSelectedRoot ?? undefined,
+      );
     } else if (!selectedRoot && scope === 'terminal' && activeTerminal?.status === 'connected') {
       if (terminalDirectory.current?.epoch !== epoch) {
         terminalDirectory.current = {
@@ -1176,7 +1201,7 @@ export function useAiSessionController({
     }
     if (projectEpoch.current !== epoch) throw new Error('Cancelled');
     return selectedRoot;
-  }, [activeTerminal, resolveTerminalDirectory, scope, workbenchSelectedRoot]);
+  }, [activeTerminal, resolveTerminalDirectory, scope, workbenchSelectedRemoteProject?.path, workbenchSelectedRoot]);
   const createInputWithFrozenTargetRoot = useCallback(async (
     content: string,
   ): Promise<Extract<AiCreateSessionInput, { kind: 'agent' }>> => {

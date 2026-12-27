@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const invokeGetProfileSandbox = vi.fn().mockResolvedValue({ policy: null });
 const invokeLocalSandboxStatus = vi.fn();
 const isLocalAgentSandboxPreview = vi.fn().mockResolvedValue(false);
 
@@ -9,7 +10,7 @@ vi.mock('@/hooks/usePlatform', () => ({
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
-  invokeGetProfileSandbox: vi.fn().mockResolvedValue({ policy: null }),
+  invokeGetProfileSandbox: (...args: unknown[]) => invokeGetProfileSandbox(...args),
   invokeLocalSandboxStatus: (...args: unknown[]) => invokeLocalSandboxStatus(...args),
   isLocalAgentSandboxPreview: (...args: unknown[]) => isLocalAgentSandboxPreview(...args),
   isTauriRuntime: () => true,
@@ -249,5 +250,50 @@ describe('useTerminalAgentExecution', () => {
     expect(result.current.sandboxChecking).toBe(false);
     expect(result.current.localSandbox).toBe(true);
     expect(result.current.localSandboxKind).toBe('macNono');
+  });
+
+  it('probes remoteProfileId without enabling local sandbox and retains it across terminal store updates', async () => {
+    invokeGetProfileSandbox.mockResolvedValueOnce({
+      profileId: 'prof-remote-1',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/app' },
+    });
+    invokeLocalSandboxStatus.mockResolvedValue({
+      supported: true,
+      supportsVisiblePty: true,
+      kind: 'macNono',
+    });
+    useAiSettingsStore.setState({ agentSandboxEnabled: true });
+
+    const { result } = renderHook(() => useTerminalAgentExecution(undefined, {
+      localWorkspace: false,
+      remoteProfileId: 'prof-remote-1',
+    }));
+
+    await waitFor(() => {
+      expect(result.current.sandboxChecking).toBe(false);
+      expect(result.current.profileSandboxResolved).toBe(true);
+      expect(result.current.profileSandbox).toBe(true);
+    });
+    expect(result.current.localSandbox).toBe(false);
+    expect(result.current.canToggleLocalSandbox).toBe(false);
+
+    // Unrelated terminal store updates must not evict the active remote project profile check.
+    act(() => {
+      useTerminalStore.setState({
+        sessions: [
+          {
+            sessionId: 'ssh-other-1',
+            title: 'Other',
+            host: '10.0.0.99',
+            port: 22,
+            username: 'ops',
+            status: 'connected',
+          },
+        ],
+      });
+    });
+
+    expect(result.current.profileSandboxResolved).toBe(true);
+    expect(result.current.profileSandbox).toBe(true);
   });
 });

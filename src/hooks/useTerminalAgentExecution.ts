@@ -31,6 +31,7 @@ const useLocalSandboxStatusStore = create<LocalStatusState>()(() => IDLE_LOCAL_S
 const localSandboxKey = 'local';
 const profileSandboxKey = (profileId: string): string => `profile:${profileId}`;
 let activeLocalWorkspaceCount = 0;
+const activeRemoteProfileCounts = new Map<string, number>();
 
 function checkLocalSandboxStatus(): void {
   const current = useLocalSandboxStatusStore.getState();
@@ -90,6 +91,9 @@ const unsubscribeTerminals = useTerminalStore.subscribe(({ sessions }, previous)
     ...(session.profileId ? [profileSandboxKey(session.profileId)] : []),
   ]));
   if (activeLocalWorkspaceCount > 0) liveKeys.add(localSandboxKey);
+  for (const [profileId, count] of activeRemoteProfileCounts) {
+    if (count > 0) liveKeys.add(profileSandboxKey(profileId));
+  }
   if (entries.some(([key]) => !liveKeys.has(key))) {
     useSandboxChecks.setState({ checks: Object.fromEntries(entries.filter(([key]) => liveKeys.has(key))) });
   }
@@ -113,6 +117,7 @@ export function useTerminalAgentExecution(
   options?: {
     readonly localSandboxOptOut?: boolean;
     readonly localWorkspace?: boolean;
+    readonly remoteProfileId?: string;
   },
 ) {
   const terminalId = terminal?.sessionId ?? '';
@@ -123,7 +128,8 @@ export function useTerminalAgentExecution(
   const platform = usePlatform();
   const native = isTauriRuntime();
   const local = native && (isLocal(terminal) || options?.localWorkspace === true);
-  const profileId = native ? terminal?.profileId : undefined;
+  const remoteProfileId = options?.remoteProfileId;
+  const profileId = native ? (terminal?.profileId ?? remoteProfileId) : undefined;
   const localCheck = useSandboxChecks(state => local ? state.checks[localSandboxKey] : undefined);
   const localStatusState = useLocalSandboxStatusStore(state => (
     local && platform === 'macos' ? state : IDLE_LOCAL_STATUS
@@ -137,15 +143,25 @@ export function useTerminalAgentExecution(
       activeLocalWorkspaceCount = Math.max(0, activeLocalWorkspaceCount - 1);
     };
   }, [localWorkspace, native]);
+  useEffect(() => {
+    if (!native || !remoteProfileId) return;
+    activeRemoteProfileCounts.set(remoteProfileId, (activeRemoteProfileCounts.get(remoteProfileId) ?? 0) + 1);
+    return () => {
+      const next = (activeRemoteProfileCounts.get(remoteProfileId) ?? 1) - 1;
+      if (next <= 0) activeRemoteProfileCounts.delete(remoteProfileId);
+      else activeRemoteProfileCounts.set(remoteProfileId, next);
+    };
+  }, [native, remoteProfileId]);
   const missingLocalCheck = localWorkspace && local && !localCheck;
   const missingMacStatus = localWorkspace && local && platform === 'macos' && !localStatusState.checking && localStatusState.status === null;
+  const missingProfileCheck = Boolean(remoteProfileId) && Boolean(profileId) && !profileCheck;
   useEffect(() => {
     if (local) {
       checkSandbox(localSandboxKey, isLocalAgentSandboxPreview);
       if (platform === 'macos') checkLocalSandboxStatus();
     }
     if (profileId) checkProfileSandbox(profileId);
-  }, [local, missingLocalCheck, missingMacStatus, platform, profileId]);
+  }, [local, missingLocalCheck, missingMacStatus, missingProfileCheck, platform, profileId]);
 
   const localSandboxPreview = localCheck?.configured === true;
   const localSandboxOptOut = !localSandboxPreview && options?.localSandboxOptOut === true;

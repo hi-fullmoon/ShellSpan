@@ -465,23 +465,32 @@ impl NativeToolEngine {
                 let connection = connection_for_remote_target(&call.target, database, credentials)?;
                 let binding =
                     sandbox.ok_or("Remote Direct requires a current SSH profile binding")?;
-                let command =
+                let (terminal_cwd, terminal_shell) =
                     if context.bound_terminal_surface && arguments.background == Some(true) {
                         let terminal = self
                             .terminal_broker
                             .snapshot(Some(session_id))
                             .ok()
                             .and_then(|snapshot| snapshot.session);
-                        let remote_cwd = terminal
-                            .as_ref()
-                            .and_then(|session| session.current_directory.as_deref());
-                        let shell = terminal
-                            .as_ref()
-                            .and_then(|session| session.integration_shell);
-                        remote_command_with_cwd(&arguments.command, remote_cwd, shell)
+                        (
+                            terminal
+                                .as_ref()
+                                .and_then(|session| session.current_directory.clone()),
+                            terminal
+                                .as_ref()
+                                .and_then(|session| session.integration_shell),
+                        )
                     } else {
-                        arguments.command
+                        (None, None)
                     };
+                let command = effective_remote_direct_command(
+                    &arguments.command,
+                    context.bound_terminal_surface,
+                    arguments.background == Some(true),
+                    terminal_cwd.as_deref(),
+                    terminal_shell,
+                    root_path.as_deref(),
+                );
                 let receipt = if root_path
                     .as_deref()
                     .is_some_and(|path| path.starts_with('/'))
@@ -1177,6 +1186,24 @@ fn is_allowed_local_sandbox_native_tool(call: &AgentToolCallNative) -> bool {
     )
 }
 
+fn effective_remote_direct_command(
+    command: &str,
+    bound_terminal_surface: bool,
+    background: bool,
+    terminal_cwd: Option<&str>,
+    terminal_shell: Option<crate::terminal_integration::TerminalShellKind>,
+    root_path: Option<&str>,
+) -> String {
+    if bound_terminal_surface && background {
+        remote_command_with_cwd(command, terminal_cwd, terminal_shell)
+    } else if !bound_terminal_surface {
+        let cwd = root_path.filter(|path| path.starts_with('/'));
+        remote_command_with_cwd(command, cwd, None)
+    } else {
+        command.to_string()
+    }
+}
+
 fn remote_command_with_cwd(
     command: &str,
     cwd: Option<&str>,
@@ -1306,8 +1333,60 @@ fn exec_process_result(
 
 #[cfg(test)]
 mod tests {
-    use super::remote_command_with_cwd;
+    use super::{effective_remote_direct_command, remote_command_with_cwd};
     use crate::terminal_integration::TerminalShellKind;
+
+    #[test]
+    fn effective_remote_direct_command_uses_project_root_for_direct_sessions() {
+        assert_eq!(
+            effective_remote_direct_command(
+                "git status",
+                false,
+                false,
+                None,
+                None,
+                Some("/srv/for-you"),
+            ),
+            "cd -- /srv/for-you && {\ngit status\n}"
+        );
+        assert_eq!(
+            effective_remote_direct_command(
+                "git status",
+                false,
+                false,
+                None,
+                None,
+                Some("/srv/my project's dir"),
+            ),
+            "cd -- \"/srv/my project's dir\" && {\ngit status\n}"
+        );
+        assert_eq!(
+            effective_remote_direct_command("git status", false, false, None, None, None),
+            "git status"
+        );
+        assert_eq!(
+            effective_remote_direct_command(
+                "sleep 5",
+                true,
+                true,
+                Some("/home/ops/app"),
+                Some(TerminalShellKind::Bash),
+                Some("/srv/ignored"),
+            ),
+            "cd -- /home/ops/app && {\nsleep 5\n}"
+        );
+        assert_eq!(
+            effective_remote_direct_command(
+                "pwd",
+                true,
+                false,
+                Some("/home/ops/app"),
+                Some(TerminalShellKind::Bash),
+                Some("/srv/ignored"),
+            ),
+            "pwd"
+        );
+    }
 
     #[test]
     fn remote_command_with_cwd_quotes_posix_paths_and_preserves_multiline_scripts() {
