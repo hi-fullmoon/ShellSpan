@@ -2,6 +2,18 @@
 
 Notable changes to ShellSpan from v2.1.0 onward are documented in this file.
 
+## [v3.13.1](https://github.com/hi-fullmoon/ShellSpan/releases/tag/v3.13.1) - 2026-12-27
+
+### 体验改进
+
+- **重构终端 Agent 浮动租约状态条为紧凑胶囊样式**：将悬浮租约条改为毛玻璃圆角胶囊设计，简化状态点、分隔线与操作按钮排版，移除冗余的宽度水印测量逻辑并优化窄容器下的自适应收敛表现。
+- **收紧 Agent 工作区新建标签页图标间距**：当列表不含文件图标项时，自动将前导图标槽宽度由 `w-5` 收紧至 `w-4`，保持标题与图标之间的间距更紧凑协调。
+
+### 升级注意事项
+
+- 本版本为 `v3.13.1` 正式稳定版；发布并完成公开校验后将设为 GitHub Latest，面向稳定版用户提供安装包与自动更新。
+- macOS 仍使用 ad-hoc 签名（未配置 Developer ID 与公证），Windows 尚未配置发布者证书。
+
 ## [v3.13.0](https://github.com/hi-fullmoon/ShellSpan/releases/tag/v3.13.0) - 2026-12-27
 
 ### 新增功能
