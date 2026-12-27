@@ -143,6 +143,12 @@
   box-shadow:
     0 4px 14px -4px rgb(15 23 42 / 14%),
     0 1px 2px 0 rgb(15 23 42 / 6%);
+  /* Keep duration-150/ease-out scoped to the mount animation rather than transitioning drag transforms. */
+  transition: none;
+}
+
+.agent-terminal-lease-pill[data-dragging='true'] {
+  will-change: transform;
 }
 
 .agent-terminal-lease-pill[data-warning='true'] {

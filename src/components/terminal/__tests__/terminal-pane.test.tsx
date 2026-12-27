@@ -349,6 +349,7 @@ describe('TerminalPane', () => {
     expect(terminalCss).not.toContain('terminal-agent-lease-wave');
     expect(terminalCss).not.toContain('--agent-lease-pill-width');
     expect(pillBlock).toContain('width: fit-content;');
+    expect(pillBlock).toContain('transition: none;');
     const lightBeforeBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
     const lightAfterBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
     const darkBeforeBlock = terminalCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
@@ -428,62 +429,109 @@ describe('TerminalPane', () => {
 
   it('supports dragging the floating Agent lease bar within terminal bounds without interfering with takeover', () => {
     const requestTakeover = setAgentLease();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const flushRaf = () => {
+      while (rafCallbacks.length > 0) {
+        rafCallbacks.shift()?.(performance.now());
+      }
+    };
+    try {
+      render(<TerminalPane activeSession={makeSession()} />);
+
+      const bar = screen.getByTestId('agent-terminal-lease-bar');
+      const host = bar.parentElement as HTMLElement;
+      const pill = bar.firstElementChild as HTMLElement;
+      const takeoverButton = screen.getByRole('button', { name: 'terminal.agentLease.takeover' });
+
+      expect(bar.querySelector('[title]')).toBeNull();
+
+      vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400));
+      vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 784, 30));
+      const pillRectSpy = vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(492, 8, 300, 30));
+
+      // Dragging starting on the takeover button must not move the bar.
+      fireEvent.pointerDown(takeoverButton, { pointerId: 1, button: 0, clientX: 740, clientY: 20 });
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 620, clientY: 160 });
+      flushRaf();
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 620, clientY: 160 });
+      expect(pill.style.transform).toBe('');
+      expect(pill.style.left).toBe('');
+      expect(pill.style.top).toBe('');
+      fireEvent.click(takeoverButton);
+      expect(requestTakeover).toHaveBeenCalledOnce();
+
+      // Dragging the pill moves it via GPU transform without re-measuring bounds per move.
+      pillRectSpy.mockClear();
+      fireEvent.pointerDown(pill, { pointerId: 2, button: 0, clientX: 600, clientY: 20 });
+      expect(pill).toHaveAttribute('data-dragging', 'true');
+      expect(pill).toHaveClass('cursor-grabbing');
+      expect(pillRectSpy).toHaveBeenCalledTimes(1);
+      fireEvent.pointerMove(window, { pointerId: 2, clientX: 480, clientY: 140 });
+      expect(pillRectSpy).toHaveBeenCalledTimes(1);
+      flushRaf();
+      expect(pill.style.transform).toBe('translate3d(-120px, 120px, 0)');
+      expect(pill.style.left).toBe('');
+      expect(pill.style.top).toBe('');
+
+      // Excess drag beyond pane bounds clamps to minX = -(784 - 300) = -484, maxX = 0, and maxY = 400 - 16 - 30 = 354.
+      fireEvent.pointerMove(window, { pointerId: 2, clientX: -500, clientY: 900 });
+      flushRaf();
+      expect(pill.style.transform).toBe('translate3d(-484px, 354px, 0)');
+      fireEvent.pointerMove(window, { pointerId: 2, clientX: 1200, clientY: -200 });
+      flushRaf();
+      expect(pill.style.transform).toBe('');
+      // Releasing before rAF fires still flushes the final position synchronously.
+      fireEvent.pointerMove(window, { pointerId: 2, clientX: 520, clientY: 110 });
+      fireEvent.pointerUp(window, { pointerId: 2, clientX: 520, clientY: 110 });
+      expect(pill).not.toHaveAttribute('data-dragging');
+      expect(pill).toHaveClass('cursor-default');
+      expect(pill.style.transform).toBe('translate3d(-80px, 90px, 0)');
+      expect(pillRectSpy).toHaveBeenCalledTimes(1);
+
+      // Position persists across a subsequent lease in the same terminal pane.
+      act(() => agentTerminalLeaseState.clear('s1', 'operation-1'));
+      expect(screen.queryByTestId('agent-terminal-lease-bar')).not.toBeInTheDocument();
+      act(() => { setAgentLease({ operationId: 'operation-2' }); });
+      const nextPill = screen.getByTestId('agent-terminal-lease-bar').firstElementChild as HTMLElement;
+      expect(nextPill.style.transform).toBe('translate3d(-80px, 90px, 0)');
+
+      // Double-clicking the draggable pill resets its position.
+      fireEvent.doubleClick(nextPill);
+      expect(nextPill.style.transform).toBe('');
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it('formats the floating lease tooltip with separated metadata and command preview without break-all', async () => {
+    setAgentLease({
+      terminalOwned: false,
+      commandDisplay: "date '+%Y-%m-%d %H:%M:%S %Z %z'; date -u '+%Y-%m-%d %H:%M:%S UTC'; uptime",
+    });
     render(<TerminalPane activeSession={makeSession()} />);
 
-    const bar = screen.getByTestId('agent-terminal-lease-bar');
-    const host = bar.parentElement as HTMLElement;
-    const pill = bar.firstElementChild as HTMLElement;
-    const takeoverButton = screen.getByRole('button', { name: 'terminal.agentLease.takeover' });
-
-    expect(bar.querySelector('[title]')).toBeNull();
-
-    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400));
-    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 784, 30));
-    vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(492, 8, 300, 30));
-
-    // Dragging starting on the takeover button must not move the bar.
-    fireEvent.pointerDown(takeoverButton, { pointerId: 1, button: 0, clientX: 740, clientY: 20 });
-    fireEvent.pointerMove(window, { pointerId: 1, clientX: 620, clientY: 160 });
-    fireEvent.pointerUp(window, { pointerId: 1, clientX: 620, clientY: 160 });
-    expect(pill.style.left).toBe('');
-    expect(pill.style.top).toBe('');
-    fireEvent.click(takeoverButton);
-    expect(requestTakeover).toHaveBeenCalledOnce();
-
-    // Dragging the pill moves it and clamps to the terminal pane insets (8px).
-    fireEvent.pointerDown(pill, { pointerId: 2, button: 0, clientX: 600, clientY: 20 });
-    expect(pill).toHaveAttribute('data-dragging', 'true');
-    expect(pill).toHaveClass('cursor-grabbing');
-    fireEvent.pointerMove(window, { pointerId: 2, clientX: 480, clientY: 140 });
-    expect(pill.style.left).toBe('-120px');
-    expect(pill.style.top).toBe('120px');
-
-    // Excess drag beyond pane bounds clamps to minX = -(784 - 300) = -484, maxX = 0, and maxY = 400 - 16 - 30 = 354.
-    fireEvent.pointerMove(window, { pointerId: 2, clientX: -500, clientY: 900 });
-    expect(pill.style.left).toBe('-484px');
-    expect(pill.style.top).toBe('354px');
-    fireEvent.pointerMove(window, { pointerId: 2, clientX: 1200, clientY: -200 });
-    expect(pill.style.left).toBe('');
-    expect(pill.style.top).toBe('');
-    fireEvent.pointerMove(window, { pointerId: 2, clientX: 520, clientY: 110 });
-    fireEvent.pointerUp(window, { pointerId: 2, clientX: 520, clientY: 110 });
-    expect(pill).not.toHaveAttribute('data-dragging');
-    expect(pill).toHaveClass('cursor-default');
-    expect(pill.style.left).toBe('-80px');
-    expect(pill.style.top).toBe('90px');
-
-    // Position persists across a subsequent lease in the same terminal pane.
-    act(() => agentTerminalLeaseState.clear('s1', 'operation-1'));
-    expect(screen.queryByTestId('agent-terminal-lease-bar')).not.toBeInTheDocument();
-    act(() => { setAgentLease({ operationId: 'operation-2' }); });
-    const nextPill = screen.getByTestId('agent-terminal-lease-bar').firstElementChild as HTMLElement;
-    expect(nextPill.style.left).toBe('-80px');
-    expect(nextPill.style.top).toBe('90px');
-
-    // Double-clicking the draggable pill resets its position.
-    fireEvent.doubleClick(nextPill);
-    expect(nextPill.style.left).toBe('');
-    expect(nextPill.style.top).toBe('');
+    const status = screen.getByTestId('agent-terminal-lease-bar').querySelector('.agent-terminal-lease-status') as HTMLElement;
+    await userEvent.hover(status);
+    const tooltip = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-slot="tooltip-content"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    expect(tooltip).toHaveClass('break-normal', 'wrap-anywhere');
+    expect(tooltip).not.toHaveClass('break-all');
+    expect(tooltip).toHaveTextContent('terminal.agentLease.visibleCommandLabel');
+    expect(tooltip).toHaveTextContent('terminal.agentLease.inputLockedLabel');
+    expect(tooltip.parentElement).toHaveStyle({ transform: 'translate(0px, 6px)' });
+    const command = tooltip.querySelector('.font-mono');
+    expect(command).toHaveTextContent("date '+%Y-%m-%d %H:%M:%S %Z %z'; date -u '+%Y-%m-%d %H:%M:%S UTC'; uptime");
+    expect(command).toHaveClass('line-clamp-3', 'wrap-anywhere');
+    expect(command).not.toHaveClass('break-all');
   });
 
   it('lets the floating lease pill size naturally to its current label without locking a high-watermark width', () => {
