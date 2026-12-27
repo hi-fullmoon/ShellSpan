@@ -10,6 +10,33 @@ mod protocol;
 mod state {
     pub(crate) use super::protocol::Identity as CommandIdentity;
 }
+mod storage_layout {
+    use std::path::PathBuf;
+
+    pub(crate) const TERMINAL_JOURNAL_INITIALIZED_FILE: &str = "terminal-journal.init";
+
+    pub(crate) struct StorageLayout {
+        root: PathBuf,
+    }
+
+    impl StorageLayout {
+        pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+            Self { root: root.into() }
+        }
+
+        pub(crate) fn data_dir(&self) -> PathBuf {
+            self.root.join("data")
+        }
+
+        pub(crate) fn terminal_journal_path(&self) -> PathBuf {
+            self.data_dir().join("terminal-journal.db")
+        }
+
+        pub(crate) fn terminal_journal_initialized_path(&self) -> PathBuf {
+            self.data_dir().join(TERMINAL_JOURNAL_INITIALIZED_FILE)
+        }
+    }
+}
 #[allow(
     dead_code,
     reason = "standalone probe exercises persistence without settling intentions"

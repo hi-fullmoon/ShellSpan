@@ -297,10 +297,8 @@ pub(crate) fn maybe_micro_compact_surface(
                     already_compacted.insert(item.target_seq);
                 }
             }
-            super::AgentSessionEventPayload::StepEnd { .. } => {
-                if event.seq > replaced_through_seq {
-                    completed_step_end_seqs.push(event.seq);
-                }
+            super::AgentSessionEventPayload::StepEnd { .. } if event.seq > replaced_through_seq => {
+                completed_step_end_seqs.push(event.seq);
             }
             super::AgentSessionEventPayload::ToolCall { call } => {
                 let target_id = call
@@ -758,11 +756,11 @@ pub(crate) fn read_result(
             matched_lines += 1;
             let start = idx.saturating_sub(2);
             let end = (idx + 3).min(lines.len());
-            for cur in start..end {
+            for (cur, cur_line) in lines.iter().enumerate().take(end).skip(start) {
                 if last_emitted.is_some_and(|prev| cur <= prev) {
                     continue;
                 }
-                let formatted = format!("{}| {}\n", cur + 1, lines[cur]);
+                let formatted = format!("{}| {}\n", cur + 1, cur_line);
                 if excerpt.len() + formatted.len() > max_bytes {
                     truncated = true;
                     break;

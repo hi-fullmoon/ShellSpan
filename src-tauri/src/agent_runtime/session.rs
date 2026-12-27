@@ -787,7 +787,7 @@ impl AgentSessionStoreInner {
             .map(|(id, record)| (id.clone(), record.last_accessed_tick))
             .collect();
         if archived_resident.len() > archived_limit {
-            archived_resident.sort_by(|a, b| b.1.cmp(&a.1));
+            archived_resident.sort_by_key(|entry| std::cmp::Reverse(entry.1));
             for (id, _) in archived_resident.into_iter().skip(archived_limit) {
                 if let Some(record) = self.sessions.get_mut(&id) {
                     record.unload_events();
@@ -813,7 +813,7 @@ impl AgentSessionStoreInner {
             .map(|(id, record)| (id.clone(), record.last_accessed_tick))
             .collect();
         if ended_resident.len() > ended_limit {
-            ended_resident.sort_by(|a, b| b.1.cmp(&a.1));
+            ended_resident.sort_by_key(|entry| std::cmp::Reverse(entry.1));
             for (id, _) in ended_resident.into_iter().skip(ended_limit) {
                 if let Some(record) = self.sessions.get_mut(&id) {
                     record.unload_events();

@@ -7,6 +7,7 @@ import { initI18n } from '@/locales';
 import { createAgentTerminalLeaseCoordinator } from '../agent-terminal-lease-coordinator';
 import { agentTerminalCommandMeta } from '../agent-terminal-command-meta';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from '../agent-terminal-lease-state';
+import { renderAgentCommandRailTooltip } from '../agent-command-rail-tooltip';
 import { installTerminalCommandDecorations } from '../registry/terminal-command-decorations';
 import terminalCss from '../../../styles/terminal.css?raw';
 
@@ -331,7 +332,13 @@ describe('installTerminalCommandDecorations', () => {
       { command: 'du -sh /apps/*', explanation: '统计应用目录的磁盘占用', cwd: '/root' },
     );
 
-    const decorations = installTerminalCommandDecorations(terminal, 'sess-hover');
+    const decorations = installTerminalCommandDecorations(
+      terminal,
+      'sess-hover',
+      undefined,
+      undefined,
+      renderAgentCommandRailTooltip,
+    );
     try {
       await write(terminal, '\x1b]133;A\x07[root@host ~]# ');
       agentTerminalLeaseState.set(createLease('sess-hover', 'op-hover', { acquiredAtUnixMs: startedAt }));

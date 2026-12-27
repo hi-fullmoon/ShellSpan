@@ -2869,15 +2869,13 @@ fn format_slice_with_line_numbers(slice: &str, start_line: u64) -> String {
         return String::new();
     }
     let mut out = String::with_capacity(slice.len() + 64);
-    let mut line_no = start_line;
-    for chunk in slice.split_inclusive('\n') {
+    for (line_no, chunk) in (start_line..).zip(slice.split_inclusive('\n')) {
         let content = chunk.strip_suffix('\n').unwrap_or(chunk);
         let content = content.strip_suffix('\r').unwrap_or(content);
         out.push_str(&format!("{line_no}| {content}"));
         if chunk.ends_with('\n') {
             out.push('\n');
         }
-        line_no += 1;
     }
     out
 }

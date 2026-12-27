@@ -12,6 +12,7 @@ import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/store
 import { getTerminalBroadcastTargets } from '@/stores/terminalBroadcastStore';
 import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measureTerminalGeometry, StableFitAddon, TERMINAL_CONTAINER_CLASS } from './terminal-geometry';
 import { installTerminalEdgeBackground } from './terminal-edge-background';
+import { renderAgentCommandRailTooltip } from '../agent-command-rail-tooltip';
 import { installTerminalCommandDecorations } from './terminal-command-decorations';
 import { attachNativeInputDisplay, type NativeInputDisplayController } from '@/lib/terminal/native-input-display';
 import { createPartialLinePromptWriter, type PartialLinePromptWriter } from '@/lib/terminal/partial-line-prompt';
@@ -538,6 +539,7 @@ class TerminalControllerImpl implements TerminalController {
         this.sessionId,
         ptyInfo?.nativeDisplayBinding,
         (callback) => this.terminalWriter.write('', callback),
+        renderAgentCommandRailTooltip,
       );
   }
 

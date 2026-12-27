@@ -1098,17 +1098,17 @@ fn wait_bridge_io_ready(
         use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, WSAPOLLFD};
         let mut local_events: i16 = 0;
         if want_tcp_read {
-            local_events |= POLLRDNORM as i16;
+            local_events |= POLLRDNORM;
         }
         if want_tcp_write {
-            local_events |= POLLWRNORM as i16;
+            local_events |= POLLWRNORM;
         }
         let mut jump_events: i16 = 0;
         if want_jump_read {
-            jump_events |= POLLRDNORM as i16;
+            jump_events |= POLLRDNORM;
         }
         if want_jump_write {
-            jump_events |= POLLWRNORM as i16;
+            jump_events |= POLLWRNORM;
         }
         let mut fds = [
             WSAPOLLFD {

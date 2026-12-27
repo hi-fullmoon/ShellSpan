@@ -768,11 +768,9 @@ fn bridge_nonblocking_streams<C: Read + Write, T: Read + Write>(
                 Err(error) => return Err(format!("scoped bridge SSH write failed: {error}")),
             }
         }
-        if tcp_eof && upload_start == upload_end && !sent_eof {
-            if send_channel_eof(channel)? {
-                sent_eof = true;
-                progressed = true;
-            }
+        if tcp_eof && upload_start == upload_end && !sent_eof && send_channel_eof(channel)? {
+            sent_eof = true;
+            progressed = true;
         }
         if !channel_eof && download_start == download_end {
             download_start = 0;

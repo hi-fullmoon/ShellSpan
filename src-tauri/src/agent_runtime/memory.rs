@@ -935,7 +935,7 @@ pub(crate) fn format_profile_structured_memory(
         .take(MAX_PROFILE_AUTO_FACTS)
         .collect();
     // Fresh facts first, stale facts last.
-    facts.sort_by(|a, b| b.verified_at.cmp(&a.verified_at));
+    facts.sort_by_key(|entry| std::cmp::Reverse(entry.verified_at));
 
     let mut sections = String::new();
     if !rules.is_empty() {
@@ -1585,8 +1585,7 @@ mod tests {
                 "reason": "Refine existing rule"
             }),
         )
-        .err()
-        .expect("update without targetMemoryId and content must fail");
+        .expect_err("update without targetMemoryId and content must fail");
         assert_eq!(
             err,
             "propose_memory mode='update' requires 'targetMemoryId' and 'content'"
