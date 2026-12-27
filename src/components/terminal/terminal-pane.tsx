@@ -155,7 +155,7 @@ const AgentTerminalStatusBar: React.FC<{
   escapeConfirmPending = false,
   offsetStorageRef,
 }) => {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { error: showError } = useToast();
   const ownerWorkspace = terminalTaskWorkspace(lease);
   const activeSection = useAppStore((state) => state.activeSection);
@@ -195,81 +195,7 @@ const AgentTerminalStatusBar: React.FC<{
   } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const isDraggingRef = useRef(isDragging);
-  isDraggingRef.current = isDragging;
-  const showingEscapeConfirm = escapeConfirmPending && !lease.takeoverRequested;
-  const showingEscapeConfirmRef = useRef(showingEscapeConfirm);
-  showingEscapeConfirmRef.current = showingEscapeConfirm;
-  const watermarkWidthRef = useRef(0);
-  const appliedWidthRef = useRef<number | null>(null);
-  const lastBarWidthRef = useRef<number | null>(null);
-  const layoutIdentityRef = useRef({
-    sessionId: lease.sessionId,
-    locale,
-    viewingOwnerTask,
-  });
   const [identityTooltipOpen, setIdentityTooltipOpen] = useState(false);
-
-  const syncPillWidth = useCallback((options?: { animate?: boolean; resetWatermark?: boolean }) => {
-    const bar = barRef.current;
-    const pill = pillRef.current;
-    if (!bar || !pill) return;
-
-    const barWidth = Math.floor(bar.getBoundingClientRect().width);
-    if (barWidth <= 0) return;
-
-    const prevBarWidth = lastBarWidthRef.current;
-    const containerResized = prevBarWidth !== null && Math.abs(prevBarWidth - barWidth) > 1;
-    lastBarWidthRef.current = barWidth;
-
-    if (options?.resetWatermark || containerResized) {
-      watermarkWidthRef.current = 0;
-    }
-
-    const previousWidth = appliedWidthRef.current;
-    const visualStartWidth = previousWidth !== null ? pill.getBoundingClientRect().width : null;
-    pill.style.transition = 'none';
-    pill.style.removeProperty('--agent-lease-pill-width');
-    const naturalWidth = Math.ceil(pill.getBoundingClientRect().width);
-    if (naturalWidth <= 0) {
-      pill.style.transition = '';
-      appliedWidthRef.current = null;
-      return;
-    }
-
-    if (!showingEscapeConfirmRef.current && naturalWidth < barWidth) {
-      watermarkWidthRef.current = Math.max(watermarkWidthRef.current, naturalWidth);
-    }
-
-    const targetWidth = Math.min(barWidth, Math.max(naturalWidth, watermarkWidthRef.current));
-    const fillContainer = targetWidth >= barWidth;
-    const startWidth = visualStartWidth !== null && visualStartWidth > 0 ? visualStartWidth : previousWidth;
-    const shouldAnimate = Boolean(
-      options?.animate
-      && !containerResized
-      && !isDraggingRef.current
-      && startWidth !== null
-      && previousWidth !== null
-      && previousWidth !== targetWidth
-      && startWidth <= barWidth,
-    );
-
-    if (shouldAnimate) {
-      pill.style.setProperty('--agent-lease-pill-width', `${startWidth}px`);
-      void pill.offsetWidth;
-      pill.style.transition = '';
-      pill.style.setProperty('--agent-lease-pill-width', `${targetWidth}px`);
-    } else {
-      if (fillContainer) {
-        pill.style.removeProperty('--agent-lease-pill-width');
-      } else {
-        pill.style.setProperty('--agent-lease-pill-width', `${targetWidth}px`);
-      }
-      void pill.offsetWidth;
-      pill.style.transition = '';
-    }
-    appliedWidthRef.current = targetWidth;
-  }, []);
 
   const finishDrag = useCallback((pointerId?: number) => {
     const active = dragSessionRef.current;
@@ -291,24 +217,12 @@ const AgentTerminalStatusBar: React.FC<{
   }, []);
 
   useLayoutEffect(() => {
-    if (lease.waitingForUserAction) {
-      watermarkWidthRef.current = 0;
-      appliedWidthRef.current = null;
-      lastBarWidthRef.current = null;
-      return;
-    }
+    if (lease.waitingForUserAction) return;
     const bar = barRef.current;
     const pill = pillRef.current;
     const host = bar?.parentElement;
     if (!bar || !pill || !host) return;
     const reclamp = () => {
-      const currentBarWidth = Math.floor(bar.getBoundingClientRect().width);
-      if (
-        currentBarWidth > 0
-        && (lastBarWidthRef.current === null || Math.abs(currentBarWidth - lastBarWidthRef.current) > 1)
-      ) {
-        syncPillWidth({ animate: false });
-      }
       const current = offsetRef.current;
       if (current.x === 0 && current.y === 0) return;
       const bounds = measureFloatingBarBounds(bar, pill);
@@ -325,7 +239,7 @@ const AgentTerminalStatusBar: React.FC<{
     observer.observe(bar);
     observer.observe(pill);
     return () => observer.disconnect();
-  }, [lease.waitingForUserAction, syncPillWidth]);
+  }, [lease.waitingForUserAction]);
 
   const handlePillPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || dragSessionRef.current || isInteractiveDragTarget(event.target)) return;
@@ -406,40 +320,13 @@ const AgentTerminalStatusBar: React.FC<{
   const warningIdentity = recoveryRequired || visibleCommandUnavailable;
   const workspaceLabel = t(ownerWorkspace === 'agentWorkspace' ? 'terminal.occupancy.agentWorkspace' : 'terminal.occupancy.terminal');
   const inputLabel = inputLocked ? t('terminal.agentLease.inputLockedLabel') : null;
-
-  useLayoutEffect(() => {
-    if (lease.waitingForUserAction) return;
-    const prevIdentity = layoutIdentityRef.current;
-    const resetWatermark = prevIdentity.sessionId !== lease.sessionId
-      || prevIdentity.locale !== locale
-      || prevIdentity.viewingOwnerTask !== viewingOwnerTask;
-    const animate = prevIdentity.sessionId === lease.sessionId && prevIdentity.locale === locale;
-    layoutIdentityRef.current = {
-      sessionId: lease.sessionId,
-      locale,
-      viewingOwnerTask,
-    };
-    syncPillWidth({ animate, resetWatermark });
-  }, [
-    activityLabel,
-    modeLabel,
-    inputLabel,
-    viewingOwnerTask,
-    lease.takeoverRequested,
-    lease.waitingForUserAction,
-    lease.sessionId,
-    escapeConfirmPending,
-    locale,
-    syncPillWidth,
-  ]);
+  const floatingTooltipText = [modeLabel, workspaceLabel, inputLabel, lease.commandDisplay].filter(Boolean).join(' · ');
   const identity = (
     <span className={cn(
       'grid size-5 shrink-0 place-items-center rounded-md',
       warningIdentity
         ? 'bg-app-warning/15 text-app-warning'
-        : lease.waitingForUserAction
-          ? 'agent-terminal-lease-identity-waiting'
-          : 'agent-terminal-lease-identity-active',
+        : 'agent-terminal-lease-identity-waiting',
     )}
       data-testid="agent-terminal-lease-identity">
       {warningIdentity
@@ -449,10 +336,7 @@ const AgentTerminalStatusBar: React.FC<{
   );
 
   const statusSummary = (
-    <div className={cn(
-      'agent-terminal-lease-status flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden',
-      !lease.waitingForUserAction && '@max-[160px]/terminal-lease:hidden',
-    )}>
+    <div className="agent-terminal-lease-status flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
       <TooltipProvider>
         <Tooltip
           open={isDragging ? false : identityTooltipOpen}
@@ -565,13 +449,54 @@ const AgentTerminalStatusBar: React.FC<{
         onLostPointerCapture={(event) => finishDrag(event.pointerId)}
         onDoubleClick={handlePillDoubleClick}
         className={cn(
-          'agent-terminal-lease-pill pointer-events-auto relative flex max-w-full min-w-0 touch-none select-none items-center gap-2 overflow-hidden rounded-lg border py-1 pr-1 pl-1.5 shadow-md motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out',
+          'agent-terminal-lease-pill pointer-events-auto relative inline-flex max-w-full min-w-0 touch-none select-none items-center gap-2 rounded-full border py-1 pr-1 pl-2.5 backdrop-blur-md @max-[160px]/terminal-lease:gap-0 @max-[160px]/terminal-lease:pl-1 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out',
           isDragging ? 'cursor-grabbing' : 'cursor-default',
         )}
       >
-        {statusSummary}
+        <TooltipProvider>
+          <Tooltip
+            open={isDragging ? false : identityTooltipOpen}
+            onOpenChange={(next) => setIdentityTooltipOpen(isDragging ? false : next)}
+          >
+            <TooltipTrigger
+              render={
+                <div
+                  className="agent-terminal-lease-status flex min-w-0 items-center gap-1 overflow-hidden @max-[160px]/terminal-lease:hidden"
+                />
+              }
+            >
+              {warningIdentity ? (
+                <span
+                  className="grid size-4 shrink-0 place-items-center text-app-warning"
+                  data-testid="agent-terminal-lease-identity"
+                >
+                  <TriangleAlertIcon aria-hidden="true" className="size-3.5" />
+                </span>
+              ) : (
+                <span
+                  className="agent-terminal-lease-dot size-2 shrink-0 rounded-full motion-safe:animate-pulse"
+                  data-testid="agent-terminal-lease-identity"
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                className="agent-terminal-lease-description truncate text-xs leading-4 font-medium text-app-text @max-[240px]/terminal-lease:hidden"
+                aria-hidden="true"
+              >
+                {activityLabel}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent align="start" side="bottom">
+              {floatingTooltipText}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <span
+          aria-hidden="true"
+          className="h-3.5 w-px shrink-0 bg-app-border/70 @max-[160px]/terminal-lease:hidden"
+        />
         <div
-          className="flex shrink-0 cursor-default items-center gap-1"
+          className="flex shrink-0 cursor-default items-center gap-1 @max-[160px]/terminal-lease:min-w-0 @max-[160px]/terminal-lease:shrink"
           onPointerDown={(event) => event.stopPropagation()}
         >
           {!viewingOwnerTask && (
@@ -579,7 +504,7 @@ const AgentTerminalStatusBar: React.FC<{
               type="button"
               variant="ghost"
               size="xs"
-              className="agent-terminal-open-task max-w-full truncate @max-[280px]/terminal-lease:hidden"
+              className="agent-terminal-open-task max-w-full truncate rounded-full @max-[380px]/terminal-lease:hidden"
               onClick={() => openTerminalTask(lease)}
             >
               {t('terminal.agentLease.openTask')}
@@ -589,7 +514,7 @@ const AgentTerminalStatusBar: React.FC<{
             type="button"
             variant="soft"
             size="xs"
-            className="agent-terminal-takeover max-w-full truncate"
+            className="agent-terminal-takeover max-w-full min-w-0 truncate rounded-full"
             disabled={lease.takeoverRequested}
             aria-busy={lease.takeoverRequested || undefined}
             onClick={lease.requestTakeover}

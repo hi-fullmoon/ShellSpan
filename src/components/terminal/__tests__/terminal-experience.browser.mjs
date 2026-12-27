@@ -726,7 +726,7 @@ try {
     await page.setViewportSize({ width, height: 800 });
     const bar = page.getByTestId('agent-terminal-lease-bar');
     await bar.locator('.agent-terminal-lease-description').filter({ hasText: '正在输入命令…' }).waitFor();
-    await bar.getByText('输入锁定', { exact: true }).waitFor();
+    assert.ok((await bar.getByRole('status').innerText()).includes('输入锁定'), 'Accessible status must report locked input');
     assert.deepEqual(await terminalBounds(), idleTerminalBounds.get(width), 'Starting an Agent command must preserve the terminal viewport');
     assert.equal(await bar.evaluate(element => element.firstElementChild.getAnimations().some(animation => animation.playState === 'running')), false,
       'Changing the state of an already visible status bar must not replay the entrance');
@@ -773,16 +773,13 @@ try {
       const lock = locale === 'zh-CN' ? '输入锁定' : 'Input locked';
       const takeover = bar.getByRole('button', { name: locale === 'zh-CN' ? '停止并接管' : 'Stop & take over', exact: true });
       const description = bar.getByText(activity, { exact: true });
-      const lockLabel = bar.getByText(lock, { exact: true });
       await description.waitFor();
-      await lockLabel.waitFor();
       await takeover.waitFor();
       assert.equal(await bar.getByRole('button').count(), 1, 'The floating lease pill should only show takeover');
-      const identityBadge = bar.getByTestId('agent-terminal-lease-identity');
-      const badgeBounds = await identityBadge.boundingBox();
-      const iconBounds = await identityBadge.locator('svg').boundingBox();
-      assert.deepEqual([badgeBounds.width, badgeBounds.height], [20, 20], 'The status icon background must stay compact');
-      assert.deepEqual([iconBounds.width, iconBounds.height], [12, 12], 'The terminal glyph must fit the compact background');
+      const identityDot = bar.getByTestId('agent-terminal-lease-identity');
+      const dotBounds = await identityDot.boundingBox();
+      assert.deepEqual([dotBounds.width, dotBounds.height], [8, 8], 'The status dot must stay compact');
+      assert.equal(await identityDot.locator('svg').count(), 0, 'The active status dot should not render an icon');
       assert.equal(await takeover.locator('svg').count(), 0, 'The takeover button should contain text only');
       const geometry = await bar.evaluate(element => {
         const pill = element.firstElementChild;
@@ -803,15 +800,14 @@ try {
       assert.ok(action.left >= status.right, 'Status and action must not overlap');
       assert.ok(Math.abs(status.y + status.height / 2 - action.y - action.height / 2) < 1,
         'Status and action must stay vertically centered');
-      assert.ok(geometry.height <= 38 && geometry.top >= geometry.hostTop && geometry.top - geometry.hostTop <= 12,
+      assert.ok(geometry.height <= 36 && geometry.top >= geometry.hostTop && geometry.top - geometry.hostTop <= 12,
         'The floating lease pill must stay compact near the top of the terminal');
       assert.equal(await description.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true,
         `Activity text must be legible at ${locale} ${width}px`);
-      const caption = lockLabel.locator('..');
-      assert.equal(await caption.locator('svg').count(), 0, 'The caption should contain text only');
       if (width === 760) {
         const mode = locale === 'zh-CN' ? '可视命令' : 'Visible command';
-        assert.equal((await caption.innerText()).replace(/\s+/g, ' ').trim(), `${mode} · ${lock}`);
+        const liveText = await bar.getByRole('status').innerText();
+        assert.ok(liveText.includes(mode) && liveText.includes(lock), 'Accessible status must retain mode and lock state');
       }
       if (width === 320) {
         await takeover.focus();

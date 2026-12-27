@@ -136,96 +136,41 @@
   );
 }
 
-@keyframes terminal-agent-lease-wave {
-  0% {
-    background-position: 100% 0;
-  }
-
-  72%,
-  100% {
-    background-position: 0% 0;
-  }
-}
-
 .agent-terminal-lease-pill {
-  isolation: isolate;
-  width: var(--agent-lease-pill-width, fit-content);
-  background-color: color-mix(in srgb, var(--app-surface) 93%, var(--terminal-agent-glow));
-  border-color: color-mix(in srgb, var(--terminal-agent-glow) 34%, var(--app-border));
+  width: fit-content;
+  background-color: color-mix(in srgb, var(--app-surface) 90%, transparent);
+  border-color: color-mix(in srgb, var(--app-text) 12%, transparent);
   box-shadow:
-    0 6px 18px -6px color-mix(in srgb, var(--terminal-agent-glow) 20%, rgb(15 23 42 / 16%)),
-    0 1px 3px 0 rgb(15 23 42 / 8%);
-  transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.agent-terminal-lease-pill[data-dragging='true'] {
-  transition: none;
-}
-
-.agent-terminal-lease-pill > * {
-  position: relative;
-  z-index: 1;
-}
-
-.agent-terminal-lease-pill:not([data-warning='true'])::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  background-size: 280% 100%;
-  background-position: 100% 0;
-  background-image: linear-gradient(
-    105deg,
-    transparent 40%,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 12%, transparent) 46%,
-    color-mix(in srgb, var(--terminal-agent-glow) 20%, transparent) 50%,
-    color-mix(in srgb, var(--terminal-agent-glow-secondary) 11%, transparent) 54%,
-    transparent 60%
-  );
-  animation: terminal-agent-lease-wave 2.6s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+    0 4px 14px -4px rgb(15 23 42 / 14%),
+    0 1px 2px 0 rgb(15 23 42 / 6%);
 }
 
 .agent-terminal-lease-pill[data-warning='true'] {
   background-color: color-mix(in srgb, var(--app-surface) 92%, var(--app-warning));
   border-color: color-mix(in srgb, var(--app-warning) 42%, var(--app-border));
   box-shadow:
-    0 6px 18px -6px color-mix(in srgb, var(--app-warning) 20%, rgb(15 23 42 / 16%)),
-    0 1px 3px 0 rgb(15 23 42 / 8%);
+    0 4px 14px -4px color-mix(in srgb, var(--app-warning) 18%, rgb(15 23 42 / 14%)),
+    0 1px 2px 0 rgb(15 23 42 / 6%);
 }
 
 [data-theme='dark'] .agent-terminal-lease-pill {
-  background-color: color-mix(in srgb, var(--app-surface) 88%, var(--terminal-agent-glow));
-  border-color: color-mix(in srgb, var(--terminal-agent-glow) 42%, var(--app-border));
+  background-color: color-mix(in srgb, var(--app-surface) 88%, transparent);
+  border-color: color-mix(in srgb, var(--app-text) 14%, transparent);
   box-shadow:
-    0 10px 24px -8px rgb(0 0 0 / 68%),
-    0 0 0 1px color-mix(in srgb, var(--terminal-agent-glow) 12%, transparent);
-}
-
-[data-theme='dark'] .agent-terminal-lease-pill:not([data-warning='true'])::before {
-  background-image: linear-gradient(
-    105deg,
-    transparent 40%,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 14%, transparent) 46%,
-    color-mix(in srgb, var(--terminal-agent-glow) 24%, transparent) 50%,
-    color-mix(in srgb, var(--terminal-agent-glow-secondary) 13%, transparent) 54%,
-    transparent 60%
-  );
+    0 8px 22px -6px rgb(0 0 0 / 65%),
+    0 0 0 1px color-mix(in srgb, var(--terminal-agent-glow) 10%, transparent);
 }
 
 [data-theme='dark'] .agent-terminal-lease-pill[data-warning='true'] {
   background-color: color-mix(in srgb, var(--app-surface) 88%, var(--app-warning));
   border-color: color-mix(in srgb, var(--app-warning) 44%, var(--app-border));
   box-shadow:
-    0 10px 24px -8px rgb(0 0 0 / 68%),
+    0 8px 22px -6px rgb(0 0 0 / 65%),
     0 0 0 1px color-mix(in srgb, var(--app-warning) 12%, transparent);
 }
 
-.agent-terminal-lease-identity-active {
-  background-color: color-mix(in srgb, var(--terminal-agent-glow) 16%, transparent);
-  color: var(--terminal-agent-glow);
+.agent-terminal-lease-dot {
+  background-color: var(--terminal-agent-glow);
 }
 
 .agent-terminal-lease-identity-waiting {
@@ -257,10 +202,6 @@
 
 .agent-terminal-lease-pill[data-warning='true'] .agent-terminal-takeover:active:not(:disabled) {
   background-color: color-mix(in srgb, var(--app-warning) 34%, var(--app-surface));
-}
-
-[data-theme='dark'] .agent-terminal-lease-identity-active {
-  background-color: color-mix(in srgb, var(--terminal-agent-glow) 20%, transparent);
 }
 
 [data-theme='dark'] .agent-terminal-lease-identity-waiting {
@@ -301,15 +242,6 @@
 
   .agent-visible-terminal-aura::after {
     animation: none;
-  }
-
-  .agent-terminal-lease-pill {
-    transition: none;
-  }
-
-  .agent-terminal-lease-pill:not([data-warning='true'])::before {
-    animation: none;
-    opacity: 0;
   }
 
   .terminal-agent-command,
