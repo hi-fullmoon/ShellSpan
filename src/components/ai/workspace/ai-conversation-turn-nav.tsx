@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { useDismissOnSurfaceHide, useSurfaceVisible } from '@/components/ui/surface-visibility';
 import { useI18n } from '@/hooks/useI18n';
@@ -10,6 +10,8 @@ export interface AiConversationTurnNavProps {
   readonly activeTurnIndex: number;
   readonly onSelectTurn: (turn: AiConversationTurnSummary) => void;
 }
+
+const PREVIEW_CLOSE_DELAY_MS = 120;
 
 const turnTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -27,6 +29,35 @@ function formatTurnTime(timestamp: string, locale: string): string | null {
   return formatter.format(parsed);
 }
 
+function isSeparatorBreakableChar(char: string): boolean {
+  return char !== '' && !/\s/.test(char) && char !== '/' && char !== '\\';
+}
+
+function renderWrappablePreviewText(text: string): React.ReactNode {
+  if (!text.includes('/') && !text.includes('\\')) return text;
+  const segments: string[] = [];
+  let start = 0;
+  for (let index = 1; index < text.length - 1; index += 1) {
+    const ch = text[index];
+    if (
+      (ch === '/' || ch === '\\')
+      && isSeparatorBreakableChar(text[index - 1])
+      && isSeparatorBreakableChar(text[index + 1])
+    ) {
+      segments.push(text.slice(start, index + 1));
+      start = index + 1;
+    }
+  }
+  if (segments.length === 0) return text;
+  segments.push(text.slice(start));
+  return segments.map((segment, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {segment}
+    </Fragment>
+  ));
+}
+
 interface PreviewTarget {
   readonly nodeKey: string;
   readonly anchor: HTMLButtonElement;
@@ -40,10 +71,48 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
   const { t, locale } = useI18n();
   const surfaceVisible = useSurfaceVisible();
   const railRef = useRef<HTMLElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const dotRefs = useRef(new Map<string, HTMLButtonElement>());
+  const isPointerInRailRef = useRef(false);
+  const isPointerInPopoverRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
+
+  const cancelScheduledClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const hasInteractiveFocus = useCallback((): boolean => {
+    const active = document.activeElement;
+    if (!active) return false;
+    return Boolean(railRef.current?.contains(active) || popoverRef.current?.contains(active));
+  }, []);
+
+  const closePreviewNow = useCallback(() => {
+    cancelScheduledClose();
+    isPointerInPopoverRef.current = false;
+    setPreview(null);
+  }, [cancelScheduledClose]);
+
+  const scheduleClose = useCallback(() => {
+    cancelScheduledClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      if (isPointerInRailRef.current || isPointerInPopoverRef.current || hasInteractiveFocus()) {
+        return;
+      }
+      setPreview(null);
+    }, PREVIEW_CLOSE_DELAY_MS);
+  }, [cancelScheduledClose, hasInteractiveFocus]);
+
+  useEffect(() => () => {
+    cancelScheduledClose();
+  }, [cancelScheduledClose]);
 
   const hasEnoughTurns = turns.length >= 2;
 
@@ -62,7 +131,8 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
     if (!rail || typeof ResizeObserver === 'undefined') return;
     const updateScrollFades = (): void => {
       if (rail.clientWidth === 0 || rail.clientHeight === 0) {
-        setPreview(null);
+        isPointerInRailRef.current = false;
+        closePreviewNow();
         setCanScrollUp(false);
         setCanScrollDown(false);
         return;
@@ -79,7 +149,7 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
       observer.disconnect();
       rail.removeEventListener('scroll', updateScrollFades);
     };
-  }, [turns.length]);
+  }, [turns.length, closePreviewNow]);
 
   const clampedActiveIndex = hasEnoughTurns ? Math.max(0, Math.min(activeTurnIndex, turns.length - 1)) : 0;
   const activeTurnNodeKey = hasEnoughTurns ? turns[clampedActiveIndex]?.nodeKey ?? null : null;
@@ -113,15 +183,25 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
         eventDetails.cancel?.();
         return;
       }
-      setPreview(null);
+      closePreviewNow();
     }
-  }, []);
+  }, [closePreviewNow]);
 
   const isPopoverOpen = Boolean(surfaceVisible && hasEnoughTurns && previewTurn && preview?.anchor);
   const dismissProps = useDismissOnSurfaceHide({
     open: isPopoverOpen,
     onOpenChange: handleOpenChange,
   });
+
+  useEffect(() => {
+    if (!surfaceVisible || !hasEnoughTurns) {
+      isPointerInRailRef.current = false;
+    }
+    if (!isPopoverOpen) {
+      cancelScheduledClose();
+      isPointerInPopoverRef.current = false;
+    }
+  }, [surfaceVisible, hasEnoughTurns, isPopoverOpen, cancelScheduledClose]);
 
   if (!hasEnoughTurns) return null;
 
@@ -153,7 +233,7 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
       nextIndex = turns.length - 1;
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      setPreview(null);
+      closePreviewNow();
       return;
     }
     if (nextIndex === null || nextIndex === index) return;
@@ -161,12 +241,14 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
     const nextTurn = turns[nextIndex];
     const nextButton = nextTurn ? dotRefs.current.get(nextTurn.nodeKey) : undefined;
     if (nextTurn && nextButton) {
+      cancelScheduledClose();
       nextButton.focus();
       setPreview({ nodeKey: nextTurn.nodeKey, anchor: nextButton });
     }
   };
 
   const previewTime = previewTurn ? formatTurnTime(previewTurn.timestamp, locale) : null;
+  const previewPromptLabel = previewTurn ? resolvePromptLabel(previewTurn) : null;
 
   return (
     <>
@@ -180,16 +262,28 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
           'ai-turn-nav pointer-events-auto absolute left-2.5 top-1/2 z-10 hidden max-h-[min(60%,360px)] -translate-y-1/2 flex-col items-center gap-0.5 overflow-y-auto py-1',
           '@min-[720px]/ai-conversation:flex',
         )}
-        onPointerLeave={(event) => {
-          const active = document.activeElement;
-          if (!active || !event.currentTarget.contains(active)) {
-            setPreview(null);
+        onPointerEnter={() => {
+          isPointerInRailRef.current = true;
+          cancelScheduledClose();
+        }}
+        onPointerLeave={() => {
+          isPointerInRailRef.current = false;
+          if (!hasInteractiveFocus() && !isPointerInPopoverRef.current) {
+            scheduleClose();
           }
         }}
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setPreview(null);
+          const nextTarget = event.relatedTarget;
+          if (
+            nextTarget instanceof Node
+            && (event.currentTarget.contains(nextTarget) || popoverRef.current?.contains(nextTarget))
+          ) {
+            return;
           }
+          if (isPointerInRailRef.current || isPointerInPopoverRef.current) {
+            return;
+          }
+          closePreviewNow();
         }}
       >
         {turns.map((turn, index) => {
@@ -219,9 +313,12 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
               })}
               className="group/turn-dot relative flex h-3.5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onPointerEnter={(event) => {
+                isPointerInRailRef.current = true;
+                cancelScheduledClose();
                 setPreview({ nodeKey: turn.nodeKey, anchor: event.currentTarget });
               }}
               onFocus={(event) => {
+                cancelScheduledClose();
                 setPreview({ nodeKey: turn.nodeKey, anchor: event.currentTarget });
               }}
               onKeyDown={(event) => handleKeyDown(event, index)}
@@ -251,7 +348,7 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
       </nav>
 
       <Popover.Root open={isPopoverOpen} {...dismissProps} modal={false}>
-        {surfaceVisible && previewTurn && preview?.anchor && (
+        {surfaceVisible && previewTurn && preview?.anchor && previewPromptLabel && (
           <Popover.Portal>
             <Popover.Positioner
               anchor={preview.anchor}
@@ -259,39 +356,85 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
               align="center"
               sideOffset={10}
               collisionPadding={12}
-              className="pointer-events-none z-50"
+              className="z-50"
             >
               <Popover.Popup
+                ref={popoverRef}
                 data-slot="ai-turn-nav-popover"
                 initialFocus={false}
                 finalFocus={false}
-                className="ai-turn-nav-popover pointer-events-none w-[264px] max-w-[calc(100vw-48px)] rounded-xl border border-border/80 bg-popover px-3.5 py-2.5 text-left text-popover-foreground outline-none"
+                className="ai-turn-nav-popover w-[264px] max-w-[calc(100vw-48px)] rounded-xl border border-border/80 bg-popover p-1 text-left text-popover-foreground outline-none"
+                onPointerEnter={() => {
+                  isPointerInPopoverRef.current = true;
+                  cancelScheduledClose();
+                }}
+                onPointerLeave={() => {
+                  isPointerInPopoverRef.current = false;
+                  if (!hasInteractiveFocus() && !isPointerInRailRef.current) {
+                    scheduleClose();
+                  }
+                }}
+                onBlur={(event) => {
+                  const nextTarget = event.relatedTarget;
+                  if (
+                    nextTarget instanceof Node
+                    && (event.currentTarget.contains(nextTarget) || railRef.current?.contains(nextTarget))
+                  ) {
+                    return;
+                  }
+                  if (isPointerInRailRef.current || isPointerInPopoverRef.current) {
+                    return;
+                  }
+                  closePreviewNow();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    closePreviewNow();
+                  }
+                }}
               >
-                <div
-                  data-slot="ai-turn-nav-prompt"
-                  className="line-clamp-2 text-[13px] font-semibold leading-[18px] text-foreground [overflow-wrap:anywhere]"
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-slot="ai-turn-nav-card"
+                  aria-label={t('ai.workspace.turnNav.itemLabel', {
+                    current: previewTurn.index + 1,
+                    total: turns.length,
+                    prompt: previewPromptLabel,
+                  })}
+                  className="block w-full cursor-pointer rounded-md px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-accent active:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    closePreviewNow();
+                    onSelectTurn(previewTurn);
+                  }}
                 >
-                  {resolvePromptLabel(previewTurn)}
-                </div>
-                <p
-                  data-slot="ai-turn-nav-reply"
-                  className="mt-1 mb-0 line-clamp-3 text-xs leading-[18px] text-muted-foreground [overflow-wrap:anywhere]"
-                >
-                  {resolveReplySnippet(previewTurn)}
-                </p>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] leading-4 text-muted-foreground tabular-nums">
-                  <span data-slot="ai-turn-nav-position">
-                    {t('ai.workspace.turnNav.position', {
-                      current: previewTurn.index + 1,
-                      total: turns.length,
-                    })}
-                  </span>
-                  {previewTime && (
-                    <time data-slot="ai-turn-nav-time" dateTime={previewTurn.timestamp}>
-                      {previewTime}
-                    </time>
-                  )}
-                </div>
+                  <div
+                    data-slot="ai-turn-nav-prompt"
+                    className="line-clamp-2 text-[13px] font-semibold leading-[18px] text-foreground [overflow-wrap:anywhere]"
+                  >
+                    {renderWrappablePreviewText(previewPromptLabel)}
+                  </div>
+                  <p
+                    data-slot="ai-turn-nav-reply"
+                    className="mt-1 mb-0 line-clamp-3 text-xs leading-[18px] text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {renderWrappablePreviewText(resolveReplySnippet(previewTurn))}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] leading-4 text-muted-foreground tabular-nums">
+                    <span data-slot="ai-turn-nav-position">
+                      {t('ai.workspace.turnNav.position', {
+                        current: previewTurn.index + 1,
+                        total: turns.length,
+                      })}
+                    </span>
+                    {previewTime && (
+                      <time data-slot="ai-turn-nav-time" dateTime={previewTurn.timestamp}>
+                        {previewTime}
+                      </time>
+                    )}
+                  </div>
+                </button>
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>

@@ -134,14 +134,125 @@ describe('AiConversationTurnNav', () => {
     expect(screen.queryByText('Image attachment (2)')).toBeNull();
 
     // Pointer-clicking a dot blurs it so leaving the rail dismisses the preview card
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(dots[0]);
+      act(() => {
+        dots[0].focus();
+      });
+      fireEvent.click(dots[0], { detail: 1 });
+      expect(document.activeElement).not.toBe(dots[0]);
+      fireEvent.pointerLeave(nav);
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(screen.queryByText('Inspect build errors')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps preview card open when moving pointer onto it, jumps on card click, and closes on leave', () => {
+    vi.useFakeTimers();
+    try {
+      const onSelectTurn = vi.fn();
+      const turns = [
+        makeTurn(0, { promptText: 'Inspect build errors', replyPreview: 'Found two type mismatches.' }),
+        makeTurn(1, { promptText: 'Commit changes', replyPreview: 'Pushed all 10 files to origin/main.' }),
+      ];
+
+      render(
+        <AiConversationTurnNav
+          turns={turns}
+          activeTurnIndex={0}
+          onSelectTurn={onSelectTurn}
+        />,
+      );
+
+      const nav = screen.getByRole('navigation', { name: 'Conversation turns navigation' });
+      const dots = screen.getAllByRole('button');
+
+      // Hover second dot, leave rail, and move onto the preview popover before the close delay expires
+      fireEvent.pointerEnter(dots[1]);
+      const popover = document.querySelector<HTMLElement>('[data-slot="ai-turn-nav-popover"]');
+      const card = document.querySelector<HTMLButtonElement>('[data-slot="ai-turn-nav-card"]');
+      expect(popover).not.toBeNull();
+      expect(card).not.toBeNull();
+      expect(popover?.className).not.toContain('pointer-events-none');
+      expect(card?.className).toContain('hover:bg-accent');
+      expect(card?.className).toContain('cursor-pointer');
+      expect(card?.getAttribute('aria-label')).toBe('Jump to turn 2 of 2: Commit changes');
+
+      fireEvent.pointerLeave(nav);
+      act(() => {
+        vi.advanceTimersByTime(60);
+      });
+      fireEvent.pointerEnter(popover!);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.getByText('Commit changes')).toBeTruthy();
+
+      // Leaving the popover and returning to the rail keeps it open
+      fireEvent.pointerLeave(popover!);
+      act(() => {
+        vi.advanceTimersByTime(60);
+      });
+      fireEvent.pointerEnter(nav);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.getByText('Commit changes')).toBeTruthy();
+
+      // Clicking the preview card jumps to the previewed turn and immediately dismisses the popover
+      fireEvent.click(card!);
+      expect(onSelectTurn).toHaveBeenCalledTimes(1);
+      expect(onSelectTurn).toHaveBeenCalledWith(turns[1]);
+      expect(document.querySelector('[data-slot="ai-turn-nav-popover"]')).toBeNull();
+
+      // Hovering again and leaving the popover completely dismisses it after the grace delay
+      fireEvent.pointerEnter(dots[0]);
+      const reopenedPopover = document.querySelector<HTMLElement>('[data-slot="ai-turn-nav-popover"]');
+      expect(reopenedPopover).not.toBeNull();
+      fireEvent.pointerLeave(nav);
+      fireEvent.pointerEnter(reopenedPopover!);
+      fireEvent.pointerLeave(reopenedPopover!);
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(document.querySelector('[data-slot="ai-turn-nav-popover"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('inserts soft wrap opportunities after internal path separators without altering text content', () => {
+    const turns = [
+      makeTurn(0, {
+        promptText: '分析 /Users/zhengbiwen/Developer/bijie-report 里的文件',
+        replyPreview: '工作区 /Users/zhengbiwen/Developer/bijie-report 共 183 个文件（1 / 2）',
+      }),
+      makeTurn(1, { promptText: 'Follow up', replyPreview: 'Done.' }),
+    ];
+
+    render(
+      <AiConversationTurnNav
+        turns={turns}
+        activeTurnIndex={0}
+        onSelectTurn={vi.fn()}
+      />,
+    );
+
+    const dots = screen.getAllByRole('button');
     fireEvent.pointerEnter(dots[0]);
-    act(() => {
-      dots[0].focus();
-    });
-    fireEvent.click(dots[0], { detail: 1 });
-    expect(document.activeElement).not.toBe(dots[0]);
-    fireEvent.pointerLeave(nav);
-    expect(screen.queryByText('Inspect build errors')).toBeNull();
+
+    const promptEl = document.querySelector<HTMLElement>('[data-slot="ai-turn-nav-prompt"]');
+    const replyEl = document.querySelector<HTMLElement>('[data-slot="ai-turn-nav-reply"]');
+    expect(promptEl?.textContent).toBe('分析 /Users/zhengbiwen/Developer/bijie-report 里的文件');
+    expect(replyEl?.textContent).toBe('工作区 /Users/zhengbiwen/Developer/bijie-report 共 183 个文件（1 / 2）');
+    // Three internal slashes in `/Users/zhengbiwen/Developer/bijie-report`, none for leading `/` or spaced `1 / 2`.
+    expect(promptEl?.querySelectorAll('wbr')).toHaveLength(3);
+    expect(replyEl?.querySelectorAll('wbr')).toHaveLength(3);
   });
 
   it('uses localized zh-CN labels and clears preview when surface hides', async () => {
