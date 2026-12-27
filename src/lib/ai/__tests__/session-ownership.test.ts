@@ -75,4 +75,18 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
     expect(belongsToWorkspaceSurface(orphanProjectChild, 'workbench', true)).toBe(true);
     expect(belongsToWorkspaceSurface(orphanProjectChild, 'workbench', false)).toBe(false);
   });
+
+  it('routes remote project sessions into the project lane instead of terminals', () => {
+    const remoteProject = {
+      id: 'agent-workspace-project-remote-1',
+      targetId: 'project-remote:prof-175',
+      workspaceRoot: '/srv/api-gateway',
+    };
+    expect(resolveSessionOwner(remoteProject)).toBe('agentWorkspace');
+    expect(resolveAgentWorkspaceSessionLane(remoteProject)).toBe('project');
+    expect(belongsToWorkspaceSurface(remoteProject, 'workbench', true)).toBe(true);
+    expect(belongsToWorkspaceSurface(remoteProject, 'workbench', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(remoteProject, 'terminal', true)).toBe(false);
+    expect(belongsToWorkspaceSurface(remoteProject, 'terminal', false)).toBe(false);
+  });
 });

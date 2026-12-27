@@ -1897,4 +1897,34 @@ describe('Committed queue steering', () => {
     expect(continuedView.canCompactContext).toBe(true);
     continuedAdapter.dispose();
   });
+
+  it('derives projectKey, workspaceRoot, and scopeKey for remote agent-workspace project sessions', () => {
+    const persisted = snapshot();
+    const view = agentSessionView({
+      snapshot: {
+        ...persisted,
+        header: {
+          ...persisted.header,
+          sessionId: 'agent-workspace-project-remote-42',
+          target: {
+            kind: 'remote',
+            targetId: 'project-remote:prof-175',
+            sessionId: 'project-remote:prof-175',
+            label: 'api-gateway · prod-175',
+            profileId: 'prof-175',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'root',
+            rootPath: '/srv/api-gateway/',
+          },
+        },
+      },
+      events: [],
+      lastCommittedSeq: 0,
+      hasTerminalEvent: false,
+    });
+    expect(view.summary.workspaceRoot).toBe('/srv/api-gateway');
+    expect(view.summary.projectKey).toBe('remote:prof-175:/srv/api-gateway');
+    expect(view.summary.scopeKey).toBe('remote:prof-175:/srv/api-gateway');
+  });
 });

@@ -50,6 +50,7 @@ import {
   invokeSendAgentRuntimeChildInput,
 } from '@/lib/ipc/tauri';
 import { createAgentActivityProjector, projectAgentActivity } from '@/lib/ai/agent-session-projection';
+import { isAgentWorkspaceProjectSessionId } from '@/lib/ai/session-ownership';
 import { terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import type {
   AgentExecutionSurface,
@@ -246,14 +247,30 @@ function sessionSubagentSummary(
 function sessionWorkspaceRoot(
   target: AgentSessionSnapshot['header']['target'],
 ): string | undefined {
-  const raw = target?.localSandboxRequired
-    ? target.sourceRoot
-    : (target?.localRoot ?? target?.cwd);
+  const raw = target?.kind === 'remote'
+    ? (target.rootPath ?? target.cwd)
+    : target?.localSandboxRequired
+      ? target.sourceRoot
+      : (target?.localRoot ?? target?.cwd);
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (trimmed === '/' || /^[A-Za-z]:[\\/]?$/u.test(trimmed)) return trimmed;
   return trimmed.replace(/[\\/]+$/u, '');
+}
+
+function sessionProjectKey(
+  target: AgentSessionSnapshot['header']['target'],
+  workspaceRoot: string | undefined,
+): string | undefined {
+  if (!workspaceRoot) return undefined;
+  if (target?.kind === 'remote') {
+    const scope = target.profileId?.trim()
+      || (target.username && target.host ? `${target.username}@${target.host}:${target.port ?? 22}` : undefined);
+    if (!scope) return undefined;
+    return `remote:${scope}:${workspaceRoot}`;
+  }
+  return `local:${workspaceRoot}`;
 }
 
 function sessionSummary(
@@ -263,8 +280,13 @@ function sessionSummary(
   metadataEvents: readonly AgentSessionEvent[] = events,
 ): AiSessionSummary {
   const lastEvent = events[events.length - 1];
-  const workspaceRoot = snapshot.header.target?.targetId === 'workbench-ai'
+  const isProjectSession = snapshot.header.target?.targetId === 'workbench-ai'
+    || isAgentWorkspaceProjectSessionId(snapshot.header.sessionId);
+  const workspaceRoot = isProjectSession
     ? sessionWorkspaceRoot(snapshot.header.target)
+    : undefined;
+  const projectKey = isProjectSession
+    ? sessionProjectKey(snapshot.header.target, workspaceRoot)
     : undefined;
   return {
     id: snapshot.header.sessionId,
@@ -278,6 +300,7 @@ function sessionSummary(
     targetId: snapshot.header.target?.targetId,
     targetLabel: snapshot.header.target?.label,
     ...(workspaceRoot ? { workspaceRoot } : {}),
+    ...(projectKey ? { projectKey } : {}),
     parentSessionId: snapshot.header.parentSessionId,
     subagent: sessionSubagentSummary(snapshot.header.subagent),
     archived: snapshot.archived,
@@ -708,8 +731,13 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
 
 function listSummary(page: AgentSessionListPage): readonly AiSessionSummary[] {
   return page.sessions.map((session) => {
-    const workspaceRoot = session.header.target?.targetId === 'workbench-ai'
+    const isProjectSession = session.header.target?.targetId === 'workbench-ai'
+      || isAgentWorkspaceProjectSessionId(session.header.sessionId);
+    const workspaceRoot = isProjectSession
       ? sessionWorkspaceRoot(session.header.target)
+      : undefined;
+    const projectKey = isProjectSession
+      ? sessionProjectKey(session.header.target, workspaceRoot)
       : undefined;
     return {
       id: session.header.sessionId,
@@ -721,6 +749,7 @@ function listSummary(page: AgentSessionListPage): readonly AiSessionSummary[] {
       targetId: session.header.target?.targetId,
       targetLabel: session.header.target?.label,
       ...(workspaceRoot ? { workspaceRoot } : {}),
+      ...(projectKey ? { projectKey } : {}),
       parentSessionId: session.header.parentSessionId,
       subagent: sessionSubagentSummary(session.header.subagent),
       archived: session.archived,
@@ -734,6 +763,10 @@ function sessionScopeKey(
   sessionId: string,
 ): string {
   if (target?.targetId === 'workbench-ai') return target.targetId;
+  if (isAgentWorkspaceProjectSessionId(sessionId) && target?.kind === 'remote') {
+    const key = sessionProjectKey(target, sessionWorkspaceRoot(target));
+    if (key) return key;
+  }
   return (target && terminalLoginScopeKey(target)) ?? target?.targetId ?? sessionId;
 }
 

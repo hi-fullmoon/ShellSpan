@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
+import { useProfileStore } from '@/stores/profileStore';
 import {
+  projectHostLabel,
+  remoteProjectKey,
+  resolveProjectDisplayName,
   useWorkbenchWorkspaceStore,
-  workbenchWorkspaceFolderName,
 } from '@/stores/workbenchWorkspaceStore';
 import {
   ensureManagedSandboxTerminal,
@@ -486,6 +489,9 @@ export function useAiSessionController({
   ));
   const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
     projectAgentWorkspaceMode ? state.selectedRoot : null
+  ));
+  const workbenchSelectedProjectKey = useWorkbenchWorkspaceStore((state) => (
+    projectAgentWorkspaceMode ? state.selectedProjectKey : null
   ));
   const [localSandboxOptOutByTerminal, setLocalSandboxOptOutByTerminal] = useState<Readonly<Record<string, boolean>>>({});
   const localSandboxKey = projectAgentWorkspaceMode ? WORKBENCH_AI_TARGET_ID : (activeTerminal?.sessionId ?? '');
@@ -1032,6 +1038,50 @@ export function useAiSessionController({
     const intent = initialSessionIntent(content, t('ai.workspace.images.noTextGoal'));
     if (scope === 'workbench') {
       if (projectAgentWorkspaceMode) {
+        const wsState = useWorkbenchWorkspaceStore.getState();
+        const selectedEntry = wsState.selectedProjectKey
+          ? wsState.projects.find((entry) => entry.key === wsState.selectedProjectKey)
+          : undefined;
+        if (selectedEntry?.location.kind === 'remote') {
+          const loc = selectedEntry.location;
+          const profile = useProfileStore.getState().getProfile(loc.profileId);
+          if (!profile) {
+            throw new Error(t('agentWorkspace.remoteProject.profileMissing'));
+          }
+          if (
+            profile.host !== loc.host
+            || profile.port !== loc.port
+            || profile.username !== loc.username
+          ) {
+            throw new Error(t('agentWorkspace.remoteProject.profileChanged'));
+          }
+          const sessionId = `agent-workspace-project-${generateCompactUuid()}`;
+          const targetId = `project-remote:${profile.id}`;
+          return {
+            kind: 'agent',
+            request: {
+              sessionId,
+              taskId: `task-${generateCompactUuid()}`,
+              goal: intent.goal,
+              target: {
+                kind: 'remote',
+                targetId,
+                sessionId: targetId,
+                label: `${resolveProjectDisplayName(wsState.projects, remoteProjectKey(loc.profileId, loc.path))} · ${projectHostLabel(loc)}`,
+                profileId: profile.id,
+                host: profile.host,
+                port: profile.port,
+                username: profile.username,
+                rootPath: loc.path,
+              },
+              permissionMode: permissionMode(
+                wsState.permissionMode ?? useAiSettingsStore.getState().agentPermissionMode,
+              ),
+              executionSurface: 'direct',
+              successCriteria: intent.successCriteria,
+            },
+          };
+        }
         const mountedRoot = workspaceRoot ?? workbenchSelectedRoot ?? undefined;
         const sessionId = `agent-workspace-project-${generateCompactUuid()}`;
         return {
@@ -1045,14 +1095,13 @@ export function useAiSessionController({
               targetId: WORKBENCH_AI_TARGET_ID,
               sessionId: WORKBENCH_AI_TARGET_ID,
               label: mountedRoot
-                ? workbenchWorkspaceFolderName(mountedRoot)
-                : (useWorkbenchWorkspaceStore.getState().generalGroupName ?? t('agentWorkspace.sidebar.general')),
+                ? resolveProjectDisplayName(wsState.projects, mountedRoot)
+                : (wsState.generalGroupName ?? t('agentWorkspace.sidebar.general')),
               ...(mountedRoot ? { cwd: mountedRoot, localRoot: mountedRoot } : {}),
               ...(newLocalSandboxKind && { localSandboxRequired: newLocalSandboxKind }),
             },
             permissionMode: permissionMode(
-              useWorkbenchWorkspaceStore.getState().permissionMode
-                ?? useAiSettingsStore.getState().agentPermissionMode,
+              wsState.permissionMode ?? useAiSettingsStore.getState().agentPermissionMode,
             ),
             executionSurface: 'direct',
             successCriteria: intent.successCriteria,
@@ -3313,6 +3362,16 @@ export function useAiSessionController({
       const target = visibleView?.snapshot.kind === 'agent' ? visibleView.snapshot.value.header.target : null;
       if (target) return `${target.label ?? target.targetId} (${target.kind === 'local' ? 'local' : `${target.username}@${target.host}:${target.port}`}) · ${target.kind === 'local' ? target.cwd ?? '' : target.rootPath ?? ''}`;
       if (scope === 'workbench') {
+        if (projectAgentWorkspaceMode && workbenchSelectedProjectKey) {
+          const entry = useWorkbenchWorkspaceStore.getState().projects.find(
+            (item) => item.key === workbenchSelectedProjectKey,
+          );
+          if (entry?.location.kind === 'remote') {
+            const loc = entry.location;
+            const displayName = resolveProjectDisplayName(useWorkbenchWorkspaceStore.getState().projects, entry.key);
+            return `${displayName} · ${projectHostLabel(loc)} (${loc.username}@${loc.host}:${loc.port}) · ${loc.path}`;
+          }
+        }
         const workbenchRoot = skillRoot ?? workbenchSelectedRoot;
         return workbenchRoot ? `Workbench (local) · ${workbenchRoot}` : '';
       }
@@ -3323,7 +3382,7 @@ export function useAiSessionController({
       && !(scope === 'terminal' && activeTerminal?.status === 'connected'
         && (!openedSessionId && !visibleView
           || matchesActiveTerminalTarget(visibleView, activeTerminal))),
-    skillsScopeKey: `${workspaceScopeKey}:${openedSessionId ?? "new"}:${skillNavigation}`,
+    skillsScopeKey: `${workspaceScopeKey}:${projectAgentWorkspaceMode && !openedSessionId ? (workbenchSelectedProjectKey ?? '') : ''}:${openedSessionId ?? "new"}:${skillNavigation}`,
     view: displayView,
     restoringSession: scope === 'workbench' && !agentWorkspaceMode && canRestoreWorkbench && !displayView
       && automaticRestore.current.eligible && completedRestore !== automaticRestore.current,

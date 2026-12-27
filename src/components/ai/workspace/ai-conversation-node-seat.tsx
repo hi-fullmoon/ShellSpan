@@ -46,7 +46,13 @@ import { AiCompactionStatus } from './ai-compaction-status';
 import { AiQuestionHistory } from './ai-question-panel';
 import { AiFailureRecoveryButtons, AiFailureRecoveryHint } from './ai-failure-recovery';
 import { AiNoticeAction } from './ai-notice-action';
-import { AiFailedDraftRecovery, AiFailedDraftRecoveryContext, failedDraftForMessage } from './ai-failed-draft-recovery';
+import {
+  AiFailedDraftRecovery,
+  AiFailedDraftRecoveryContext,
+  failedDraftForMessage,
+  retryingSubmissionForMessage,
+} from './ai-failed-draft-recovery';
+import type { AiFailedDraft } from '@/lib/ai/composer-machine';
 import { isReadingProcess, processDisclosureKey, processFoldsOnCompletion, setProcessPanelHeightTiming, storeProcessDisclosure, useProcessDisclosure } from './ai-process-disclosure';
 import {
   AI_CONTENT_CODE_CLASS,
@@ -219,10 +225,20 @@ export const AiMessageRewindContext = createContext<AiMessageRewindContextValue 
 function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'userMessage'> }) {
   const { t } = useI18n();
   const rewind = use(AiMessageRewindContext);
-  // Only failed sends subscribe to recovery; typing must not rerender committed history.
-  const recovery = node.delivery === 'failed' || node.delivery === 'unconfirmed'
+  // Only uncommitted sends subscribe to recovery; typing must not rerender committed history.
+  const recovery = node.delivery !== 'committed'
     ? use(AiFailedDraftRecoveryContext) : undefined;
   const failed = failedDraftForMessage(node, recovery?.composerState?.failedDrafts ?? []);
+  const retryingSubmission = retryingSubmissionForMessage(node, recovery?.composerState?.pendingSubmissions ?? []);
+  const [retainedFailed, setRetainedFailed] = useState<AiFailedDraft | undefined>(failed);
+  if (failed && retainedFailed !== failed) {
+    setRetainedFailed(failed);
+  } else if (!failed && !retryingSubmission && retainedFailed !== undefined) {
+    setRetainedFailed(undefined);
+  }
+  const submissionId = node.clientSubmissionId ?? node.messageId;
+  const activeFailed = failed ?? (retryingSubmission && retainedFailed?.id === submissionId ? retainedFailed : undefined);
+  const retryingFailed = Boolean(!failed && activeFailed && retryingSubmission);
   // Keep the same animation across receipt updates; committed history never
   // starts a send animation when it is mounted or reopened.
   const reveal = useRef(node.delivery === 'pending');
@@ -234,7 +250,7 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
   const rewindLabel = rewindDisabled && rewind?.disabledReason
     ? rewind.disabledReason
     : t('ai.workspace.rewind.action');
-  const pendingIndicator = failed ? null : node.delivery === 'confirming' || node.delivery === 'unconfirmed' ? (
+  const pendingIndicator = activeFailed ? null : node.delivery === 'confirming' || node.delivery === 'unconfirmed' ? (
     <Badge variant="secondary">{t(node.delivery === 'unconfirmed' ? 'ai.workspace.messageUnconfirmed' : 'ai.workspace.messageConfirming')}</Badge>
   ) : node.delivery === 'pending' ? (
     <Spinner className="ai-user-sending" aria-label={t('ai.workspace.messagePending')} />
@@ -258,18 +274,18 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
           </UnifiedAttachmentContext>
         </div>
       )}
-      {(message.text || node.delivery === 'failed' || failed?.hasImages) && (
+      {(message.text || node.delivery === 'failed' || activeFailed?.hasImages) && (
         <Bubble role="user" className={reveal.current ? 'ai-user-bubble-enter' : undefined}>
           {pendingIndicator}
-          <AiUserMessageText key={message.text} text={message.text || (failed?.hasImages ? t('ai.workspace.images.attachments') : '')} />
-          {node.delivery === 'failed' && !failed && (
+          <AiUserMessageText key={message.text} text={message.text || (activeFailed?.hasImages ? t('ai.workspace.images.attachments') : '')} />
+          {node.delivery === 'failed' && !activeFailed && (
             <span className="ai-user-delivery mt-0.5 block" data-state={node.delivery}>
               {t('ai.workspace.messageNotSent')}
             </span>
           )}
         </Bubble>
       )}
-      {failed && <AiFailedDraftRecovery {...recovery} failed={failed} />}
+      {activeFailed && <AiFailedDraftRecovery {...recovery} failed={activeFailed} retrying={retryingFailed} />}
       <MessageActions text={message.text} timestamp={node.timestamp || undefined} align="end">
         {showRewindAction && rewind && (
           <AiControlTooltip label={rewindLabel} controlDisabled={rewindDisabled}>

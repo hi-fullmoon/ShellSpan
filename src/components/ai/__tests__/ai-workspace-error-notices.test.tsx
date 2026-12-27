@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@/tests/composer-editor-user';
 import { AiWorkspaceErrorNotices } from '../workspace/ai-workspace-error-notices';
 import { AiWorkspaceRoot } from '../workspace/ai-workspace-root';
@@ -291,5 +291,138 @@ describe('localized workspace errors', () => {
       />,
     );
     expect(notice).not.toHaveAttribute('data-repeat-pulse');
+  });
+
+  it.each(['zh-CN', 'en-US'] as const)('keeps failed-send recovery mounted in place across retries in %s', async locale => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+    vi.useFakeTimers();
+    try {
+      const error = normalizeAiSessionError(new AiPreparationTimeoutError());
+      const started = reduceAiComposer(createAiComposerState({ draft: '分析一下这个项目' }), {
+        type: 'submit.requested',
+        clientOperationId: 'op-retry-stable',
+        gesture: 'primary',
+        accelerated: false,
+        now: 1_000,
+        hasProvider: true,
+        canCreateSession: true,
+      }).state;
+      const failed = reduceAiComposer(started, {
+        type: 'submit.failed',
+        clientOperationId: 'op-retry-stable',
+        error,
+      }).state;
+      const retrying = reduceAiComposer(failed, {
+        type: 'retry.requested',
+        failedDraftId: 'op-retry-stable',
+        clientOperationId: 'unused',
+        now: 2_000,
+        hasProvider: true,
+        canCreateSession: true,
+      }).state;
+      const failedAgain = reduceAiComposer(retrying, {
+        type: 'submit.failed',
+        clientOperationId: 'op-retry-stable',
+        error: normalizeAiSessionError(new AiPreparationTimeoutError()),
+      }).state;
+      const committed = reduceAiComposer(retrying, {
+        type: 'submit.committed',
+        clientOperationId: 'op-retry-stable',
+        sessionId: 'session-1',
+      }).state;
+
+      const buildNodes = (state: ReturnType<typeof createAiComposerState>, delivery: 'failed' | 'pending' | 'committed') => (
+        delivery === 'committed'
+          ? [{
+              kind: 'userMessage' as const,
+              key: 'user:1',
+              sourceKind: 'agent' as const,
+              sessionId: 'session-1',
+              turnId: 'turn-1',
+              stepId: null,
+              firstSeq: 1,
+              lastSeq: 1,
+              timestamp: new Date(1_000).toISOString(),
+              messageId: 'op-retry-stable',
+              clientSubmissionId: 'op-retry-stable',
+              content: '分析一下这个项目',
+              delivery: 'committed' as const,
+            }]
+          : withOptimisticConversationNodes([], [{
+              clientOperationId: 'op-retry-stable',
+              sessionId: state.sessionId,
+              scopeKey: 'ask:workbench',
+              content: '分析一下这个项目',
+              mode: 'start',
+              startsTurn: true,
+              createdAtUnixMs: 1_000,
+              expectedNextSeq: null,
+              delivery,
+            }], 'ask:workbench', state.sessionId)
+      );
+
+      let retryClicks = 0;
+      let discardClicks = 0;
+      const renderWorkspace = (state: ReturnType<typeof createAiComposerState>, delivery: 'failed' | 'pending' | 'committed') => (
+        <AiWorkspaceRoot
+          scope="workbench"
+          view={null}
+          composerState={state}
+          pendingNodes={buildNodes(state, delivery)}
+          onRetryFailedDraft={() => { retryClicks += 1; }}
+          onDiscardFailedDraft={() => { discardClicks += 1; }}
+        />
+      );
+
+      const { container, rerender } = render(renderWorkspace(failed, 'failed'));
+      const row = container.querySelector<HTMLElement>('[data-ai-failed-draft="op-retry-stable"]')!;
+      expect(row).not.toBeNull();
+      expect(row).not.toHaveAttribute('data-repeat-pulse');
+      const retryButton = row.querySelector<HTMLButtonElement>('[data-ai-failed-retry]')!;
+      const deleteButton = row.querySelector<HTMLButtonElement>('[data-ai-failed-discard]')!;
+
+      // Fast failure (<150ms): row stays mounted, no spinner/disabled flash, duplicate clicks ignored.
+      rerender(renderWorkspace(retrying, 'pending'));
+      expect(container.querySelector('[data-ai-failed-draft="op-retry-stable"]')).toBe(row);
+      expect(container.querySelector('.ai-user-sending')).toBeNull();
+      expect(retryButton).toHaveAttribute('aria-busy', 'true');
+      expect(retryButton).toBeEnabled();
+      expect(retryButton.querySelector('[data-slot="spinner"]')).toBeNull();
+      fireEvent.click(retryButton);
+      fireEvent.click(deleteButton);
+      expect(retryClicks).toBe(0);
+      expect(discardClicks).toBe(0);
+
+      rerender(renderWorkspace(failedAgain, 'failed'));
+      expect(container.querySelector('[data-ai-failed-draft="op-retry-stable"]')).toBe(row);
+      expect(row).toHaveAttribute('data-repeat-pulse', 'a');
+      expect(retryButton).not.toHaveAttribute('aria-busy');
+
+      // Slow retry (>=150ms): stays mounted and swaps to stable-width spinner after 150ms.
+      rerender(renderWorkspace(retrying, 'pending'));
+      expect(container.querySelector('[data-ai-failed-draft="op-retry-stable"]')).toBe(row);
+      expect(retryButton.querySelector('[data-slot="spinner"]')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(retryButton).toBeDisabled();
+      expect(deleteButton).toBeDisabled();
+      expect(retryButton).toHaveAccessibleName(t('ai.error.recovery.retrying'));
+      expect(retryButton.querySelector('[data-slot="spinner"]')).not.toBeNull();
+      expect(retryButton.querySelector('.invisible')).toHaveTextContent(t('common.retry'));
+
+      // Failing again pulses 'b' and restores actionable buttons.
+      rerender(renderWorkspace(failedAgain, 'failed'));
+      expect(container.querySelector('[data-ai-failed-draft="op-retry-stable"]')).toBe(row);
+      expect(row).toHaveAttribute('data-repeat-pulse', 'b');
+      expect(retryButton).toBeEnabled();
+      expect(deleteButton).toBeEnabled();
+      expect(retryButton.querySelector('[data-slot="spinner"]')).toBeNull();
+
+      // Committing removes the recovery row cleanly.
+      rerender(renderWorkspace(committed, 'committed'));
+      expect(container.querySelector('[data-ai-failed-draft]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

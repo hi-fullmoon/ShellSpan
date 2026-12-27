@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLinkIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
+import { ExternalLinkIcon, LockIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
 import type { AppSection } from '@/types';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { AiControlTooltip } from '../ai-control-tooltip';
 import type { AiSessionHeaderOverflowAction } from './ai-session-header';
 import { useTerminalTaskNavigation } from '@/components/terminal/agent-terminal-task-navigation';
@@ -55,9 +56,14 @@ import {
 import { documentErrorKey } from '@/lib/ai/document-import';
 import { decodeDocumentMessage, encodeDocumentMessage } from '@/lib/ai/document-message';
 import {
+  projectHostLabel,
+  remoteProjectKey,
+  resolveProjectDisplayName,
   useWorkbenchWorkspaceStore,
-  workbenchWorkspaceFolderName,
+  type WorkspaceProjectEntry,
 } from '@/stores/workbenchWorkspaceStore';
+
+const EMPTY_WORKSPACE_PROJECTS: readonly WorkspaceProjectEntry[] = [];
 import {
   useAiSessionController,
   WORKBENCH_AI_TARGET_ID,
@@ -110,6 +116,12 @@ export function AiWorkspaceController({
   const sandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
   const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
     projectAgentWorkspaceMode ? state.selectedRoot : null
+  ));
+  const workbenchSelectedProjectKey = useWorkbenchWorkspaceStore((state) => (
+    projectAgentWorkspaceMode ? state.selectedProjectKey : null
+  ));
+  const workspaceProjects = useWorkbenchWorkspaceStore((state) => (
+    projectAgentWorkspaceMode ? state.projects : EMPTY_WORKSPACE_PROJECTS
   ));
   const customGeneralGroupName = useWorkbenchWorkspaceStore((state) => (
     projectAgentWorkspaceMode ? state.generalGroupName : null
@@ -848,17 +860,54 @@ export function AiWorkspaceController({
   const handleOpenRollback = useCallback((focusPaths: readonly string[]) => {
     setRollbackRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, focusPaths }));
   }, []);
+  const activeRemoteProject = useMemo(() => {
+    if (!projectAgentWorkspaceMode) return null;
+    if (session) {
+      const target = session.header.target;
+      if (target?.kind !== 'remote') return null;
+      const rootPath = target.rootPath ?? target.cwd ?? null;
+      if (!rootPath) return null;
+      const scope = target.profileId?.trim()
+        || (target.username && target.host ? `${target.username}@${target.host}:${target.port ?? 22}` : null);
+      const key = target.profileId?.trim()
+        ? remoteProjectKey(target.profileId, rootPath)
+        : (scope ? `remote:${scope}:${rootPath}` : `remote:${rootPath}`);
+      const entry = workspaceProjects.find((item) => item.key === key);
+      const hostLabel = entry?.location.kind === 'remote'
+        ? projectHostLabel(entry.location)
+        : (target.host ?? target.label ?? '');
+      const displayName = entry?.displayName
+        ? `${entry.displayName}${hostLabel ? ` · ${hostLabel}` : ''}`
+        : (target.label?.trim() || `${resolveProjectDisplayName(workspaceProjects, key)}${hostLabel ? ` · ${hostLabel}` : ''}`);
+      const endpoint = target.username && target.host
+        ? `${target.username}@${target.host}:${target.port ?? 22}:${rootPath}`
+        : rootPath;
+      return { key, path: rootPath, label: displayName, endpoint, frozen: true };
+    }
+    if (!workbenchSelectedProjectKey) return null;
+    const entry = workspaceProjects.find((item) => item.key === workbenchSelectedProjectKey);
+    if (!entry || entry.location.kind !== 'remote') return null;
+    const loc = entry.location;
+    const hostLabel = projectHostLabel(loc);
+    const displayName = `${resolveProjectDisplayName(workspaceProjects, entry.key)} · ${hostLabel}`;
+    const endpoint = `${loc.username}@${loc.host}:${loc.port}:${loc.path}`;
+    return { key: entry.key, path: loc.path, label: displayName, endpoint, frozen: false };
+  }, [projectAgentWorkspaceMode, session, workbenchSelectedProjectKey, workspaceProjects]);
   const sessionFrozenWorkbenchRoot = projectAgentWorkspaceMode
-    ? (session?.header.target?.localSandboxRequired
-      ? (session.header.target.sourceRoot ?? null)
-      : (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null))
+    ? (session?.header.target?.kind === 'remote'
+      ? null
+      : session?.header.target?.localSandboxRequired
+        ? (session.header.target.sourceRoot ?? null)
+        : (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null))
     : null;
-  const effectiveWorkbenchRoot = projectAgentWorkspaceMode
+  const effectiveWorkbenchRoot = projectAgentWorkspaceMode && !activeRemoteProject
     ? (session ? sessionFrozenWorkbenchRoot : workbenchSelectedRoot)
     : null;
-  const workbenchFolderName = effectiveWorkbenchRoot
-    ? workbenchWorkspaceFolderName(effectiveWorkbenchRoot)
-    : null;
+  const workbenchFolderName = activeRemoteProject
+    ? activeRemoteProject.label
+    : effectiveWorkbenchRoot
+      ? resolveProjectDisplayName(workspaceProjects, effectiveWorkbenchRoot)
+      : null;
   const workbenchAgentActive = projectAgentWorkspaceMode;
   const workbenchTargets = useWorkbenchTargetReferences(projectAgentWorkspaceMode);
   const [selectedWorkbenchTargets, setSelectedWorkbenchTargets] = useState<readonly WorkbenchTargetReference[]>([]);
@@ -918,7 +967,10 @@ export function AiWorkspaceController({
     controller.submit(gesture, accelerated);
   }, [controller.composer.draft, controller.submit, projectAgentWorkspaceMode, selectedWorkbenchTargets, showError, t]);
   const workbenchFolderDisabled = agentTurnActive || controller.settingsBusy;
-  const canMountWorkbenchFolder = projectAgentWorkspaceMode && !(session && sessionFrozenWorkbenchRoot) && isTauriRuntime();
+  const canMountWorkbenchFolder = projectAgentWorkspaceMode
+    && !activeRemoteProject
+    && !(session && sessionFrozenWorkbenchRoot)
+    && isTauriRuntime();
   const targetSupportsCheckpoints = Boolean(
     session?.header.target
     && (session.header.target.targetId !== WORKBENCH_AI_TARGET_ID
@@ -1075,14 +1127,39 @@ export function AiWorkspaceController({
         />
       ) : undefined}
       headerContextControl={projectAgentWorkspaceMode ? (
-        <WorkbenchFolderMenu
-          variant="header"
-          unmountedLabel={generalGroupLabel}
-          frozenRoot={sessionFrozenWorkbenchRoot}
-          hasActiveSession={Boolean(session)}
-          disabled={workbenchFolderDisabled}
-          onStartWithFolder={() => controller.newSession()}
-        />
+        activeRemoteProject ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={(
+                <span
+                  tabIndex={0}
+                  data-slot="workbench-remote-folder"
+                  data-workspace-state={activeRemoteProject.frozen ? 'frozen' : 'mounted'}
+                  className="ai-session-context inline-flex w-fit max-w-full items-center gap-1 truncate text-[11px] leading-[15px] text-muted-foreground"
+                />
+              )}
+            >
+              <span className="min-w-0 truncate">
+                {t('ai.workbench.workspaceScopeDescription', { folder: activeRemoteProject.label })}
+              </span>
+              {activeRemoteProject.frozen && (
+                <LockIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent role="tooltip" align="start" className="max-w-[min(22rem,var(--available-width))] wrap-anywhere">
+              {activeRemoteProject.endpoint}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <WorkbenchFolderMenu
+            variant="header"
+            unmountedLabel={generalGroupLabel}
+            frozenRoot={sessionFrozenWorkbenchRoot}
+            hasActiveSession={Boolean(session)}
+            disabled={workbenchFolderDisabled}
+            onStartWithFolder={() => controller.newSession()}
+          />
+        )
       ) : undefined}
       workbenchTargets={projectAgentWorkspaceMode ? workbenchTargets : undefined}
       selectedWorkbenchTargets={projectAgentWorkspaceMode ? selectedWorkbenchTargets : undefined}
@@ -1181,13 +1258,17 @@ export function AiWorkspaceController({
                 variant="composer"
                 disabled={runtimeSettingsLocked}
                 mode={controller.selectedPermission}
-                localDirectSandboxEnabled={controller.localSandbox && sandboxEnabled}
+                localDirectSandboxEnabled={!activeRemoteProject && controller.localSandbox && sandboxEnabled}
                 nonTerminalTarget={{
-                  identity: `${WORKBENCH_AI_TARGET_ID}:${effectiveWorkbenchRoot ?? 'general'}`,
-                  label: workbenchFolderName
-                    ? `${t('ai.workbench.workspaceTitle')} (${workbenchFolderName})`
-                    : `${t('ai.workbench.workspaceTitle')} (${generalGroupLabel})`,
-                  sandboxed: controller.localSandbox,
+                  identity: activeRemoteProject
+                    ? activeRemoteProject.key
+                    : `${WORKBENCH_AI_TARGET_ID}:${effectiveWorkbenchRoot ?? 'general'}`,
+                  label: activeRemoteProject
+                    ? activeRemoteProject.label
+                    : workbenchFolderName
+                      ? `${t('ai.workbench.workspaceTitle')} (${workbenchFolderName})`
+                      : `${t('ai.workbench.workspaceTitle')} (${generalGroupLabel})`,
+                  sandboxed: activeRemoteProject ? false : controller.localSandbox,
                 }}
                 onModeChange={controller.selectPermission}
               />

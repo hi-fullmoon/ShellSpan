@@ -32,8 +32,10 @@ export interface AiSessionSummary {
   readonly targetId?: string;
   /** Readable target label (e.g. folder name or terminal host label). */
   readonly targetLabel?: string;
-  /** Bound local workspace root path for project-scoped sessions. */
+  /** Bound workspace root path for project-scoped sessions (local or remote). */
   readonly workspaceRoot?: string;
+  /** Stable project identity (`local:<normPath>` or `remote:<profileOrLogin>:<normPath>`). */
+  readonly projectKey?: string;
   /** Parent ownership is retained so subagent Sessions stay out of ordinary history. */
   readonly parentSessionId?: string;
   readonly subagent?: AiSessionSubagentSummary;
