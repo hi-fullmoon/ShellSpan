@@ -27,8 +27,8 @@ import {
   PlusIcon,
   RotateCwIcon,
   SearchIcon,
+  ServerIcon,
   SlidersHorizontalIcon,
-  SquarePenIcon,
   SquareTerminalIcon,
   Trash2Icon,
   XIcon,
@@ -66,7 +66,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   InputGroup,
@@ -96,12 +96,18 @@ import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import {
+  localProjectKey,
   normalizeWorkbenchRootPath,
+  projectHostLabel,
+  resolveProjectDisplayName,
   useWorkbenchWorkspaceStore,
   workbenchWorkspaceFolderName,
+  type RemoteProjectInput,
+  type RemoteProjectLocation,
   type WorkspaceProjectSortBy,
   type WorkspaceSidebarViewMode,
 } from '@/stores/workbenchWorkspaceStore';
+import { RemoteProjectDialog } from './remote-project-dialog';
 
 type SessionStatusFilter = 'all' | 'active' | 'archived';
 
@@ -195,6 +201,7 @@ interface SidebarNodePreviewPayload {
   readonly title: string;
   readonly locationKind: SessionSubtitleKind;
   readonly location: string;
+  readonly originalLocation?: string;
   readonly updatedAt?: string;
 }
 
@@ -650,8 +657,15 @@ function GroupActivityIndicator({
 }
 
 interface ProjectGroupItem {
+  readonly key: string;
+  readonly locationKind: 'local' | 'remote';
   readonly path: string;
   readonly name: string;
+  readonly originalName: string;
+  readonly hasCustomName: boolean;
+  readonly hostLabel?: string;
+  readonly remoteLocation?: RemoteProjectLocation;
+  readonly profileMissing?: boolean;
   readonly pinned: boolean;
   readonly collapsed: boolean;
   readonly sessions: readonly AiSessionSummary[];
@@ -667,10 +681,12 @@ interface SortableProjectGroupProps {
   readonly onClosePreview: () => void;
   readonly onToggle: () => void;
   readonly onTogglePin: () => void;
+  readonly onRename: () => void;
   readonly onRemove: () => void;
   readonly onNewSession: () => void;
   readonly onCopyPath?: () => void;
   readonly onRevealPath?: () => void;
+  readonly onRebind?: () => void;
   readonly children: React.ReactNode;
 }
 
@@ -682,10 +698,12 @@ function SortableProjectGroup({
   onClosePreview,
   onToggle,
   onTogglePin,
+  onRename,
   onRemove,
   onNewSession,
   onCopyPath,
   onRevealPath,
+  onRebind,
   children,
 }: SortableProjectGroupProps): React.ReactNode {
   const { t } = useI18n();
@@ -700,14 +718,18 @@ function SortableProjectGroup({
     transition,
     isDragging,
   } = useSortable({
-    id: group.path,
+    id: group.key,
     disabled: !draggable,
   });
   const style = transform || transition
     ? { transform: CSS.Translate.toString(transform), transition }
     : undefined;
   const expanded = !group.collapsed;
-  const iconToneClass = 'text-muted-foreground';
+  const isRemote = group.locationKind === 'remote';
+  const iconToneClass = group.profileMissing ? 'text-destructive' : 'text-muted-foreground';
+  const endpointTooltip = isRemote && group.remoteLocation
+    ? `${group.remoteLocation.username}@${group.remoteLocation.host}:${group.remoteLocation.port}:${group.path}`
+    : group.path;
   const showActiveDot = hasHiddenActiveSession && group.waitingCount === 0 && group.runningCount === 0;
 
   const folderRow = (
@@ -730,11 +752,40 @@ function SortableProjectGroup({
         )}
       >
         <GroupLeadingIcon
-          icon={expanded
-            ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} />
-            : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} />}
+          icon={isRemote
+            ? <ServerIcon data-slot="agent-workspace-project-folder-icon" data-state={expanded ? 'expanded' : 'collapsed'} className={cn('size-3.5 shrink-0', iconToneClass)} />
+            : expanded
+              ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} />
+              : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} />}
         />
-        <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.name}</span>
+        <Tooltip disabled={contextMenuOpen || dropdownMenuOpen || (!isRemote && !group.hasCustomName)}>
+          <TooltipTrigger
+            render={(
+              <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" />
+            )}
+          >
+            <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.name}</span>
+            {isRemote && group.profileMissing ? (
+              <Badge variant="destructive" size="sm" className="shrink-0">
+                {t('agentWorkspace.sidebar.profileMissing')}
+              </Badge>
+            ) : isRemote && group.hostLabel ? (
+              <span className="agent-workspace-sidebar-text-trim max-w-20 shrink-0 truncate text-[11px] text-muted-foreground/80">
+                {group.hostLabel}
+              </span>
+            ) : null}
+          </TooltipTrigger>
+          <TooltipContent className="max-w-[min(22rem,var(--available-width))]">
+            {group.hasCustomName ? (
+              <div className="flex flex-col gap-0.5">
+                <span>{t('agentWorkspace.sidebar.projectOriginalFolderTooltip', { folder: group.originalName })}</span>
+                <span className="wrap-anywhere font-mono text-[11px] opacity-80">{endpointTooltip}</span>
+              </div>
+            ) : (
+              endpointTooltip
+            )}
+          </TooltipContent>
+        </Tooltip>
         {group.pinned && showPinIndicator && (
           <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
         )}
@@ -788,8 +839,11 @@ function SortableProjectGroup({
               <DropdownMenuItem size="sm" onClick={onTogglePin}>
                 {t(group.pinned ? 'agentWorkspace.sidebar.unpinProject' : 'agentWorkspace.sidebar.pinProject')}
               </DropdownMenuItem>
+              <DropdownMenuItem size="sm" onClick={onRename}>
+                {t('agentWorkspace.sidebar.renameProject')}
+              </DropdownMenuItem>
             </DropdownMenuGroup>
-            {(onCopyPath || onRevealPath) && (
+            {(onCopyPath || onRevealPath || onRebind) && (
               <>
                 <DropdownMenuSeparator inset />
                 <DropdownMenuGroup>
@@ -801,6 +855,11 @@ function SortableProjectGroup({
                   {onRevealPath && (
                     <DropdownMenuItem size="sm" onClick={onRevealPath}>
                       {t('agentWorkspace.sidebar.revealProject')}
+                    </DropdownMenuItem>
+                  )}
+                  {onRebind && (
+                    <DropdownMenuItem size="sm" onClick={onRebind}>
+                      {t('agentWorkspace.sidebar.rebindProject')}
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuGroup>
@@ -844,7 +903,9 @@ function SortableProjectGroup({
         isDragging && 'relative z-10 rounded-lg bg-card/95 opacity-90 shadow-sm ring-1 ring-border/70',
       )}
       data-slot="agent-workspace-project-group"
+      data-project-key={group.key}
       data-project-path={group.path}
+      data-project-kind={group.locationKind}
       data-draggable={draggable || undefined}
       data-dragging={isDragging || undefined}
       data-has-active-session={hasHiddenActiveSession || undefined}
@@ -865,8 +926,11 @@ function SortableProjectGroup({
             <ContextMenuItem onClick={onTogglePin}>
               {t(group.pinned ? 'agentWorkspace.sidebar.unpinProject' : 'agentWorkspace.sidebar.pinProject')}
             </ContextMenuItem>
+            <ContextMenuItem onClick={onRename}>
+              {t('agentWorkspace.sidebar.renameProject')}
+            </ContextMenuItem>
           </ContextMenuGroup>
-          {(onCopyPath || onRevealPath) && (
+          {(onCopyPath || onRevealPath || onRebind) && (
             <>
               <ContextMenuSeparator />
               <ContextMenuGroup>
@@ -878,6 +942,11 @@ function SortableProjectGroup({
                 {onRevealPath && (
                   <ContextMenuItem onClick={onRevealPath}>
                     {t('agentWorkspace.sidebar.revealProject')}
+                  </ContextMenuItem>
+                )}
+                {onRebind && (
+                  <ContextMenuItem onClick={onRebind}>
+                    {t('agentWorkspace.sidebar.rebindProject')}
                   </ContextMenuItem>
                 )}
               </ContextMenuGroup>
@@ -920,6 +989,7 @@ interface SortableTerminalGroupProps {
   readonly onToggle: () => void;
   readonly onNewSession?: () => void;
   readonly onOpenInPane?: () => void;
+  readonly onAddToProjects?: () => void;
   readonly onRecover?: () => void;
   readonly onCopyEndpoint: () => void;
   readonly onHideOffline?: () => void;
@@ -937,6 +1007,7 @@ function SortableTerminalGroup({
   onToggle,
   onNewSession,
   onOpenInPane,
+  onAddToProjects,
   onRecover,
   onCopyEndpoint,
   onHideOffline,
@@ -1056,6 +1127,11 @@ function SortableTerminalGroup({
                 {onOpenInPane && (
                   <DropdownMenuItem size="sm" onClick={onOpenInPane}>
                     {t('agentWorkspace.sidebar.openTerminalInPane')}
+                  </DropdownMenuItem>
+                )}
+                {onAddToProjects && (
+                  <DropdownMenuItem size="sm" onClick={onAddToProjects}>
+                    {t('agentWorkspace.sidebar.pinCurrentDirToProjects')}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuGroup>
@@ -1211,6 +1287,11 @@ function SortableTerminalGroup({
                       {t('agentWorkspace.sidebar.openTerminalInPane')}
                     </ContextMenuItem>
                   )}
+                  {onAddToProjects && (
+                    <ContextMenuItem onClick={onAddToProjects}>
+                      {t('agentWorkspace.sidebar.pinCurrentDirToProjects')}
+                    </ContextMenuItem>
+                  )}
                 </ContextMenuGroup>
                 <ContextMenuSeparator />
                 <ContextMenuGroup>
@@ -1275,6 +1356,7 @@ export function AgentWorkspaceSidebar({
   const { locale, t } = useI18n();
   const { error: showError, success: showSuccess } = useToast();
   const renameInputId = useId();
+  const projectRenameInputId = useId();
   const generalRenameInputId = useId();
   const sidebarAsideRef = useRef<HTMLElement>(null);
   const sidebarScrollViewportRef = useRef<HTMLDivElement>(null);
@@ -1283,7 +1365,7 @@ export function AgentWorkspaceSidebar({
   const activeLane = useAgentWorkspaceStore((state) => state.activeLane);
   const agentWorkspaceTargetId = useAgentWorkspaceStore((state) => state.targetSessionId);
 
-  const selectedRoot = useWorkbenchWorkspaceStore((state) => state.selectedRoot);
+  const selectedProjectKey = useWorkbenchWorkspaceStore((state) => state.selectedProjectKey);
   const projects = useWorkbenchWorkspaceStore((state) => state.projects);
   const hiddenAutoRoots = useWorkbenchWorkspaceStore((state) => state.hiddenAutoRoots);
   const pinnedSessionIds = useWorkbenchWorkspaceStore((state) => state.pinnedSessionIds);
@@ -1295,12 +1377,16 @@ export function AgentWorkspaceSidebar({
   const hiddenOfflineTerminalScopes = useWorkbenchWorkspaceStore((state) => state.hiddenOfflineTerminalScopes);
   const terminalOrder = useWorkbenchWorkspaceStore((state) => state.terminalOrder);
   const addProject = useWorkbenchWorkspaceStore((state) => state.addProject);
-  const removeProject = useWorkbenchWorkspaceStore((state) => state.removeProject);
-  const togglePinProject = useWorkbenchWorkspaceStore((state) => state.togglePinProject);
+  const addRemoteProject = useWorkbenchWorkspaceStore((state) => state.addRemoteProject);
+  const rebindProject = useWorkbenchWorkspaceStore((state) => state.rebindProject);
+  const renameProjectByKey = useWorkbenchWorkspaceStore((state) => state.renameProjectByKey);
+  const removeProjectByKey = useWorkbenchWorkspaceStore((state) => state.removeProjectByKey);
+  const togglePinProjectByKey = useWorkbenchWorkspaceStore((state) => state.togglePinProjectByKey);
   const togglePinSession = useWorkbenchWorkspaceStore((state) => state.togglePinSession);
   const unpinSession = useWorkbenchWorkspaceStore((state) => state.unpinSession);
-  const toggleCollapseProject = useWorkbenchWorkspaceStore((state) => state.toggleCollapseProject);
+  const toggleCollapseProjectByKey = useWorkbenchWorkspaceStore((state) => state.toggleCollapseProjectByKey);
   const setProjectCollapsed = useWorkbenchWorkspaceStore((state) => state.setProjectCollapsed);
+  const setProjectCollapsedByKey = useWorkbenchWorkspaceStore((state) => state.setProjectCollapsedByKey);
   const setViewMode = useWorkbenchWorkspaceStore((state) => state.setViewMode);
   const setSortBy = useWorkbenchWorkspaceStore((state) => state.setSortBy);
   const setGeneralGroupName = useWorkbenchWorkspaceStore((state) => state.setGeneralGroupName);
@@ -1339,12 +1425,33 @@ export function AgentWorkspaceSidebar({
   const [recentLimit, setRecentLimit] = useState(INITIAL_RECENT_SESSION_LIMIT);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
+  const [addProjectMenuOpen, setAddProjectMenuOpen] = useState(false);
+  const [remoteProjectDialog, setRemoteProjectDialog] = useState<{
+    readonly mode: 'add' | 'rebind';
+    readonly rebindKey?: string;
+    readonly initialProfileId?: string | null;
+    readonly initialPath?: string | null;
+  } | null>(null);
 
   const [archiveTarget, setArchiveTarget] = useState<PendingSessionAction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PendingSessionAction | null>(null);
-  const [removeProjectTarget, setRemoveProjectTarget] = useState<{ readonly path: string; readonly name: string } | null>(null);
+  const [renameProjectTarget, setRenameProjectTarget] = useState<{
+    readonly key: string;
+    readonly name: string;
+    readonly originalName: string;
+    readonly path: string;
+    readonly endpoint: string;
+  } | null>(null);
+  const [projectRenameValue, setProjectRenameValue] = useState('');
+  const [removeProjectTarget, setRemoveProjectTarget] = useState<{
+    readonly key: string;
+    readonly name: string;
+    readonly path: string;
+    readonly hasCustomName: boolean;
+  } | null>(null);
   const lastArchiveTarget = useLastValue(archiveTarget);
   const lastDeleteTarget = useLastValue(deleteTarget);
+  const lastRenameProjectTarget = useLastValue(renameProjectTarget);
   const lastRemoveProjectTarget = useLastValue(removeProjectTarget);
   const { connect, openLocal } = useConnectSession();
   const profiles = useProfileStore((state) => state.profiles);
@@ -1424,10 +1531,10 @@ export function AgentWorkspaceSidebar({
   );
 
   useEffect(() => {
-    if (activeLane !== 'project' || selectedRoot !== null || generalHasActiveSessions) {
+    if (activeLane !== 'project' || selectedProjectKey !== null || generalHasActiveSessions) {
       setExplicitGeneralDraft(false);
     }
-  }, [activeLane, generalHasActiveSessions, selectedRoot]);
+  }, [activeLane, generalHasActiveSessions, selectedProjectKey]);
 
   const topLevelTerminalSessions = useMemo(
     () => terminalSessions.filter((summary) => (
@@ -1439,38 +1546,70 @@ export function AgentWorkspaceSidebar({
 
   const pinnedSessionIdSet = useMemo(() => new Set(pinnedSessionIds), [pinnedSessionIds]);
 
-  // Build unified project groups from explicit workspace projects + discovered session roots.
+  // Build unified project groups from explicit workspace projects (local + remote) + discovered session roots.
   const projectGroups = useMemo(() => {
-    const byRoot = new Map<string, AiSessionSummary[]>();
+    const byKey = new Map<string, AiSessionSummary[]>();
     const general: AiSessionSummary[] = [];
+    const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
 
     for (const summary of topLevelProjectSessions) {
-      const root = normalizeWorkbenchRootPath(summary.workspaceRoot);
-      if (!root) {
+      const normalizedRoot = normalizeWorkbenchRootPath(summary.workspaceRoot);
+      const groupKey = summary.projectKey?.trim()
+        || (normalizedRoot ? localProjectKey(normalizedRoot) : null);
+      if (!groupKey) {
         general.push(summary);
         continue;
       }
-      const list = byRoot.get(root);
+      const list = byKey.get(groupKey);
       if (list) list.push(summary);
-      else byRoot.set(root, [summary]);
+      else byKey.set(groupKey, [summary]);
     }
 
-    const entryMap = new Map(projects.map((entry) => [entry.path, entry]));
+    const entryMap = new Map(projects.map((entry) => [entry.key, entry]));
     const hiddenSet = new Set(hiddenAutoRoots);
-    const allRoots = new Set<string>(projects.map((entry) => entry.path));
-    for (const root of byRoot.keys()) {
-      if (!hiddenSet.has(root)) allRoots.add(root);
+    const allKeys = new Set<string>(projects.map((entry) => entry.key));
+    for (const key of byKey.keys()) {
+      const rawLocalPath = key.startsWith('local:') ? normalizeWorkbenchRootPath(key.slice('local:'.length)) : null;
+      if (!hiddenSet.has(key) && (!rawLocalPath || !hiddenSet.has(rawLocalPath))) {
+        allKeys.add(key);
+      }
     }
 
-    const groups = [...allRoots].map((path) => {
-      const entry = entryMap.get(path);
-      const name = workbenchWorkspaceFolderName(path);
-      const sessions = byRoot.get(path) ?? [];
+    const groups: Array<ProjectGroupItem & { readonly addedAt: number; readonly allSessionsCount: number; readonly hasActiveSession: boolean; readonly latestActivityMs: number; readonly visible: boolean }> = [...allKeys].map((key) => {
+      const entry = entryMap.get(key);
+      const isRemote = entry?.location?.kind === 'remote' || key.startsWith('remote:');
+      const remoteLocation = entry?.location?.kind === 'remote' ? entry.location : undefined;
+      const locationKind: 'local' | 'remote' = isRemote ? 'remote' : 'local';
+      const path = entry?.path
+        ?? (key.startsWith('local:')
+          ? key.slice('local:'.length)
+          : (() => {
+              const firstColon = key.indexOf(':', 'remote:'.length);
+              return firstColon >= 0 ? key.slice(firstColon + 1) : key;
+            })());
+      const originalName = workbenchWorkspaceFolderName(path);
+      const customName = entry?.displayName?.trim();
+      const hasCustomName = Boolean(customName && customName !== originalName);
+      const name = hasCustomName && customName ? customName : originalName;
+      const matchingProfile = remoteLocation ? profileById.get(remoteLocation.profileId) : undefined;
+      const profileMissing = Boolean(
+        remoteLocation && (
+          !matchingProfile
+          || matchingProfile.host !== remoteLocation.host
+          || matchingProfile.port !== remoteLocation.port
+          || matchingProfile.username !== remoteLocation.username
+        ),
+      );
+      const hostLabel = remoteLocation ? projectHostLabel(remoteLocation) : undefined;
+      const sessions = byKey.get(key) ?? [];
       const activity = countActiveSessions(sessions);
       const hasActiveSession = sessions.some((session) => session.id === activeProjectSessionId);
       const matchesProjectQuery = normalizedQuery.length === 0
         || name.toLocaleLowerCase(locale).includes(normalizedQuery)
-        || path.toLocaleLowerCase(locale).includes(normalizedQuery);
+        || originalName.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || path.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || (hostLabel ? hostLabel.toLocaleLowerCase(locale).includes(normalizedQuery) : false)
+        || (remoteLocation ? remoteLocation.host.toLocaleLowerCase(locale).includes(normalizedQuery) : false);
       const filteredSessions = normalizedQuery.length === 0 || matchesProjectQuery
         ? sessions
         : sessions.filter((session) => session.title.toLocaleLowerCase(locale).includes(normalizedQuery));
@@ -1478,11 +1617,18 @@ export function AgentWorkspaceSidebar({
         ? filteredSessions.length > 0
         : normalizedQuery.length === 0 || matchesProjectQuery || filteredSessions.length > 0;
       const collapsed = isFilteringGroups
-        ? filteredCollapsedGroups.has(`project:${path}`)
+        ? filteredCollapsedGroups.has(`project:${key}`)
         : entry?.collapsed ?? false;
       return {
+        key,
+        locationKind,
         path,
         name,
+        originalName,
+        hasCustomName,
+        ...(hostLabel ? { hostLabel } : {}),
+        ...(remoteLocation ? { remoteLocation } : {}),
+        ...(profileMissing ? { profileMissing: true } : {}),
         pinned: entry?.pinned ?? false,
         collapsed,
         addedAt: entry?.addedAt ?? 0,
@@ -1496,16 +1642,17 @@ export function AgentWorkspaceSidebar({
       };
     }).filter((group) => group.visible);
 
-    const entryIndexMap = new Map(projects.map((entry, index) => [entry.path, index]));
+    const entryIndexMap = new Map(projects.map((entry, index) => [entry.key, index]));
     groups.sort((left, right) => {
       if (left.pinned !== right.pinned) return left.pinned ? -1 : 1;
       if (sortBy === 'manual') {
-        const leftIdx = entryIndexMap.get(left.path) ?? Number.MAX_SAFE_INTEGER;
-        const rightIdx = entryIndexMap.get(right.path) ?? Number.MAX_SAFE_INTEGER;
+        const leftIdx = entryIndexMap.get(left.key) ?? Number.MAX_SAFE_INTEGER;
+        const rightIdx = entryIndexMap.get(right.key) ?? Number.MAX_SAFE_INTEGER;
         if (leftIdx !== rightIdx) return leftIdx - rightIdx;
       }
       if (sortBy === 'name') {
-        return left.name.localeCompare(right.name, locale);
+        return left.name.localeCompare(right.name, locale)
+          || (left.hostLabel ?? '').localeCompare(right.hostLabel ?? '', locale);
       }
       return right.latestActivityMs - left.latestActivityMs
         || left.name.localeCompare(right.name, locale);
@@ -1522,7 +1669,7 @@ export function AgentWorkspaceSidebar({
       ? unpinnedGeneral.length > 0
       : normalizedQuery.length > 0
         ? unpinnedGeneral.length > 0 || (general.some((session) => !pinnedSessionIdSet.has(session.id)) && generalQueryMatch)
-        : unpinnedGeneral.length > 0 || (explicitGeneralDraft && activeLane === 'project' && selectedRoot === null);
+        : unpinnedGeneral.length > 0 || (explicitGeneralDraft && activeLane === 'project' && selectedProjectKey === null);
 
     return {
       general: {
@@ -1544,8 +1691,9 @@ export function AgentWorkspaceSidebar({
     locale,
     normalizedQuery,
     pinnedSessionIdSet,
+    profiles,
     projects,
-    selectedRoot,
+    selectedProjectKey,
     sortBy,
     statusFilter,
     topLevelProjectSessions,
@@ -1689,19 +1837,39 @@ export function AgentWorkspaceSidebar({
       readonly subtitleKind: SessionSubtitleKind;
       readonly summary: AiSessionSummary;
       readonly subtitle: string;
+      readonly originalLocation?: string;
     }> = [];
+    const entryByKey = new Map(projects.map((entry) => [entry.key, entry]));
     for (const summary of topLevelProjectSessions) {
-      const subtitle = summary.workspaceRoot
-        ? workbenchWorkspaceFolderName(summary.workspaceRoot)
+      const normalizedRoot = normalizeWorkbenchRootPath(summary.workspaceRoot);
+      const groupKey = summary.projectKey?.trim()
+        || (normalizedRoot ? localProjectKey(normalizedRoot) : null);
+      const subtitle = groupKey
+        ? resolveProjectDisplayName(projects, groupKey)
         : generalGroupLabel;
-      const subtitleKind: SessionSubtitleKind = summary.workspaceRoot ? 'project' : 'general';
+      const rawProjectPath = groupKey
+        ? (entryByKey.get(groupKey)?.path
+          ?? normalizedRoot
+          ?? (groupKey.startsWith('remote:')
+            ? (() => {
+                const firstColon = groupKey.indexOf(':', 'remote:'.length);
+                return firstColon >= 0 ? groupKey.slice(firstColon + 1) : null;
+              })()
+            : null))
+        : null;
+      const originalFolderName = rawProjectPath ? workbenchWorkspaceFolderName(rawProjectPath) : '';
+      const originalLocation = originalFolderName && originalFolderName !== subtitle
+        ? originalFolderName
+        : undefined;
+      const subtitleKind: SessionSubtitleKind = groupKey ? 'project' : 'general';
       if (
         normalizedQuery.length === 0
         || summary.title.toLocaleLowerCase(locale).includes(normalizedQuery)
         || subtitle.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || (originalFolderName && originalFolderName.toLocaleLowerCase(locale).includes(normalizedQuery))
         || (summary.workspaceRoot?.toLocaleLowerCase(locale).includes(normalizedQuery) ?? false)
       ) {
-        items.push({ lane: 'project', subtitleKind, summary, subtitle });
+        items.push({ lane: 'project', subtitleKind, summary, subtitle, ...(originalLocation ? { originalLocation } : {}) });
       }
     }
     for (const summary of topLevelTerminalSessions) {
@@ -1727,10 +1895,10 @@ export function AgentWorkspaceSidebar({
       );
     });
     return items;
-  }, [generalGroupLabel, locale, normalizedQuery, pinnedSessionIds, t, topLevelProjectSessions, topLevelTerminalSessions]);
+  }, [generalGroupLabel, locale, normalizedQuery, pinnedSessionIds, projects, t, topLevelProjectSessions, topLevelTerminalSessions]);
 
-  const pinnedProjectPathSet = useMemo(
-    () => new Set(projects.filter((entry) => entry.pinned).map((entry) => entry.path)),
+  const pinnedProjectKeySet = useMemo(
+    () => new Set(projects.filter((entry) => entry.pinned).map((entry) => entry.key)),
     [projects],
   );
   const pinnedProjects = useMemo(
@@ -1814,11 +1982,99 @@ export function AgentWorkspaceSidebar({
     setGeneralRenameOpen(false);
   };
 
-  const handleNewProjectSession = (path: string): void => {
+  const handleOpenProjectRename = (group: ProjectGroupItem, endpoint: string): void => {
+    setRenameProjectTarget({
+      key: group.key,
+      name: group.name,
+      originalName: group.originalName,
+      path: group.path,
+      endpoint,
+    });
+    setProjectRenameValue(group.hasCustomName ? group.name : '');
+  };
+
+  const handleSaveProjectRename = (): void => {
+    if (renameProjectTarget) {
+      renameProjectByKey(renameProjectTarget.key, projectRenameValue);
+    }
+    setRenameProjectTarget(null);
+  };
+
+  const handleNewProjectSession = (projectKey: string): void => {
     setExplicitGeneralDraft(false);
-    setProjectCollapsed(path, false);
-    useAgentWorkspaceStore.getState().enterForProject(path);
+    setProjectCollapsedByKey(projectKey, false);
+    useAgentWorkspaceStore.getState().enterForProjectEntry(projectKey);
     projectBridge?.newSession();
+  };
+
+  const handleConfirmRemoteProject = (input: RemoteProjectInput): void => {
+    if (remoteProjectDialog?.mode === 'rebind' && remoteProjectDialog.rebindKey) {
+      const nextKey = rebindProject(remoteProjectDialog.rebindKey, input);
+      if (nextKey) {
+        showSuccess(t('agentWorkspace.remoteProject.rebound', {
+          name: `${workbenchWorkspaceFolderName(input.path)} · ${input.alias ?? input.host}`,
+        }));
+      }
+      setRemoteProjectDialog(null);
+      return;
+    }
+    const key = addRemoteProject(input);
+    if (key) {
+      setProjectCollapsedByKey(key, false);
+      useAgentWorkspaceStore.getState().enterForProjectEntry(key);
+      projectBridge?.newSession();
+      showSuccess(t('agentWorkspace.remoteProject.addedToProjects', {
+        name: `${workbenchWorkspaceFolderName(input.path)} · ${input.alias ?? input.host}`,
+      }));
+    }
+    setRemoteProjectDialog(null);
+  };
+
+  const handleAddTerminalDirToProjects = (terminalId: string): void => {
+    const terminal = terminals.find((item) => item.sessionId === terminalId);
+    if (!terminal) return;
+    const isLocal = terminal.host === 'local' && terminal.port === 0;
+    const cwd = normalizeWorkbenchRootPath(terminal.currentDirectory);
+    if (isLocal) {
+      if (cwd) {
+        addProject(cwd);
+        setProjectCollapsed(cwd, false);
+        useAgentWorkspaceStore.getState().enterForProject(cwd);
+        projectBridge?.newSession();
+        showSuccess(t('agentWorkspace.remoteProject.addedToProjects', {
+          name: workbenchWorkspaceFolderName(cwd),
+        }));
+      } else {
+        void handleAddProject();
+      }
+      return;
+    }
+    if (terminal.profileId && cwd) {
+      const profile = profiles.find((item) => item.id === terminal.profileId);
+      const alias = profile?.name?.trim();
+      const key = addRemoteProject({
+        profileId: terminal.profileId,
+        path: cwd,
+        host: terminal.host,
+        port: terminal.port,
+        username: terminal.username,
+        ...(alias ? { alias } : {}),
+      });
+      if (key) {
+        setProjectCollapsedByKey(key, false);
+        useAgentWorkspaceStore.getState().enterForProjectEntry(key);
+        projectBridge?.newSession();
+        showSuccess(t('agentWorkspace.remoteProject.addedToProjects', {
+          name: `${workbenchWorkspaceFolderName(cwd)} · ${alias || terminal.host}`,
+        }));
+      }
+      return;
+    }
+    setRemoteProjectDialog({
+      mode: 'add',
+      initialProfileId: terminal.profileId ?? null,
+      initialPath: cwd ?? '/',
+    });
   };
 
   const handleOpenProjectSession = (summary: AiSessionSummary): void => {
@@ -1986,7 +2242,7 @@ export function AgentWorkspaceSidebar({
 
   const canDragProjects = normalizedQuery.length === 0 && statusFilter === 'all' && projectGroups.projects.length > 1;
   const projectSortableIds = useMemo(
-    () => projectGroups.projects.map((group) => group.path),
+    () => projectGroups.projects.map((group) => group.key),
     [projectGroups.projects],
   );
   const canDragTerminals = normalizedQuery.length === 0 && statusFilter === 'all' && terminalGroups.length > 1;
@@ -1998,16 +2254,16 @@ export function AgentWorkspaceSidebar({
   const handleProjectDragEnd = (event: DragEndEvent): void => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const oldIndex = projectGroups.projects.findIndex((group) => group.path === active.id);
-    const newIndex = projectGroups.projects.findIndex((group) => group.path === over.id);
+    const oldIndex = projectGroups.projects.findIndex((group) => group.key === active.id);
+    const newIndex = projectGroups.projects.findIndex((group) => group.key === over.id);
     if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
     const activeGroup = projectGroups.projects[oldIndex];
     const overGroup = projectGroups.projects[newIndex];
     const moved = arrayMove(projectGroups.projects, oldIndex, newIndex);
     const pinOverrides = activeGroup.pinned !== overGroup.pinned
-      ? { [activeGroup.path]: overGroup.pinned }
+      ? { [activeGroup.key]: overGroup.pinned }
       : undefined;
-    reorderProjects(moved.map((group) => group.path), pinOverrides);
+    reorderProjects(moved.map((group) => group.key), pinOverrides);
   };
 
   const handleTerminalDragEnd = (event: DragEndEvent): void => {
@@ -2068,6 +2324,7 @@ export function AgentWorkspaceSidebar({
     locationKind: SessionSubtitleKind,
     locationLabel: string,
     terminalId: string | null = null,
+    originalLocation?: string,
   ): React.ReactNode => {
     const sessions = pinnedSessionIdSet.size > 0
       ? rawSessions.filter((summary) => !pinnedSessionIdSet.has(summary.id))
@@ -2099,6 +2356,9 @@ export function AgentWorkspaceSidebar({
           const normalizedWorkspaceRoot = lane === 'project'
             ? normalizeWorkbenchRootPath(summary.workspaceRoot)
             : null;
+          const summaryProjectKey = lane === 'project'
+            ? (summary.projectKey?.trim() || (normalizedWorkspaceRoot ? localProjectKey(normalizedWorkspaceRoot) : null))
+            : null;
           return (
             <SidebarSessionRow
               key={`${lane}:${summary.id}`}
@@ -2108,6 +2368,7 @@ export function AgentWorkspaceSidebar({
                 title: summary.title,
                 locationKind,
                 location: locationLabel,
+                ...(originalLocation ? { originalLocation } : {}),
                 updatedAt: summary.updatedAt,
               }}
               onClosePreview={closeNodePreview}
@@ -2119,7 +2380,7 @@ export function AgentWorkspaceSidebar({
               )}
               locale={locale}
               pinned={pinnedSessionIdSet.has(summary.id)}
-              projectPinned={normalizedWorkspaceRoot ? pinnedProjectPathSet.has(normalizedWorkspaceRoot) : false}
+              projectPinned={summaryProjectKey ? pinnedProjectKeySet.has(summaryProjectKey) : false}
               onOpen={() => (
                 lane === 'project'
                   ? handleOpenProjectSession(summary)
@@ -2131,7 +2392,7 @@ export function AgentWorkspaceSidebar({
                 setSubmittedTitle(null);
               }}
               onTogglePin={() => togglePinSession(summary.id)}
-              onTogglePinProject={normalizedWorkspaceRoot ? () => togglePinProject(normalizedWorkspaceRoot) : undefined}
+              onTogglePinProject={summaryProjectKey ? () => togglePinProjectByKey(summaryProjectKey) : undefined}
               onCopyTitle={() => handleCopyText(summary.title, t('agentWorkspace.sidebar.copyTitleDone'))}
               onCopySessionId={() => handleCopyText(summary.id, t('agentWorkspace.sidebar.copySessionIdDone'))}
               onArchive={() => setArchiveTarget({ lane, summary })}
@@ -2253,22 +2514,6 @@ export function AgentWorkspaceSidebar({
         </InputGroup>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          <Tooltip>
-            <TooltipTrigger
-              render={(
-                <AiHeaderIconButton
-                  type="button"
-                  data-slot="agent-workspace-new-general-session"
-                  aria-label={t('agentWorkspace.sidebar.newGeneralSession')}
-                  onClick={handleNewGeneralSession}
-                />
-              )}
-            >
-              <SquarePenIcon data-icon="inline-start" />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{t('agentWorkspace.sidebar.newGeneralSession')}</TooltipContent>
-          </Tooltip>
-
           <DropdownMenu open={filterMenuOpen} onOpenChange={setFilterMenuOpen}>
             <Tooltip disabled={filterMenuOpen}>
               <TooltipTrigger
@@ -2436,13 +2681,16 @@ export function AgentWorkspaceSidebar({
                   && recentFlatSessions.length > INITIAL_RECENT_SESSION_LIMIT;
                 return (
                   <>
-                    {shownRecent.map(({ lane, subtitleKind, summary, subtitle }) => {
+                    {shownRecent.map(({ lane, subtitleKind, summary, subtitle, originalLocation }) => {
                       const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
                       const matchedTerminal = lane === 'terminal'
                         ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding))
                         : undefined;
                       const normalizedWorkspaceRoot = lane === 'project'
                         ? normalizeWorkbenchRootPath(summary.workspaceRoot)
+                        : null;
+                      const summaryProjectKey = lane === 'project'
+                        ? (summary.projectKey?.trim() || (normalizedWorkspaceRoot ? localProjectKey(normalizedWorkspaceRoot) : null))
                         : null;
                       return (
                         <SidebarSessionRow
@@ -2455,13 +2703,14 @@ export function AgentWorkspaceSidebar({
                             title: summary.title,
                             locationKind: subtitleKind,
                             location: subtitle,
+                            ...(originalLocation ? { originalLocation } : {}),
                             updatedAt: summary.updatedAt,
                           }}
                           onClosePreview={closeNodePreview}
                           leadingIcon="pin"
                           indented={false}
                           pinned={pinnedSessionIdSet.has(summary.id)}
-                          projectPinned={normalizedWorkspaceRoot ? pinnedProjectPathSet.has(normalizedWorkspaceRoot) : false}
+                          projectPinned={summaryProjectKey ? pinnedProjectKeySet.has(summaryProjectKey) : false}
                           selected={lane === 'project'
                             ? summary.id === activeProjectSessionId
                             : summary.id === activeTerminalSessionId}
@@ -2482,7 +2731,7 @@ export function AgentWorkspaceSidebar({
                             setSubmittedTitle(null);
                           }}
                           onTogglePin={() => togglePinSession(summary.id)}
-                          onTogglePinProject={normalizedWorkspaceRoot ? () => togglePinProject(normalizedWorkspaceRoot) : undefined}
+                          onTogglePinProject={summaryProjectKey ? () => togglePinProjectByKey(summaryProjectKey) : undefined}
                           onCopyTitle={() => handleCopyText(summary.title, t('agentWorkspace.sidebar.copyTitleDone'))}
                           onCopySessionId={() => handleCopyText(summary.id, t('agentWorkspace.sidebar.copySessionIdDone'))}
                           onArchive={() => setArchiveTarget({ lane, summary })}
@@ -2580,13 +2829,16 @@ export function AgentWorkspaceSidebar({
 
                       {pinnedSessions.length > 0 && (
                         <div className="flex min-w-0 flex-col gap-0.5" data-slot="agent-workspace-pinned-sessions">
-                          {pinnedSessions.map(({ lane, subtitleKind, summary, subtitle }) => {
+                          {pinnedSessions.map(({ lane, subtitleKind, summary, subtitle, originalLocation }) => {
                             const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
                             const matchedTerminal = lane === 'terminal'
                               ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding))
                               : undefined;
                             const normalizedWorkspaceRoot = lane === 'project'
                               ? normalizeWorkbenchRootPath(summary.workspaceRoot)
+                              : null;
+                            const summaryProjectKey = lane === 'project'
+                              ? (summary.projectKey?.trim() || (normalizedWorkspaceRoot ? localProjectKey(normalizedWorkspaceRoot) : null))
                               : null;
                             return (
                               <SidebarSessionRow
@@ -2597,13 +2849,14 @@ export function AgentWorkspaceSidebar({
                                   title: summary.title,
                                   locationKind: subtitleKind,
                                   location: subtitle,
+                                  ...(originalLocation ? { originalLocation } : {}),
                                   updatedAt: summary.updatedAt,
                                 }}
                                 onClosePreview={closeNodePreview}
                                 leadingIcon="chat"
                                 indented={false}
                                 pinned
-                                projectPinned={normalizedWorkspaceRoot ? pinnedProjectPathSet.has(normalizedWorkspaceRoot) : false}
+                                projectPinned={summaryProjectKey ? pinnedProjectKeySet.has(summaryProjectKey) : false}
                                 selected={lane === 'project'
                                   ? summary.id === activeProjectSessionId
                                   : summary.id === activeTerminalSessionId}
@@ -2624,7 +2877,7 @@ export function AgentWorkspaceSidebar({
                                   setSubmittedTitle(null);
                                 }}
                                 onTogglePin={() => togglePinSession(summary.id)}
-                                onTogglePinProject={normalizedWorkspaceRoot ? () => togglePinProject(normalizedWorkspaceRoot) : undefined}
+                                onTogglePinProject={summaryProjectKey ? () => togglePinProjectByKey(summaryProjectKey) : undefined}
                                 onCopyTitle={() => handleCopyText(summary.title, t('agentWorkspace.sidebar.copyTitleDone'))}
                                 onCopySessionId={() => handleCopyText(summary.id, t('agentWorkspace.sidebar.copySessionIdDone'))}
                                 onArchive={() => setArchiveTarget({ lane, summary })}
@@ -2641,8 +2894,11 @@ export function AgentWorkspaceSidebar({
                           activeProjectSessionId,
                           group.collapsed,
                         );
+                        const copyTarget = group.locationKind === 'remote' && group.remoteLocation
+                          ? `${group.remoteLocation.username}@${group.remoteLocation.host}:${group.remoteLocation.port}:${group.path}`
+                          : group.path;
                         return (
-                          <div key={group.path} className="flex min-w-0 flex-col">
+                          <div key={group.key} className="flex min-w-0 flex-col">
                             <SortableProjectGroup
                               group={group}
                               draggable={canDragProjects}
@@ -2650,24 +2906,46 @@ export function AgentWorkspaceSidebar({
                               showPinIndicator={false}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
-                                if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
+                                if (!group.collapsed) resetGroupLimit(`project:${group.key}`);
                                 if (isFilteringGroups) {
-                                  toggleFilteredGroupCollapse(`project:${group.path}`);
+                                  toggleFilteredGroupCollapse(`project:${group.key}`);
                                 } else {
-                                  toggleCollapseProject(group.path);
+                                  toggleCollapseProjectByKey(group.key);
                                 }
                               }}
-                              onTogglePin={() => togglePinProject(group.path)}
-                              onRemove={() => setRemoveProjectTarget({ path: group.path, name: group.name })}
-                              onNewSession={() => handleNewProjectSession(group.path)}
-                              onCopyPath={() => handleCopyText(group.path, t('agentWorkspace.sidebar.copyPathDone'))}
-                              onRevealPath={canRevealProjectLocally ? () => {
+                              onTogglePin={() => togglePinProjectByKey(group.key)}
+                              onRename={() => handleOpenProjectRename(group, copyTarget)}
+                              onRemove={() => setRemoveProjectTarget({
+                                key: group.key,
+                                name: group.name,
+                                path: copyTarget,
+                                hasCustomName: group.hasCustomName,
+                              })}
+                              onNewSession={() => handleNewProjectSession(group.key)}
+                              onCopyPath={() => handleCopyText(copyTarget, t('agentWorkspace.sidebar.copyPathDone'))}
+                              onRevealPath={group.locationKind === 'local' && canRevealProjectLocally ? () => {
                                 void invokeRevealPath(group.path).catch((reason: unknown) => {
                                   showError(reason instanceof Error ? reason.message : String(reason));
                                 });
                               } : undefined}
+                              onRebind={group.locationKind === 'remote' && group.remoteLocation ? () => {
+                                setRemoteProjectDialog({
+                                  mode: 'rebind',
+                                  rebindKey: group.key,
+                                  initialProfileId: group.remoteLocation?.profileId ?? null,
+                                  initialPath: group.path,
+                                });
+                              } : undefined}
                             >
-                              {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project', 'project', group.name)}
+                              {!group.collapsed && renderGroupSessions(
+                                `project:${group.key}`,
+                                group.sessions,
+                                'project',
+                                'project',
+                                group.name,
+                                null,
+                                group.hasCustomName ? group.originalName : undefined,
+                              )}
                             </SortableProjectGroup>
                           </div>
                         );
@@ -2688,23 +2966,51 @@ export function AgentWorkspaceSidebar({
                         <span className="agent-workspace-sidebar-text-trim truncate text-[11px] font-medium text-muted-foreground">
                           {t('agentWorkspace.sidebar.projectsTitle')}
                         </span>
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={(
-                              <button
-                                type="button"
-                                data-slot="agent-workspace-add-project"
+                        <DropdownMenu open={addProjectMenuOpen} onOpenChange={setAddProjectMenuOpen}>
+                          <Tooltip disabled={addProjectMenuOpen}>
+                            <TooltipTrigger
+                              render={(
+                                <DropdownMenuTrigger
+                                  render={(
+                                    <button
+                                      type="button"
+                                      data-slot="agent-workspace-add-project"
+                                      disabled={pickingFolder}
+                                      aria-label={t('agentWorkspace.sidebar.addProject')}
+                                      className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                                    />
+                                  )}
+                                />
+                              )}
+                            >
+                              <FolderPlusIcon className="size-3.5" />
+                            </TooltipTrigger>
+                            <TooltipContent>{t('agentWorkspace.sidebar.addProject')}</TooltipContent>
+                          </Tooltip>
+                          <DropdownMenuContent align="end" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                size="sm"
                                 disabled={!folderPickerAvailable || pickingFolder}
-                                aria-label={t('agentWorkspace.sidebar.addProject')}
-                                onClick={() => void handleAddProject()}
-                                className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                              />
-                            )}
-                          >
-                            <FolderPlusIcon className="size-3.5" />
-                          </TooltipTrigger>
-                          <TooltipContent>{t('agentWorkspace.sidebar.addProject')}</TooltipContent>
-                        </Tooltip>
+                                onClick={() => {
+                                  setAddProjectMenuOpen(false);
+                                  void handleAddProject();
+                                }}
+                              >
+                                {t('agentWorkspace.sidebar.addLocalProject')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                size="sm"
+                                onClick={() => {
+                                  setAddProjectMenuOpen(false);
+                                  setRemoteProjectDialog({ mode: 'add' });
+                                }}
+                              >
+                                {t('agentWorkspace.sidebar.addRemoteProject')}
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
 
                       {!projectGroups.general.visible && unpinnedProjects.length === 0 && pinnedProjects.length === 0 && (
@@ -2874,39 +3180,64 @@ export function AgentWorkspaceSidebar({
                         );
                       })()}
 
-                      {/* Unpinned Local Projects */}
+                      {/* Unpinned Projects (Local + Remote) */}
                       {unpinnedProjects.map((group) => {
                         const hasHiddenActive = hasHiddenActiveInGroup(
                           group.sessions,
                           activeProjectSessionId,
                           group.collapsed,
                         );
+                        const copyTarget = group.locationKind === 'remote' && group.remoteLocation
+                          ? `${group.remoteLocation.username}@${group.remoteLocation.host}:${group.remoteLocation.port}:${group.path}`
+                          : group.path;
                         return (
-                          <div key={group.path} className="flex min-w-0 flex-col">
+                          <div key={group.key} className="flex min-w-0 flex-col">
                             <SortableProjectGroup
                               group={group}
                               draggable={canDragProjects}
                               hasHiddenActiveSession={hasHiddenActive}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
-                                if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
+                                if (!group.collapsed) resetGroupLimit(`project:${group.key}`);
                                 if (isFilteringGroups) {
-                                  toggleFilteredGroupCollapse(`project:${group.path}`);
+                                  toggleFilteredGroupCollapse(`project:${group.key}`);
                                 } else {
-                                  toggleCollapseProject(group.path);
+                                  toggleCollapseProjectByKey(group.key);
                                 }
                               }}
-                              onTogglePin={() => togglePinProject(group.path)}
-                              onRemove={() => setRemoveProjectTarget({ path: group.path, name: group.name })}
-                              onNewSession={() => handleNewProjectSession(group.path)}
-                              onCopyPath={() => handleCopyText(group.path, t('agentWorkspace.sidebar.copyPathDone'))}
-                              onRevealPath={canRevealProjectLocally ? () => {
+                              onTogglePin={() => togglePinProjectByKey(group.key)}
+                              onRename={() => handleOpenProjectRename(group, copyTarget)}
+                              onRemove={() => setRemoveProjectTarget({
+                                key: group.key,
+                                name: group.name,
+                                path: copyTarget,
+                                hasCustomName: group.hasCustomName,
+                              })}
+                              onNewSession={() => handleNewProjectSession(group.key)}
+                              onCopyPath={() => handleCopyText(copyTarget, t('agentWorkspace.sidebar.copyPathDone'))}
+                              onRevealPath={group.locationKind === 'local' && canRevealProjectLocally ? () => {
                                 void invokeRevealPath(group.path).catch((reason: unknown) => {
                                   showError(reason instanceof Error ? reason.message : String(reason));
                                 });
                               } : undefined}
+                              onRebind={group.locationKind === 'remote' && group.remoteLocation ? () => {
+                                setRemoteProjectDialog({
+                                  mode: 'rebind',
+                                  rebindKey: group.key,
+                                  initialProfileId: group.remoteLocation?.profileId ?? null,
+                                  initialPath: group.path,
+                                });
+                              } : undefined}
                             >
-                              {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project', 'project', group.name)}
+                              {!group.collapsed && renderGroupSessions(
+                                `project:${group.key}`,
+                                group.sessions,
+                                'project',
+                                'project',
+                                group.name,
+                                null,
+                                group.hasCustomName ? group.originalName : undefined,
+                              )}
                             </SortableProjectGroup>
                           </div>
                         );
@@ -3019,6 +3350,7 @@ export function AgentWorkspaceSidebar({
                               }}
                               onNewSession={terminalId ? () => handleNewTerminalSession(terminalId) : undefined}
                               onOpenInPane={terminalId ? () => handleOpenTerminalInPane(terminalId) : undefined}
+                              onAddToProjects={terminalId ? () => handleAddTerminalDirToProjects(terminalId) : undefined}
                               onRecover={!terminalId && scopeKey ? () => handleRecoverOfflineTerminal(group.key, scopeKey) : undefined}
                               onCopyEndpoint={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
                               onHideOffline={!terminalId && scopeKey ? () => handleHideOfflineTerminal(scopeKey, group.label) : undefined}
@@ -3063,7 +3395,12 @@ export function AgentWorkspaceSidebar({
                             ? <SquareTerminalIcon className="size-3.5 shrink-0" />
                             : <FolderIcon className="size-3.5 shrink-0" />}
                         </span>
-                        <span className="min-w-0 wrap-anywhere">{payload.location}</span>
+                        <span className="min-w-0 wrap-anywhere">
+                          {payload.location}
+                          {payload.originalLocation && (
+                            <span className="text-muted-foreground/75">{` (${payload.originalLocation})`}</span>
+                          )}
+                        </span>
                       </div>
                       {payload.updatedAt && (
                         <div className="flex min-w-0 items-center gap-1">
@@ -3091,15 +3428,33 @@ export function AgentWorkspaceSidebar({
         open={removeProjectTarget !== null}
         onOpenChange={(open) => { if (!open) setRemoveProjectTarget(null); }}
         title={t('agentWorkspace.sidebar.removeProjectConfirmTitle')}
-        description={t('agentWorkspace.sidebar.removeProjectConfirmDescription', { name: lastRemoveProjectTarget?.name ?? '' })}
+        description={lastRemoveProjectTarget?.hasCustomName
+          ? t('agentWorkspace.sidebar.removeProjectConfirmDescriptionWithPath', {
+              name: lastRemoveProjectTarget.name,
+              path: lastRemoveProjectTarget.path,
+            })
+          : t('agentWorkspace.sidebar.removeProjectConfirmDescription', {
+              name: lastRemoveProjectTarget?.name ?? '',
+            })}
         confirmLabel={t('agentWorkspace.sidebar.removeProject')}
         media={<FolderIcon />}
         onConfirm={() => {
           if (removeProjectTarget) {
-            removeProject(removeProjectTarget.path);
+            removeProjectByKey(removeProjectTarget.key);
           }
           setRemoveProjectTarget(null);
         }}
+      />
+
+      <RemoteProjectDialog
+        open={remoteProjectDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setRemoteProjectDialog(null);
+        }}
+        mode={remoteProjectDialog?.mode ?? 'add'}
+        initialProfileId={remoteProjectDialog?.initialProfileId ?? null}
+        initialPath={remoteProjectDialog?.initialPath ?? null}
+        onConfirm={handleConfirmRemoteProject}
       />
 
       <ConfirmationDialog
@@ -3255,6 +3610,57 @@ export function AgentWorkspaceSidebar({
               {t('common.cancel')}
             </AlertDialogCancel>
             <AlertDialogAction size="sm" onClick={handleSaveGeneralRename}>
+              {t('common.save')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={renameProjectTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenameProjectTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('agentWorkspace.sidebar.renameProjectTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('agentWorkspace.sidebar.renameProjectDescription', {
+                folder: lastRenameProjectTarget?.originalName ?? '',
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor={projectRenameInputId}>
+                {t('agentWorkspace.sidebar.renameProjectLabel')}
+              </FieldLabel>
+              <Input
+                id={projectRenameInputId}
+                value={projectRenameValue}
+                placeholder={lastRenameProjectTarget?.originalName ?? ''}
+                maxLength={60}
+                autoFocus
+                onChange={(event) => setProjectRenameValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    handleSaveProjectRename();
+                  }
+                }}
+              />
+              <FieldDescription className="wrap-anywhere font-mono text-[11px]">
+                {`${t('agentWorkspace.sidebar.renameProjectOriginalPath')}: ${lastRenameProjectTarget?.endpoint ?? ''}`}
+              </FieldDescription>
+            </Field>
+          </FieldGroup>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction size="sm" onClick={handleSaveProjectRename}>
               {t('common.save')}
             </AlertDialogAction>
           </AlertDialogFooter>

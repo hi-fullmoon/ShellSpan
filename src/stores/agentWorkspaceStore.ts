@@ -321,6 +321,7 @@ export interface AgentWorkspaceState {
   split: number;
   enter: () => void;
   enterForProject: (root?: string | null, sessionId?: string | null) => void;
+  enterForProjectEntry: (projectKey: string, sessionId?: string | null) => void;
   enterForTerminal: (terminalSessionId?: string | null, sessionId?: string | null) => void;
   leave: () => void;
   setActiveLane: (lane: AgentWorkspaceSessionLane) => void;
@@ -513,6 +514,11 @@ export const useAgentWorkspaceStore = create<AgentWorkspaceState>()((set, get) =
     if (useAppStore.getState().activeSection !== 'terminal') {
       useAppStore.getState().setActiveSection('terminal');
     }
+  },
+
+  enterForProjectEntry: (projectKey, sessionId) => {
+    useWorkbenchWorkspaceStore.getState().setSelectedProject(projectKey);
+    get().enterForProject(undefined, sessionId);
   },
 
   enterForTerminal: (terminalSessionId, sessionId) => {

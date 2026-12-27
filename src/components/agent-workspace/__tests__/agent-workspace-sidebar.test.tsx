@@ -15,9 +15,9 @@ import { initI18n, t } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
-import { useTerminalStore } from '@/stores/terminalStore';
+import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import * as connectSessionModule from '@/hooks/useConnectSession';
-import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
+import { localProjectKey, useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 
 function makeBridge(overrides?: Partial<AiSidebarBridge>): AiSidebarBridge {
   return {
@@ -139,6 +139,7 @@ describe('AgentWorkspaceSidebar', () => {
     );
 
     await user.click(document.querySelector('[data-slot="agent-workspace-add-project"]')!);
+    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.addLocalProject') }));
     await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
     expect(screen.getByText('infra-ops')).toBeVisible();
     expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBe('/Users/dev/infra-ops');
@@ -935,7 +936,7 @@ describe('AgentWorkspaceSidebar', () => {
     expect(terminalBridge.openSession).toHaveBeenCalledWith(session);
   });
 
-  it('hides the ungrouped group when empty, reveals it on explicit new session, and supports custom renaming', async () => {
+  it('hides the ungrouped group when empty and supports custom renaming when populated', async () => {
     const user = userEvent.setup();
     const repoSession = makeSummary({
       id: 'agent-workspace-project-repo-only',
@@ -961,18 +962,6 @@ describe('AgentWorkspaceSidebar', () => {
     // Hidden when there are no ungrouped sessions.
     expect(document.querySelector('[data-slot="agent-workspace-general-group"]')).toBeNull();
     expect(screen.queryByText(t('agentWorkspace.sidebar.general'))).toBeNull();
-
-    // Clicking the header button starts an ungrouped draft and surfaces the group row.
-    await user.click(document.querySelector('[data-slot="agent-workspace-new-general-session"]')!);
-    expect(projectBridge.newSession).toHaveBeenCalledTimes(1);
-    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBeNull();
-    const generalGroup = document.querySelector('[data-slot="agent-workspace-general-group"]') as HTMLElement;
-    expect(generalGroup).not.toBeNull();
-    expect(within(generalGroup).getByText(t('agentWorkspace.sidebar.general'))).toBeVisible();
-
-    // Switching back to a project session hides the empty ungrouped draft again.
-    await user.click(screen.getByText('Repo work').closest('button')!);
-    expect(document.querySelector('[data-slot="agent-workspace-general-group"]')).toBeNull();
 
     // When an ungrouped session exists, the group is shown and can be renamed via its actions menu.
     rerender(
@@ -1386,7 +1375,7 @@ describe('AgentWorkspaceSidebar', () => {
     const searchGroup = header.querySelector('.agent-workspace-sidebar-search') as HTMLElement;
     expect(searchGroup).not.toBeNull();
     expect(searchGroup).toHaveClass('h-7', 'min-w-0', 'flex-1');
-    expect(header.querySelector('[data-slot="agent-workspace-new-general-session"]')).toHaveClass('size-7', 'text-muted-foreground', 'hover:text-foreground');
+    expect(header.querySelector('[data-slot="agent-workspace-new-general-session"]')).toBeNull();
     expect(header.querySelector('[data-slot="agent-workspace-sidebar-filter"]')).toHaveClass('size-7', 'text-muted-foreground', 'hover:text-foreground');
     expect(header.querySelector('[data-slot="agent-workspace-add-project"]')).toBeNull();
 
@@ -1454,6 +1443,7 @@ describe('AgentWorkspaceSidebar', () => {
     const addProjectBtn = projectsSection.querySelector('[data-slot="agent-workspace-add-project"]') as HTMLButtonElement;
     expect(addProjectBtn).not.toBeNull();
     await user.click(addProjectBtn);
+    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.addLocalProject') }));
     await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
     expect(screen.getByText('clean-repo')).toBeVisible();
   });
@@ -1568,8 +1558,16 @@ describe('AgentWorkspaceSidebar', () => {
   it('renders text-only grouped overflow menus with extended actions and pinned section support', async () => {
     const user = userEvent.setup();
     useWorkbenchWorkspaceStore.setState({
-      projects: [{ path: '/Users/dev/infra-ops', pinned: false, collapsed: false, addedAt: 100 }],
+      projects: [{
+        key: 'local:/Users/dev/infra-ops',
+        location: { kind: 'local', path: '/Users/dev/infra-ops' },
+        path: '/Users/dev/infra-ops',
+        pinned: false,
+        collapsed: false,
+        addedAt: 100,
+      }],
       selectedRoot: '/Users/dev/infra-ops',
+      selectedProjectKey: 'local:/Users/dev/infra-ops',
     });
     const session = makeSummary({
       id: 'agent-workspace-project-menu-check',
@@ -2311,10 +2309,6 @@ describe('AgentWorkspaceSidebar', () => {
         t('agentWorkspace.sidebar.clearSearch'),
       ],
       [
-        screen.getByRole('button', { name: t('agentWorkspace.sidebar.newGeneralSession') }),
-        t('agentWorkspace.sidebar.newGeneralSession'),
-      ],
-      [
         screen.getByRole('button', { name: t('agentWorkspace.sidebar.viewOptions') }),
         t('agentWorkspace.sidebar.viewOptions'),
       ],
@@ -2332,5 +2326,313 @@ describe('AgentWorkspaceSidebar', () => {
         expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
       });
     }
+  });
+
+  it('renders same-path remote projects separately and flags missing SSH profiles with rebind action', async () => {
+    const user = userEvent.setup();
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-live',
+          name: 'edge-01',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: 'prof-live',
+      path: '/srv/api-gateway',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      alias: 'edge-01',
+    });
+    useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: 'prof-deleted',
+      path: '/srv/api-gateway',
+      host: '10.0.12.8',
+      port: 22,
+      username: 'ops',
+      alias: 'legacy-01',
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar projectBridge={makeBridge()} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const groups = document.querySelectorAll('[data-slot="agent-workspace-project-group"][data-project-kind="remote"]');
+    expect(groups).toHaveLength(2);
+    expect(screen.getByText('edge-01')).toBeVisible();
+    expect(screen.getByText(t('agentWorkspace.sidebar.profileMissing'))).toBeVisible();
+
+    const missingGroup = document.querySelector('[data-project-key="remote:prof-deleted:/srv/api-gateway"]') as HTMLElement;
+    expect(missingGroup).not.toBeNull();
+    const actionsBtn = within(missingGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.projectActions', { name: 'api-gateway' }),
+    });
+    await user.click(actionsBtn);
+    expect(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.rebindProject') })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: t('agentWorkspace.sidebar.revealProject') })).toBeNull();
+  });
+
+  it('adds a connected remote terminal currentDirectory to Projects from its actions menu', async () => {
+    const user = userEvent.setup();
+    const projectBridge = makeBridge();
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-175',
+          name: 'prod-175',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    useTerminalStore.setState({
+      sessions: [
+        {
+          sessionId: 'term-ssh-1',
+          profileId: 'prof-175',
+          title: 'prod-175',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          status: 'connected',
+          currentDirectory: '/srv/bijie-report',
+          workspace: 'agentWorkspace',
+          activePaneId: 'pane-1',
+          panes: [],
+        } as unknown as TerminalSession,
+      ],
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar projectBridge={projectBridge} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const terminalGroup = document.querySelector('[data-slot="agent-workspace-terminal-group"]') as HTMLElement;
+    expect(terminalGroup).not.toBeNull();
+    await user.click(within(terminalGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.terminalActions', { name: 'prod-175' }),
+    }));
+    await user.click(await screen.findByRole('menuitem', {
+      name: t('agentWorkspace.sidebar.pinCurrentDirToProjects'),
+    }));
+
+    expect(useWorkbenchWorkspaceStore.getState().projects.some(
+      (entry) => entry.key === 'remote:prof-175:/srv/bijie-report',
+    )).toBe(true);
+    expect(useWorkbenchWorkspaceStore.getState().selectedProjectKey).toBe('remote:prof-175:/srv/bijie-report');
+    expect(projectBridge.newSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('pins the owning remote project by key without creating a ghost local entry', async () => {
+    const user = userEvent.setup();
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-175',
+          name: 'prod-175',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: 'prof-175',
+      path: '/srv/api-gateway',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      alias: 'prod-175',
+    });
+    const remoteSession = makeSummary({
+      id: 'agent-workspace-project-remote-pin-test',
+      title: 'Check gateway timeout',
+      workspaceRoot: '/srv/api-gateway',
+      projectKey: 'remote:prof-175:/srv/api-gateway',
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge({ sessions: [remoteSession] })}
+          terminalBridge={makeBridge()}
+        />
+      </TooltipProvider>,
+    );
+
+    const sessionRow = document.querySelector('[data-slot="agent-workspace-sidebar-session-row"]') as HTMLElement;
+    expect(sessionRow).not.toBeNull();
+    fireEvent.click(within(sessionRow).getByRole('button', {
+      name: t('ai.workspace.sessions.actions', { title: 'Check gateway timeout' }),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.pinProject') }));
+
+    const { projects } = useWorkbenchWorkspaceStore.getState();
+    expect(projects).toHaveLength(1);
+    expect(projects[0]?.key).toBe('remote:prof-175:/srv/api-gateway');
+    expect(projects[0]?.pinned).toBe(true);
+  });
+
+  it('does not leave an empty General draft visible when switching to a remote project', async () => {
+    const user = userEvent.setup();
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-175',
+          name: 'prod-175',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    const remoteKey = useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: 'prof-175',
+      path: '/srv/api-gateway',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      alias: 'prod-175',
+    })!;
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar projectBridge={makeBridge()} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const remoteGroup = document.querySelector(`[data-project-key="${remoteKey}"]`) as HTMLElement;
+    await user.click(within(remoteGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.newProjectSession', { name: 'api-gateway' }),
+    }));
+    expect(document.querySelector('[data-slot="agent-workspace-general-group"]')).toBeNull();
+  });
+
+  it('renames a project display name, preserves original folder info, supports search and restore', async () => {
+    const user = userEvent.setup();
+    const projectPath = '/Users/dev/bijie-report';
+    const projectKey = localProjectKey(projectPath);
+    useWorkbenchWorkspaceStore.getState().addProject(projectPath);
+    const bridge = makeBridge({
+      sessions: [
+        makeSummary({
+          id: 'proj-rename-1',
+          title: 'Analyze report query',
+          workspaceRoot: projectPath,
+          projectKey,
+        }),
+      ],
+    });
+
+    render(
+      <TooltipProvider delay={0}>
+        <AgentWorkspaceSidebar projectBridge={bridge} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const group = document.querySelector(`[data-project-key="${projectKey}"]`) as HTMLElement;
+    expect(group).not.toBeNull();
+
+    await user.click(within(group).getByRole('button', {
+      name: t('agentWorkspace.sidebar.projectActions', { name: 'bijie-report' }),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.renameProject') }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(t('agentWorkspace.sidebar.renameProjectDescription', { folder: 'bijie-report' }))).toBeVisible();
+    expect(within(dialog).getByText(`${t('agentWorkspace.sidebar.renameProjectOriginalPath')}: ${projectPath}`)).toBeVisible();
+    const input = within(dialog).getByLabelText(t('agentWorkspace.sidebar.renameProjectLabel'));
+    const cancelButton = within(dialog).getByRole('button', { name: t('common.cancel') });
+    const saveButton = within(dialog).getByRole('button', { name: t('common.save') });
+    expect(cancelButton).toHaveClass('h-8', 'text-xs');
+    expect(saveButton).toHaveClass('h-8', 'text-xs');
+    await user.type(input, 'BI 报表');
+    await user.click(saveButton);
+
+    expect(useWorkbenchWorkspaceStore.getState().projects.find((item) => item.key === projectKey)?.displayName).toBe('BI 报表');
+    expect(within(group).getByText('BI 报表')).toBeVisible();
+
+    // Hovering the renamed project label reveals the original folder name and full path.
+    await user.hover(within(group).getByText('BI 报表'));
+    const tooltipText = await screen.findByText(
+      t('agentWorkspace.sidebar.projectOriginalFolderTooltip', { folder: 'bijie-report' }),
+    );
+    const tooltip = tooltipText.closest('[data-slot="tooltip-content"]') as HTMLElement;
+    expect(tooltip).not.toBeNull();
+    expect(within(tooltip).getByText(projectPath)).toBeVisible();
+    await user.unhover(within(group).getByText('BI 报表'));
+
+    // Hovering a session under the renamed project shows both the alias and original folder name.
+    await user.hover(within(group).getByText('Analyze report query'));
+    await waitFor(() => {
+      const preview = document.querySelector('[data-slot="agent-workspace-node-preview"]') as HTMLElement | null;
+      expect(preview).not.toBeNull();
+      expect(preview?.textContent).toContain('BI 报表 (bijie-report)');
+    });
+    await user.unhover(within(group).getByText('Analyze report query'));
+
+    // Both the custom alias and the original folder name remain searchable.
+    const search = screen.getByRole('searchbox', { name: t('agentWorkspace.sidebar.searchPlaceholder') });
+    await user.type(search, 'bijie-report');
+    expect(screen.getByText('Analyze report query')).toBeVisible();
+    await user.clear(search);
+    await user.type(search, 'BI 报表');
+    expect(screen.getByText('Analyze report query')).toBeVisible();
+    await user.clear(search);
+
+    // Recent view uses the custom display name as subtitle.
+    await user.click(document.querySelector('[data-slot="agent-workspace-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('agentWorkspace.sidebar.viewMode.recent') }));
+    const recentList = document.querySelector('[data-slot="agent-workspace-sidebar-recent-list"]') as HTMLElement;
+    expect(within(recentList).getByText('BI 报表')).toBeVisible();
+
+    // Remove confirmation dialog includes the original path when renamed.
+    await user.click(document.querySelector('[data-slot="agent-workspace-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('agentWorkspace.sidebar.viewMode.grouped') }));
+    const refreshedGroup = document.querySelector(`[data-project-key="${projectKey}"]`) as HTMLElement;
+    await user.click(within(refreshedGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.projectActions', { name: 'BI 报表' }),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.removeProject') }));
+    const removeDialog = await screen.findByRole('alertdialog');
+    expect(within(removeDialog).getByText(t('agentWorkspace.sidebar.removeProjectConfirmDescriptionWithPath', {
+      name: 'BI 报表',
+      path: projectPath,
+    }))).toBeVisible();
+    await user.click(within(removeDialog).getByRole('button', { name: t('common.cancel') }));
+
+    // Clearing the input restores the default folder name.
+    await user.click(within(refreshedGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.projectActions', { name: 'BI 报表' }),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.renameProject') }));
+    const resetInput = await screen.findByLabelText(t('agentWorkspace.sidebar.renameProjectLabel'));
+    await user.clear(resetInput);
+    await user.click(screen.getByRole('button', { name: t('common.save') }));
+
+    expect(useWorkbenchWorkspaceStore.getState().projects.find((item) => item.key === projectKey)?.displayName).toBeUndefined();
+    expect(within(refreshedGroup).getByText('bijie-report')).toBeVisible();
   });
 });

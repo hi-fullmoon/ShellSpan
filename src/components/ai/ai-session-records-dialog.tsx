@@ -16,7 +16,7 @@ import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import type { AiSessionAdapter, AiSessionView } from '@/lib/ai/session-adapter';
 import type { LocaleKey } from '@/locales';
 import type { AgentSessionListItem } from '@/types/agent-session';
-import { workbenchWorkspaceFolderName } from '@/stores/workbenchWorkspaceStore';
+import { resolveProjectDisplayName, useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 import { AiConversation } from './workspace/ai-conversation';
 import { AiArtifactDetails } from './workspace/ai-artifact-details';
 import { AiSessionRecordsList } from './ai-session-records-list';
@@ -53,11 +53,12 @@ export function AiSessionRecordRow({ item, locale, t, disabled, onView, onDelete
   readonly onView: (item: AgentSessionListItem) => void;
   readonly onDelete: (item: AgentSessionListItem) => void;
 }) {
+  const projects = useWorkbenchWorkspaceStore((state) => state.projects);
   const title = recordTitle(item);
   const target = item.header.target;
   const scope = recordScope(item);
   const targetDetail = scope === 'workbench' && (target?.localRoot || target?.cwd)
-    ? workbenchWorkspaceFolderName((target.localRoot ?? target.cwd)!)
+    ? resolveProjectDisplayName(projects, (target.localRoot ?? target.cwd)!)
     : target?.label;
   return (
     <div data-slot="session-record-row" className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent">

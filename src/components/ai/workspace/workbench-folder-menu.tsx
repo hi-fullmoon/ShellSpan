@@ -24,8 +24,8 @@ import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
 import {
+  resolveProjectDisplayName,
   useWorkbenchWorkspaceStore,
-  workbenchWorkspaceFolderName,
 } from '@/stores/workbenchWorkspaceStore';
 
 export interface WorkbenchFolderMenuProps {
@@ -67,12 +67,13 @@ export function WorkbenchFolderMenu({
   const { error: showError } = useToast();
   const selectedRoot = useWorkbenchWorkspaceStore((state) => state.selectedRoot);
   const recentRoots = useWorkbenchWorkspaceStore((state) => state.recentRoots);
+  const projects = useWorkbenchWorkspaceStore((state) => state.projects);
   const setSelectedRoot = useWorkbenchWorkspaceStore((state) => state.setSelectedRoot);
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
 
   const effectiveRoot = hasActiveSession ? (frozenRoot ?? null) : selectedRoot;
-  const folderName = effectiveRoot ? workbenchWorkspaceFolderName(effectiveRoot) : null;
+  const folderName = effectiveRoot ? resolveProjectDisplayName(projects, effectiveRoot) : null;
   const folderPickerAvailable = Boolean(onPickFolder) || isTauriRuntime();
   const startNewOnSelect = hasActiveSession && !effectiveRoot;
 
@@ -221,7 +222,7 @@ export function WorkbenchFolderMenu({
                     <FolderIcon className="mt-px text-muted-foreground" aria-hidden="true" />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="max-w-full truncate font-medium">
-                        {workbenchWorkspaceFolderName(path)}
+                        {resolveProjectDisplayName(projects, path)}
                       </span>
                       <span className="max-w-full truncate text-[11px] leading-3.5 text-muted-foreground">
                         {path}
