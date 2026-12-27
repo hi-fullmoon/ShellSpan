@@ -4692,10 +4692,12 @@ mod tests {
         });
         let first = run(arguments.clone()).unwrap();
         assert_eq!(first.data["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            first.data["matches"][0]["path"],
-            json!(root.join("filesystem.rs"))
-        );
+        let expected_path = if cfg!(windows) {
+            crate::portable_local_path(&root.join("filesystem.rs"))
+        } else {
+            root.join("filesystem.rs").to_string_lossy().into_owned()
+        };
+        assert_eq!(first.data["matches"][0]["path"], json!(expected_path));
         assert_eq!(first.data["truncated"], true);
         arguments["cursor"] = first.data["nextCursor"].clone();
         let second = run(arguments.clone()).unwrap();

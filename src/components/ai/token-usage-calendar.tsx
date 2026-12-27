@@ -298,14 +298,14 @@ export const TokenUsageCalendar: React.FC<TokenUsageCalendarProps> = ({
               <span className="opacity-75">{formatWeekdayShort(hovered.cell.day, locale)}</span>
             </div>
             {hoveredPoint ? (
-              <div className="mt-1.5 w-full space-y-1">
+              <div className="mt-1.5 flex w-full flex-col gap-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="opacity-75">{t('settings.usage.tooltip.total')}</span>
                   <span className="font-semibold tabular-nums">
                     {formatExactCount(hoveredPoint.totalTokens, locale)}
                   </span>
                 </div>
-                <div className="space-y-0.5 border-t border-current/15 pt-1 tabular-nums">
+                <div className="flex flex-col gap-0.5 border-t border-current/15 pt-1 tabular-nums">
                   <div className="flex justify-between gap-2">
                     <span className="opacity-75">{t('settings.usage.breakdown.cacheRead')}</span>
                     <span>{formatCompactTokens(hoveredPoint.cacheReadTokens)}</span>

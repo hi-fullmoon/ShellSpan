@@ -483,7 +483,7 @@ mod tests {
                 ),
                 32_768u64,
                 true,
-                11_000u64,
+                11_600u64,
             ),
             (
                 "remote-direct-standard",
@@ -535,6 +535,12 @@ mod tests {
                     .system_prompt
                     .contains("ShellSpan Ask Assistant in the Workbench"));
             }
+            crate::agent_runtime::prompt::prune_idle_orchestration_tools(
+                &header,
+                &mut assembly,
+                false,
+                false,
+            );
             if compact {
                 assembly.tools.retain(|tool| tool.name != "call_mcp_tool");
                 crate::agent_runtime::prompt::apply_compact_context_profile(

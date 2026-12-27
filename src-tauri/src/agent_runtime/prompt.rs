@@ -3599,7 +3599,7 @@ mod tests {
             .expect("app_navigate should be supplied");
         assert!(navigate
             .description
-            .contains("connections/portForwards/knownHosts/keychain/monitor/logs"));
+            .contains("section(section), workbenchTab(workbenchTab), settings(settingsSection?), terminal(terminalSessionId), sftpPath(profileId, path), hostTool(profileId, hostTool), or agentSession(agentSessionId)"));
 
         let session_tool = assembly
             .tools

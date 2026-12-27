@@ -45,11 +45,6 @@ async fn turn_limit_does_not_count_a_steered_step_after_approval_as_a_new_turn()
     runtime.mutate_inbox(queued_steer(&runtime, id)).unwrap();
     model.release.notify_one();
     runtime.await_idle(id).await.unwrap();
-    runtime
-        .approve_tool(pending_approval(&runtime, id))
-        .await
-        .unwrap();
-    runtime.await_idle(id).await.unwrap();
 
     let snapshot = runtime.session(id).unwrap();
     assert_eq!(snapshot.status, AgentSessionStatus::Idle);
@@ -59,6 +54,14 @@ async fn turn_limit_does_not_count_a_steered_step_after_approval_as_a_new_turn()
         |message| matches!(message, ModelMessage::User { content } if content == "check one more thing")
     ));
     let events = all_events(&runtime, id);
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::ToolResult {
+            status: AgentToolResultStatus::Rejected,
+            summary,
+            ..
+        } if summary.contains("supersededByUserSteering")
+    )));
     assert_eq!(
         events
             .iter()
