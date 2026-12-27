@@ -977,4 +977,187 @@ describe('MessageScroller', () => {
     expect(scrollTop).toBe(20);
     expect(scrollTo).not.toHaveBeenCalled();
   });
+
+  it('restores top-alignment before paint when an anchored turn update clamps scrollTop backwards', async () => {
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, height, left: 0, right: 320, width: 320,
+      x: 0, y: top, toJSON: () => ({}),
+    });
+    let scrollTop = 0;
+    let scrollHeight = 600;
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollTop = Number(top ?? 0); });
+    let clampOnUnmount = false;
+
+    const ClampingIndicator = () => (
+      <div
+        data-ai-node-key="pending-indicator"
+        ref={(node) => {
+          if (node === null && clampOnUnmount) {
+            // Simulate WebKit synchronously clamping scrollTop backwards during
+            // React's deletion-before-insertion commit at the turn spacer edge.
+            scrollTop -= 24;
+          }
+        }}
+      >
+        Processing
+      </div>
+    );
+
+    const renderThread = (stage: 'history' | 'waiting' | 'thinking') => (
+      <MessageScroller
+        followKey={stage}
+        turnAnchorKey={stage === 'history' ? undefined : 'turn-2'}
+        generating={stage !== 'history'}
+      >
+        <div key="history" data-ai-node-key="history">History</div>
+        {stage !== 'history' && (
+          <ScrollAnchorRow key="turn-2" id="turn-2" scrollAnchor scrollItemId="turn-2" />
+        )}
+        {stage === 'waiting' && <ClampingIndicator key="indicator" />}
+        {stage === 'thinking' && <div key="thinking" data-ai-node-key="thinking">Thinking…</div>}
+      </MessageScroller>
+    );
+
+    const { container, rerender } = render(renderThread('history'));
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    const content = container.querySelector<HTMLElement>('[data-slot="message-scroller-content"]')!;
+    const spacer = content.querySelector<HTMLElement>('[data-message-scroller-spacer]')!;
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, get: () => scrollHeight },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      scrollTo: { configurable: true, value: scrollTo },
+      getBoundingClientRect: { configurable: true, value: () => rect(0, 300) },
+    });
+    const syncRects = () => {
+      const items = content.querySelectorAll<HTMLElement>('[data-slot="message-scroller-item"]');
+      items.forEach((item) => {
+        if (item.dataset.messageId === 'turn-2') {
+          item.getBoundingClientRect = () => rect(400 - scrollTop, 80);
+        } else if (item.querySelector('[data-ai-node-key="history"]')) {
+          item.getBoundingClientRect = () => rect(0 - scrollTop, 400);
+        } else {
+          item.getBoundingClientRect = () => rect(480 - scrollTop, 24);
+        }
+      });
+    };
+    syncRects();
+    await waitFor(() => expect(container.querySelector('[data-slot="message-scroller"]')).not.toHaveClass('invisible'));
+
+    // Submit follow-up turn and settle top-alignment at scrollTop = 400.
+    scrollHeight = 700;
+    rerender(renderThread('waiting'));
+    syncRects();
+    spacer.hidden = false;
+    spacer.style.height = '196px';
+    scrollTop = 400;
+    fireEvent.scroll(viewport);
+    scrollTo.mockClear();
+
+    // Unmount indicator while inserting Thinking…: clamp simulates WebKit's -24px jump.
+    clampOnUnmount = true;
+    scrollHeight = 731;
+    rerender(renderThread('thinking'));
+    syncRects();
+
+    // Scroll position must already be restored synchronously before any rAF runs.
+    expect(scrollTop).toBe(400);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 400, behavior: 'instant' });
+
+    // Detaching into reading mode must not pull the reader back to the anchor.
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    scrollTop = 120;
+    fireEvent.scroll(viewport);
+    scrollTo.mockClear();
+    rerender(renderThread('thinking'));
+    expect(scrollTop).toBe(120);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('undoes a mid-scroll backward clamp without cancelling or skipping smooth turn anchoring', async () => {
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, height, left: 0, right: 320, width: 320,
+      x: 0, y: top, toJSON: () => ({}),
+    });
+    let scrollTop = 0;
+    let scrollHeight = 400;
+    const scrollCalls: ScrollToOptions[] = [];
+    const scrollTo = vi.fn((options: ScrollToOptions) => {
+      scrollCalls.push(options);
+      if (options.behavior !== 'smooth') scrollTop = Number(options.top ?? 0);
+    });
+    let clampOnUnmount = false;
+
+    const ClampingIndicator = () => (
+      <div
+        data-ai-node-key="pending-indicator"
+        ref={(node) => {
+          if (node === null && clampOnUnmount) scrollTop = 376;
+        }}
+      >
+        Processing
+      </div>
+    );
+
+    const renderThread = (stage: 'history' | 'waiting' | 'thinking') => (
+      <MessageScroller
+        followKey={stage}
+        turnAnchorKey={stage === 'history' ? undefined : 'turn-2'}
+        generating={stage !== 'history'}
+      >
+        <div key="history" data-ai-node-key="history">History</div>
+        {stage !== 'history' && (
+          <ScrollAnchorRow key="turn-2" id="turn-2" scrollAnchor scrollItemId="turn-2" />
+        )}
+        {stage === 'waiting' && <ClampingIndicator key="indicator" />}
+        {stage === 'thinking' && <div key="thinking" data-ai-node-key="thinking">Thinking…</div>}
+      </MessageScroller>
+    );
+
+    const { container, rerender } = render(renderThread('history'));
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    const content = container.querySelector<HTMLElement>('[data-slot="message-scroller-content"]')!;
+    const spacer = content.querySelector<HTMLElement>('[data-message-scroller-spacer]')!;
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, get: () => scrollHeight },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      scrollTo: { configurable: true, value: scrollTo },
+      getBoundingClientRect: { configurable: true, value: () => rect(0, 300) },
+    });
+    const syncRects = () => {
+      const items = content.querySelectorAll<HTMLElement>('[data-slot="message-scroller-item"]');
+      items.forEach((item) => {
+        if (item.dataset.messageId === 'turn-2') {
+          item.getBoundingClientRect = () => rect(400 - scrollTop, 80);
+        } else if (item.querySelector('[data-ai-node-key="history"]')) {
+          item.getBoundingClientRect = () => rect(0 - scrollTop, 400);
+        } else {
+          item.getBoundingClientRect = () => rect(480 - scrollTop, 24);
+        }
+      });
+    };
+    syncRects();
+    await waitFor(() => expect(container.querySelector('[data-slot="message-scroller"]')).not.toHaveClass('invisible'));
+
+    scrollHeight = 700;
+    rerender(renderThread('waiting'));
+    syncRects();
+    spacer.hidden = false;
+    spacer.style.height = '196px';
+    viewport.style.scrollBehavior = 'smooth';
+    // Smooth scroll is 12px away from the target (388 of 400), not yet settled.
+    scrollTop = 388;
+    scrollCalls.length = 0;
+
+    clampOnUnmount = true;
+    rerender(renderThread('thinking'));
+    syncRects();
+
+    expect(scrollCalls).toEqual([
+      { top: 388, behavior: 'instant' },
+      { top: 400, behavior: 'smooth' },
+    ]);
+    expect(scrollTop).toBe(388);
+  });
 });

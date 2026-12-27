@@ -98,6 +98,36 @@ function lastVisibleMessageItem(content: HTMLElement): Element | null {
   return item;
 }
 
+function activeScrollAnchor(content: HTMLElement, anchorId?: string): HTMLElement | null {
+  const anchors = content.querySelectorAll<HTMLElement>('[data-scroll-anchor="true"]');
+  if (anchors.length === 0) return null;
+  if (anchorId !== undefined) {
+    for (let index = anchors.length - 1; index >= 0; index -= 1) {
+      if (anchors[index].dataset.messageId === anchorId) return anchors[index];
+    }
+  }
+  return anchors[anchors.length - 1];
+}
+
+function measuredContentHeight(
+  content: HTMLElement,
+  spacer: HTMLElement | null,
+  viewport: HTMLElement,
+  paddingStart: number,
+  paddingEnd: number,
+): number {
+  const viewportTop = viewport.getBoundingClientRect().top;
+  const scrollTop = viewport.scrollTop;
+  let maxBottom = paddingStart + paddingEnd;
+  for (const child of content.children) {
+    if (!(child instanceof HTMLElement) || child === spacer) continue;
+    const rect = child.getBoundingClientRect();
+    if (rect.height === 0) continue;
+    maxBottom = Math.max(maxBottom, rect.bottom - viewportTop + scrollTop + paddingEnd);
+  }
+  return maxBottom;
+}
+
 function canNestedViewportScroll(viewport: HTMLElement, target: EventTarget, deltaY: number): boolean {
   if (deltaY === 0) return false;
   for (let element = target instanceof Element ? target : null;
@@ -283,8 +313,140 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const observedBottomKeys = useRef(new Set(scrollToBottomKeys));
   const childItems = React.Children.toArray(children);
   const turnAnchor = [...childItems].reverse().find(wantsScrollAnchor);
-  useTurnScrollTransition(viewportRef, turnAnchor ? messageItemId(turnAnchor, childItems.indexOf(turnAnchor)) : undefined);
+  const turnAnchorId = turnAnchor ? messageItemId(turnAnchor, childItems.indexOf(turnAnchor)) : undefined;
+  useTurnScrollTransition(viewportRef, turnAnchorId);
+  const anchoredTurnStateRef = useRef<{
+    anchorId: string | undefined;
+    settled: boolean;
+    highestScrollTop: number;
+  }>({ anchorId: turnAnchorId, settled: false, highestScrollTop: 0 });
+  // Snapshot the live scrollTop before React's mutation phase runs. In WebKit,
+  // deleting a row/indicator before inserting its replacement can synchronously
+  // clamp scrollTop backwards before any scroll event updates highestScrollTop.
+  if (
+    scrollMode === 'anchored'
+    && positionReady
+    && anchoredTurnStateRef.current.anchorId === turnAnchorId
+    && viewportRef.current
+    && viewportRef.current.clientHeight > 0
+  ) {
+    const preCommitTop = viewportRef.current.scrollTop;
+    if (preCommitTop > anchoredTurnStateRef.current.highestScrollTop) {
+      anchoredTurnStateRef.current.highestScrollTop = preCommitTop;
+    }
+  }
+  const clearSpacerMinHeight = useCallback(() => {
+    const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]');
+    if (spacer?.style.minHeight) spacer.style.minHeight = '';
+  }, []);
+  useLayoutEffect(() => {
+    if (anchoredTurnStateRef.current.anchorId !== turnAnchorId) {
+      anchoredTurnStateRef.current = {
+        anchorId: turnAnchorId,
+        settled: false,
+        highestScrollTop: viewportRef.current?.scrollTop ?? 0,
+      };
+      clearSpacerMinHeight();
+    }
+  }, [clearSpacerMinHeight, turnAnchorId]);
+  useLayoutEffect(() => {
+    if (!needsTurnSpacer) clearSpacerMinHeight();
+  }, [clearSpacerMinHeight, needsTurnSpacer]);
   const observedAnchorItemsRef = useRef(new Set(childItems.filter(wantsScrollAnchor).map(messageItemId)));
+  const stabilizeAnchoredTurn = useCallback((options?: { readonly adjustSpacer?: boolean }) => {
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (
+      !positionReady
+      || modeRef.current !== 'anchored'
+      || selectionPausedRef.current
+      || !viewport
+      || !content
+      || viewport.clientHeight === 0
+    ) {
+      return;
+    }
+    const state = anchoredTurnStateRef.current;
+    const anchor = activeScrollAnchor(content, state.anchorId);
+    if (!anchor) return;
+    const anchorRect = anchor.getBoundingClientRect();
+    if (anchorRect.height === 0) return;
+
+    const viewportTop = viewport.getBoundingClientRect().top;
+    const contentStyle = getComputedStyle(content);
+    const paddingStart = Number.parseFloat(contentStyle.paddingBlockStart) || 0;
+    const paddingEnd = Number.parseFloat(contentStyle.paddingBlockEnd) || 0;
+    const anchorOffset = anchorRect.top - viewportTop - paddingStart;
+    const targetScrollTop = Math.max(0, viewport.scrollTop + anchorOffset);
+
+    if (viewport.scrollTop > state.highestScrollTop) {
+      state.highestScrollTop = viewport.scrollTop;
+    }
+
+    const spacer = content.querySelector<HTMLElement>('[data-message-scroller-spacer]');
+    const spacerVisible = Boolean(
+      needsTurnSpacerRef.current && spacer && !spacer.hidden && getComputedStyle(spacer).display !== 'none',
+    );
+
+    if (
+      Math.abs(anchorOffset) <= 1.5
+      || (spacerVisible && viewport.style.scrollBehavior !== 'smooth'
+        && typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    ) {
+      state.settled = true;
+    }
+
+    if (spacerVisible && spacer) {
+      const primitiveHeight = Number.parseFloat(spacer.style.height) || 0;
+      if (options?.adjustSpacer) {
+        const contentHeight = measuredContentHeight(content, spacer, viewport, paddingStart, paddingEnd);
+        const requiredSpacer = Math.max(0, Math.ceil(targetScrollTop + viewport.clientHeight - contentHeight));
+        if (requiredSpacer > primitiveHeight) {
+          spacer.style.minHeight = `${requiredSpacer}px`;
+        } else if (spacer.style.minHeight) {
+          spacer.style.minHeight = '';
+        }
+      } else if (spacer.style.minHeight && primitiveHeight >= (Number.parseFloat(spacer.style.minHeight) || 0)) {
+        spacer.style.minHeight = '';
+      }
+    }
+
+    const setInstantScrollTop = (top: number) => {
+      const clamped = Math.max(0, top);
+      if (typeof viewport.scrollTo === 'function') {
+        viewport.scrollTo({ top: clamped, behavior: 'instant' });
+      } else {
+        viewport.scrollTop = clamped;
+      }
+    };
+
+    if (state.settled) {
+      // WebKit can synchronously clamp scrollTop backwards during React's
+      // deletion-before-insertion commit when scrollTop sits at the exact
+      // bottom of the turn spacer. Restore top-alignment before paint.
+      if (Math.abs(viewport.scrollTop - targetScrollTop) > 0.5) {
+        setInstantScrollTop(targetScrollTop);
+        state.highestScrollTop = Math.max(state.highestScrollTop, viewport.scrollTop);
+      }
+      return;
+    }
+
+    // While the initial smooth scroll to the new turn is still in flight, do
+    // not skip the animation — only undo a backward clamp and resume smoothly.
+    if (viewport.scrollTop < state.highestScrollTop - 0.5 && state.highestScrollTop <= targetScrollTop + 0.5) {
+      const resumeFrom = Math.min(state.highestScrollTop, targetScrollTop);
+      setInstantScrollTop(resumeFrom);
+      if (
+        viewport.style.scrollBehavior === 'smooth'
+        && targetScrollTop - resumeFrom > 0.5
+        && typeof viewport.scrollTo === 'function'
+      ) {
+        viewport.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+      }
+    }
+  }, [positionReady]);
   const followFilledTurn = useCallback(() => {
     const viewport = viewportRef.current;
     const content = contentRef.current;
@@ -292,8 +454,10 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     const anchor = content.querySelector<HTMLElement>('[data-scroll-anchor="true"]');
     const last = lastVisibleMessageItem(content);
     if (!anchor || !last) return;
+    const anchorRect = anchor.getBoundingClientRect();
+    if (anchorRect.height === 0) return;
     const style = getComputedStyle(content);
-    const turnHeight = last.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top
+    const turnHeight = last.getBoundingClientRect().bottom - anchorRect.top
       + (Number.parseFloat(style.paddingBlockStart) || 0) + (Number.parseFloat(style.paddingBlockEnd) || 0);
     if (turnHeight < viewport.clientHeight - 1) return;
     if (modeRef.current === 'reading') {
@@ -354,6 +518,11 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
           Math.max(0, viewport.scrollHeight - viewport.clientHeight),
         );
       }
+      if (modeRef.current === 'anchored') {
+        // Never mutate spacer dimensions inside ResizeObserver (observing
+        // content), which would trigger a ResizeObserver loop error.
+        stabilizeAnchoredTurn({ adjustSpacer: false });
+      }
       hiddenScrollTopRef.current = viewport.scrollTop;
       updateBottomVisibility();
       if ((modeRef.current !== 'anchored' && !needsTurnSpacerRef.current) || fillFrame !== null) return;
@@ -366,7 +535,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       observer.disconnect();
       if (fillFrame !== null) cancelAnimationFrame(fillFrame);
     };
-  }, [followFilledTurn, positionReady, scrollToEnd, updateBottomVisibility]);
+  }, [followFilledTurn, positionReady, scrollToEnd, stabilizeAnchoredTurn, updateBottomVisibility]);
   const messageItems = childItems.map((child, index) => {
     const itemKey = React.isValidElement(child) && child.key !== null ? child.key : index;
     const messageId = messageItemId(child, index);
@@ -526,6 +695,23 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     const viewport = viewportRef.current;
     if (viewport && viewport.clientHeight > 0) {
       hiddenScrollTopRef.current = viewport.scrollTop;
+      if (modeRef.current === 'anchored' && contentRef.current) {
+        const anchored = anchoredTurnStateRef.current;
+        if (viewport.scrollTop > anchored.highestScrollTop) {
+          anchored.highestScrollTop = viewport.scrollTop;
+        }
+        if (!anchored.settled) {
+          const anchor = activeScrollAnchor(contentRef.current, anchored.anchorId);
+          if (anchor) {
+            const anchorRect = anchor.getBoundingClientRect();
+            if (anchorRect.height > 0) {
+              const paddingStart = Number.parseFloat(getComputedStyle(contentRef.current).paddingBlockStart) || 0;
+              const offset = anchorRect.top - viewport.getBoundingClientRect().top - paddingStart;
+              if (Math.abs(offset) <= 1.5) anchored.settled = true;
+            }
+          }
+        }
+      }
     }
     if (viewport && isNearBottom(viewport)) smoothFollowInFlightRef.current = false;
     if (pauseForSelection()) return;
@@ -690,6 +876,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const commitMessageLayout = useCallback(() => {
     if (pauseForSelection()) return;
     followFilledTurn();
+    stabilizeAnchoredTurn({ adjustSpacer: true });
     // A throttled child can commit without changing children/followKey here.
     // Use the recorded user intent, not geometry after the text has grown.
     const viewport = viewportRef.current;
@@ -701,7 +888,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       smoothFollowInFlightRef.current = false;
       scrollToEnd({ behavior: 'instant' });
     }
-  }, [followFilledTurn, pauseForSelection, positionReady, scrollToEnd]);
+  }, [followFilledTurn, pauseForSelection, positionReady, scrollToEnd, stabilizeAnchoredTurn]);
 
   useLayoutEffect(() => {
     const currentAnchorIds = new Set<string>();

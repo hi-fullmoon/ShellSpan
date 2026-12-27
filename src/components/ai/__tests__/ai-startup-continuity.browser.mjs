@@ -139,6 +139,56 @@ try {
         const completedTop = await directAnswer.evaluate(element => element.getBoundingClientRect().top);
         assert.ok(Math.abs(completedTop - streamingTop) < 0.5,
           `Completing a direct answer must not shift text vertically: ${completedTop} vs ${streamingTop}`);
+        // Top-aligned follow-up turn over overflowing history: WebKit must not
+        // transiently clamp scrollTop downwards when turn/start, Thinking…, or
+        // direct-answer output replaces the trailing processing indicator.
+        await page.evaluate(() => window.startup.anchoredFollowup('history'));
+        await page.locator('[data-slot="message-scroller"]:not(.invisible)').waitFor();
+        await page.evaluate(() => window.startup.anchoredFollowup('submitted'));
+        await page.waitForFunction(() => {
+          const viewport = document.querySelector('[data-message-scroller-viewport]');
+          const anchor = document.querySelector('[data-scroll-anchor="true"]');
+          if (!viewport || !anchor || viewport.scrollTop <= 0) return false;
+          return viewport.style.scrollBehavior === ''
+            && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top) < 1;
+        });
+        for (const nextStage of ['started', 'reasoning', 'direct']) {
+          const samples = await page.evaluate(async (stage) => {
+            const viewport = document.querySelector('[data-message-scroller-viewport]');
+            const measure = (tag) => {
+              const vpTop = viewport.getBoundingClientRect().top;
+              const anchor = document.querySelector('[data-scroll-anchor="true"]');
+              const status = document.querySelector('[data-ai-thinking-indicator], .ai-turn-process-trigger');
+              return {
+                tag,
+                scrollTop: viewport.scrollTop,
+                anchorTop: anchor ? anchor.getBoundingClientRect().top - vpTop : null,
+                statusTop: status ? status.getBoundingClientRect().top - vpTop : null,
+              };
+            };
+            if (stage === 'direct') {
+              window.startup.anchoredFollowup('started');
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }
+            const before = measure('before');
+            window.startup.anchoredFollowup(stage);
+            const frames = [before, measure('sync')];
+            for (let i = 1; i <= 8; i += 1) {
+              await new Promise(resolve => requestAnimationFrame(resolve));
+              frames.push(measure(`raf${i}`));
+            }
+            return frames;
+          }, nextStage);
+          const baseline = samples[0];
+          for (const frame of samples.slice(1)) {
+            assert.ok(Math.abs(frame.anchorTop - baseline.anchorTop) < 1,
+              `Anchored follow-up (${nextStage}) shifted anchor at ${frame.tag} in ${engine.name()} ${locale} ${width}px: ${JSON.stringify(samples)}`);
+            if (nextStage !== 'direct' && baseline.statusTop !== null && frame.statusTop !== null) {
+              assert.ok(Math.abs(frame.statusTop - baseline.statusTop) < 1,
+                `Anchored follow-up (${nextStage}) shifted Processing at ${frame.tag} in ${engine.name()} ${locale} ${width}px: ${JSON.stringify(samples)}`);
+            }
+          }
+        }
         await page.evaluate(() => window.startup.delivery('pending'));
         const bubble = page.locator('.ai-message-bubble-user');
         await bubble.waitFor();
