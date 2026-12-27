@@ -114,6 +114,9 @@ pub(crate) fn get_system_health(
     let pid = std::process::id();
     let sys_pid = Pid::from_u32(pid);
 
+    #[cfg(target_os = "macos")]
+    let app_webview_helpers = discover_macos_webview_pids_from_app(&app);
+
     let mut sys = state
         .0
         .lock()
@@ -124,6 +127,8 @@ pub(crate) fn get_system_health(
     sys.refresh_cpu_usage();
     sys.refresh_memory();
     let mut helper_targets = discover_webview_helpers(&mut sys, pid);
+    #[cfg(target_os = "macos")]
+    merge_helper_targets(&mut helper_targets, app_webview_helpers, pid);
     helper_targets.retain(|(helper_pid, _, _)| *helper_pid != pid);
 
     let mut pids_to_refresh = Vec::with_capacity(1 + helper_targets.len());
@@ -326,6 +331,137 @@ fn classify_windows_webview_role(name: &str, args: &[String]) -> Option<AppProce
 }
 
 #[cfg(target_os = "macos")]
+fn macos_proc_basename(pid: u32) -> Option<String> {
+    use std::os::raw::{c_int, c_void};
+
+    const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+
+    #[link(name = "proc", kind = "dylib")]
+    extern "C" {
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+    }
+
+    let mut path_buf = [0u8; PROC_PIDPATHINFO_MAXSIZE];
+    // SAFETY: `path_buf` holds `PROC_PIDPATHINFO_MAXSIZE` bytes.
+    let path_len = unsafe {
+        proc_pidpath(
+            pid as c_int,
+            path_buf.as_mut_ptr() as *mut c_void,
+            PROC_PIDPATHINFO_MAXSIZE as u32,
+        )
+    };
+    if path_len <= 0 {
+        return None;
+    }
+    let path_bytes = &path_buf[..(path_len as usize).min(PROC_PIDPATHINFO_MAXSIZE)];
+    let path = String::from_utf8_lossy(path_bytes);
+    Path::new(path.as_ref())
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(str::to_string)
+}
+
+#[cfg(target_os = "macos")]
+fn merge_helper_targets(
+    existing: &mut Vec<(u32, AppProcessRole, Option<String>)>,
+    extra: Vec<(u32, AppProcessRole, Option<String>)>,
+    main_pid: u32,
+) {
+    use std::collections::HashSet;
+
+    let mut seen: HashSet<u32> = existing.iter().map(|(pid, _, _)| *pid).collect();
+    seen.insert(main_pid);
+    for (pid, role, name) in extra {
+        if seen.insert(pid) {
+            existing.push((pid, role, name));
+        }
+    }
+}
+
+/// Directly asks each Tauri `WKWebView` for its WebContent / GPU / Networking
+/// helper PIDs. Works identically in dev mode (where launch responsibility is
+/// inherited by the parent terminal app) and in standalone `.app` bundles,
+/// without attributing helpers owned by other apps sharing the same terminal.
+#[cfg(target_os = "macos")]
+fn discover_macos_webview_pids_from_app(
+    app: &AppHandle,
+) -> Vec<(u32, AppProcessRole, Option<String>)> {
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    use std::collections::HashSet;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut seen = HashSet::new();
+    let mut results = Vec::new();
+
+    for window in app.webview_windows().into_values() {
+        let (tx, rx) = mpsc::channel::<Vec<(u32, AppProcessRole)>>();
+        let scheduled = window.with_webview(move |platform_webview| {
+            let mut found = Vec::new();
+            let wk_webview = platform_webview.inner() as *const AnyObject;
+            if !wk_webview.is_null() {
+                // SAFETY: `platform_webview.inner()` is the live `WKWebView*`
+                // on the main thread; every private selector is guarded with
+                // `respondsToSelector:` before invocation.
+                unsafe {
+                    let web_sel = sel!(_webProcessIdentifier);
+                    let has_web: bool = msg_send![wk_webview, respondsToSelector: web_sel];
+                    if has_web {
+                        let pid: i32 = msg_send![wk_webview, _webProcessIdentifier];
+                        if pid > 0 {
+                            found.push((pid as u32, AppProcessRole::WebContent));
+                        }
+                    }
+
+                    let provisional_sel = sel!(_provisionalWebProcessIdentifier);
+                    let has_provisional: bool =
+                        msg_send![wk_webview, respondsToSelector: provisional_sel];
+                    if has_provisional {
+                        let pid: i32 = msg_send![wk_webview, _provisionalWebProcessIdentifier];
+                        if pid > 0 {
+                            found.push((pid as u32, AppProcessRole::WebContent));
+                        }
+                    }
+
+                    let gpu_sel = sel!(_gpuProcessIdentifier);
+                    let has_gpu: bool = msg_send![wk_webview, respondsToSelector: gpu_sel];
+                    if has_gpu {
+                        let pid: i32 = msg_send![wk_webview, _gpuProcessIdentifier];
+                        if pid > 0 {
+                            found.push((pid as u32, AppProcessRole::Gpu));
+                        }
+                    }
+
+                    let net_sel = sel!(_networkProcessIdentifier);
+                    let has_net: bool = msg_send![wk_webview, respondsToSelector: net_sel];
+                    if has_net {
+                        let pid: i32 = msg_send![wk_webview, _networkProcessIdentifier];
+                        if pid > 0 {
+                            found.push((pid as u32, AppProcessRole::Networking));
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(found);
+        });
+
+        if scheduled.is_err() {
+            continue;
+        }
+        if let Ok(found) = rx.recv_timeout(Duration::from_millis(250)) {
+            for (pid, role) in found {
+                if seen.insert(pid) {
+                    results.push((pid, role, macos_proc_basename(pid)));
+                }
+            }
+        }
+    }
+
+    results
+}
+
+#[cfg(target_os = "macos")]
 fn discover_webview_helpers(
     _sys: &mut System,
     main_pid: u32,
@@ -370,6 +506,13 @@ fn discover_webview_helpers(
     let Some(get_responsible_pid) = responsible_pid_fn() else {
         return Vec::new();
     };
+
+    // Skip the full process scan when launched under a parent host such as a
+    // terminal (dev mode): responsibility-based ownership cannot match `main_pid`.
+    // SAFETY: `main_pid` is the current process ID.
+    if unsafe { get_responsible_pid(main_pid as c_int) } != main_pid as c_int {
+        return Vec::new();
+    }
 
     // Query required count, then allocate with headroom for concurrent spawns.
     // SAFETY: passing NULL/0 requests the current number of PIDs.
@@ -741,5 +884,36 @@ mod tests {
         let mut sys = System::new();
         let helpers = discover_webview_helpers(&mut sys, pid);
         assert!(helpers.iter().all(|(helper_pid, _, _)| *helper_pid != pid));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn merge_helper_targets_deduplicates_and_excludes_main_pid() {
+        let mut targets = vec![(
+            200,
+            AppProcessRole::WebContent,
+            Some("com.apple.WebKit.WebContent".to_string()),
+        )];
+        merge_helper_targets(
+            &mut targets,
+            vec![
+                (100, AppProcessRole::Main, Some("ShellSpan".to_string())),
+                (
+                    200,
+                    AppProcessRole::WebContent,
+                    Some("duplicate".to_string()),
+                ),
+                (
+                    201,
+                    AppProcessRole::Gpu,
+                    Some("com.apple.WebKit.GPU".to_string()),
+                ),
+            ],
+            100,
+        );
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].0, 200);
+        assert_eq!(targets[1].0, 201);
+        assert_eq!(targets[1].1, AppProcessRole::Gpu);
     }
 }
