@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AiSessionRecordsDialog } from '../ai-session-records-dialog';
 import type { AiSessionView } from '@/lib/ai/session-adapter';
+import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 import type { AgentSessionListItem } from '@/types/agent-session';
 
 const mocks = vi.hoisted(() => ({
@@ -217,5 +218,56 @@ describe('AI conversation record management', () => {
     expect(mocks.cancel).not.toHaveBeenCalled();
     expect(mocks.archive).not.toHaveBeenCalled();
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('classifies remote project sessions under workbench scope and reflects custom project display names', async () => {
+    useWorkbenchWorkspaceStore.getState().resetForTests();
+    const remoteKey = useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: 'prof-175',
+      path: '/srv/api-gateway',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      alias: 'edge-01',
+    })!;
+    useWorkbenchWorkspaceStore.getState().renameProjectByKey(remoteKey, '网关服务');
+
+    const remoteProjectRecord: AgentSessionListItem = {
+      header: {
+        sessionId: 'agent-workspace-project-remote-1',
+        title: 'Inspect remote nginx',
+        goal: 'Inspect remote nginx',
+        taskId: 'task-remote-1',
+        target: {
+          kind: 'remote',
+          targetId: 'project-remote-prof-175',
+          sessionId: 'direct-prof-175',
+          label: 'api-gateway · edge-01',
+          profileId: 'prof-175',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          rootPath: '/srv/api-gateway',
+        },
+        executionSurface: 'direct',
+        createdAtUnixMs: 400,
+      },
+      status: 'idle',
+      ended: false,
+      archived: false,
+      eventCount: 2,
+      pendingTurns: 0,
+      pendingStepMessages: 0,
+    } as AgentSessionListItem;
+    mocks.list.mockResolvedValue({ sessions: [remoteProjectRecord] });
+
+    render(<AiSessionRecordsDialog onOpenChange={vi.fn()} />);
+
+    const title = await screen.findByText('Inspect remote nginx');
+    const row = title.closest('[data-slot="session-record-row"]') as HTMLElement;
+    expect(row.textContent).toContain('settings.ai.records.filter.workbench');
+    expect(row.textContent).toContain('网关服务 · edge-01');
+
+    useWorkbenchWorkspaceStore.getState().resetForTests();
   });
 });

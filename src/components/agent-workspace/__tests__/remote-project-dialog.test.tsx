@@ -205,4 +205,90 @@ describe('RemoteProjectDialog', () => {
       alias: 'edge-01',
     });
   });
+
+  it('formats structured RemoteFsError payloads and recovers on Retry when initialPath is nested', async () => {
+    const user = userEvent.setup();
+    invokeListRemoteDirectoryMock.mockRejectedValueOnce({
+      type: 'Other',
+      payload: { message: 'Permission denied by remote host' },
+    });
+
+    render(
+      <TooltipProvider>
+        <RemoteProjectDialog
+          open
+          mode="rebind"
+          initialProfileId="prof-1"
+          initialPath="/srv/api-gateway"
+          onOpenChange={() => {}}
+          onConfirm={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(await screen.findByText('Permission denied by remote host')).toBeVisible();
+    expect(screen.queryByText('[object Object]')).toBeNull();
+
+    // Retry must reload from '/' through ancestors rather than only fetching '/srv/api-gateway'.
+    await user.click(screen.getByRole('button', { name: t('agentWorkspace.remoteProject.retry') }));
+    expect(await screen.findByRole('treeitem', { name: 'api-gateway' })).toBeVisible();
+  });
+
+  it('uses per-path request keys, ignores superseded errors, validates path segments, and surfaces jump errors', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <RemoteProjectDialog open onOpenChange={() => {}} onConfirm={onConfirm} />
+      </TooltipProvider>,
+    );
+
+    expect(await screen.findByRole('treeitem', { name: 'srv' })).toBeVisible();
+
+    // Expanding two sibling folders uses distinct requestKey values so they do not cancel each other.
+    invokeListRemoteDirectoryMock.mockClear();
+    invokeListRemoteDirectoryMock.mockImplementation(async (req: { path?: string }) => {
+      if (req.path === '/etc') {
+        throw { type: 'Other', payload: { message: 'remote directory request superseded' } };
+      }
+      if (req.path === '/srv/missing') {
+        throw { type: 'Other', payload: { message: 'No such file or directory' } };
+      }
+      if (req.path === '/srv') {
+        return {
+          path: '/srv',
+          entries: [{ name: 'api-gateway', path: '/srv/api-gateway', kind: 'directory', size: 0, modified: 0 }],
+        };
+      }
+      return { path: req.path ?? '/', entries: [] };
+    });
+
+    await user.click(screen.getByRole('button', {
+      name: t('agentWorkspace.remoteProject.expandDir', { name: 'srv' }),
+    }));
+    await user.click(screen.getByRole('button', {
+      name: t('agentWorkspace.remoteProject.expandDir', { name: 'etc' }),
+    }));
+
+    expect(await screen.findByRole('treeitem', { name: 'api-gateway' })).toBeVisible();
+    const requestKeys = invokeListRemoteDirectoryMock.mock.calls.map(
+      (call) => (call[0] as { requestKey?: string }).requestKey,
+    );
+    expect(new Set(requestKeys).size).toBe(2);
+    expect(screen.queryByText('remote directory request superseded')).toBeNull();
+
+    // Invalid path segments ('..' / '//') are rejected.
+    const input = screen.getByLabelText(t('agentWorkspace.remoteProject.pathLabel'));
+    await user.clear(input);
+    await user.type(input, '/srv/../etc');
+    await user.click(screen.getByRole('button', { name: t('agentWorkspace.remoteProject.addConfirm') }));
+    expect(await screen.findByText(t('agentWorkspace.remoteProject.invalidPath'))).toBeVisible();
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Jumping to a nonexistent path surfaces the error instead of failing silently.
+    await user.clear(input);
+    await user.type(input, '/srv/missing{Enter}');
+    expect(await screen.findByText('No such file or directory')).toBeVisible();
+  });
 });

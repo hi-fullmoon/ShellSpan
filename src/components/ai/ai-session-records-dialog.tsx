@@ -12,11 +12,18 @@ import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { deleteAgentSessionRecord, listAllAgentSessionRecords } from '@/lib/ai/session-records';
 import { loadHistoricalSources, withHistoricalConversation } from '@/lib/ai/historical-continuation';
+import { isAgentWorkspaceProjectSessionId } from '@/lib/ai/session-ownership';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import type { AiSessionAdapter, AiSessionView } from '@/lib/ai/session-adapter';
 import type { LocaleKey } from '@/locales';
 import type { AgentSessionListItem } from '@/types/agent-session';
-import { resolveProjectDisplayName, useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
+import {
+  projectHostLabel,
+  remoteProjectKey,
+  resolveProjectDisplayName,
+  useWorkbenchWorkspaceStore,
+  type WorkspaceProjectEntry,
+} from '@/stores/workbenchWorkspaceStore';
 import { AiConversation } from './workspace/ai-conversation';
 import { AiArtifactDetails } from './workspace/ai-artifact-details';
 import { AiSessionRecordsList } from './ai-session-records-list';
@@ -35,7 +42,34 @@ function recordTitle(item: AgentSessionListItem): string {
 }
 
 function recordScope(item: AgentSessionListItem): 'terminal' | 'workbench' {
-  return item.header.target?.targetId === 'workbench-ai' ? 'workbench' : 'terminal';
+  return item.header.target?.targetId === 'workbench-ai'
+    || isAgentWorkspaceProjectSessionId(item.header.sessionId)
+    ? 'workbench'
+    : 'terminal';
+}
+
+function recordTargetDetail(
+  projects: readonly WorkspaceProjectEntry[],
+  item: AgentSessionListItem,
+  scope: 'terminal' | 'workbench',
+): string | undefined {
+  const target = item.header.target;
+  if (scope === 'workbench' && target?.kind === 'remote') {
+    const remoteRoot = target.rootPath ?? target.cwd;
+    if (remoteRoot && target.profileId?.trim()) {
+      const key = remoteProjectKey(target.profileId, remoteRoot);
+      const entry = projects.find((candidate) => candidate.key === key);
+      if (entry?.displayName) {
+        const hostLabel = entry.location.kind === 'remote' ? projectHostLabel(entry.location) : target.host;
+        return hostLabel ? `${entry.displayName} · ${hostLabel}` : entry.displayName;
+      }
+      return target.label || resolveProjectDisplayName(projects, key);
+    }
+  }
+  if (scope === 'workbench' && (target?.localRoot || target?.cwd)) {
+    return resolveProjectDisplayName(projects, (target.localRoot ?? target.cwd)!);
+  }
+  return target?.label;
 }
 
 function recordStatus(item: AgentSessionListItem, t: (key: LocaleKey) => string): string {
@@ -55,11 +89,8 @@ export function AiSessionRecordRow({ item, locale, t, disabled, onView, onDelete
 }) {
   const projects = useWorkbenchWorkspaceStore((state) => state.projects);
   const title = recordTitle(item);
-  const target = item.header.target;
   const scope = recordScope(item);
-  const targetDetail = scope === 'workbench' && (target?.localRoot || target?.cwd)
-    ? resolveProjectDisplayName(projects, (target.localRoot ?? target.cwd)!)
-    : target?.label;
+  const targetDetail = recordTargetDetail(projects, item, scope);
   return (
     <div data-slot="session-record-row" className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent">
       <div className="min-w-0 flex-1">
@@ -110,6 +141,7 @@ export function AiSessionRecordsDialog({ onOpenChange }: {
 }) {
   const { t, locale } = useI18n();
   const { error: showError, success: showSuccess } = useToast();
+  const projects = useWorkbenchWorkspaceStore((state) => state.projects);
   const [records, setRecords] = useState<AgentSessionListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -223,10 +255,15 @@ export function AiSessionRecordsDialog({ onOpenChange }: {
       const scope = recordScope(item);
       if (filter === 'archived' ? !item.archived : filter !== 'all' && filter !== scope) return false;
       if (!needle) return true;
-      return [recordTitle(item), item.header.target?.label, item.header.target?.host, item.header.sessionId]
-        .some((value) => value?.toLocaleLowerCase(locale).includes(needle));
+      return [
+        recordTitle(item),
+        recordTargetDetail(projects, item, scope),
+        item.header.target?.label,
+        item.header.target?.host,
+        item.header.sessionId,
+      ].some((value) => value?.toLocaleLowerCase(locale).includes(needle));
     });
-  }, [filter, locale, query, records]);
+  }, [filter, locale, projects, query, records]);
 
   const filterItems = useMemo(
     () => FILTERS.map((value) => ({ value, label: t(`settings.ai.records.filter.${value}`) })),

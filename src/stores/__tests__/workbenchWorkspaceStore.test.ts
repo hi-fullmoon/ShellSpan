@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  extractProjectKeyPath,
   localProjectKey,
+  parseRemoteProjectKey,
   remoteProjectKey,
   resolveProjectDisplayName,
   useWorkbenchWorkspaceStore,
@@ -196,5 +198,48 @@ describe('workbenchWorkspaceStore local & remote projects', () => {
     expect(projects.find((item) => item.key === reboundKey)?.displayName).toBeUndefined();
     expect(resolveProjectDisplayName(projects, '/Users/dev/bijie-report')).toBe('bijie-report');
     expect(resolveProjectDisplayName(projects, reboundKey)).toBe('api-gateway');
+  });
+
+  it('parses remote project keys containing host:port scopes and preserves hidden root remote keys on reload', async () => {
+    expect(parseRemoteProjectKey('remote:ops@10.0.0.1:22:/srv/api-gateway')).toEqual({
+      scope: 'ops@10.0.0.1:22',
+      path: '/srv/api-gateway',
+    });
+    expect(extractProjectKeyPath('remote:ops@10.0.0.1:22:/srv/api-gateway')).toBe('/srv/api-gateway');
+    expect(extractProjectKeyPath('remote:prof-1:/')).toBe('/');
+    expect(resolveProjectDisplayName([], 'remote:ops@10.0.0.1:22:/srv/api-gateway')).toBe('api-gateway');
+
+    vi.resetModules();
+    vi.doMock('@/lib/preferences/local-state', () => ({
+      readLocalState: (key: string) => (
+        key === 'shellspan.workbenchWorkspace.v3'
+          ? JSON.stringify({
+              selectedRoot: null,
+              selectedProjectKey: null,
+              projects: [],
+              hiddenAutoRoots: ['remote:prof-1:/', 'remote:ops@10.0.0.1:22:/srv/app/', '/Users/dev/hidden/'],
+              pinnedSessionIds: [],
+              viewMode: 'grouped',
+              sortBy: 'recent',
+              generalGroupName: null,
+              generalCollapsed: false,
+              collapsedTerminalKeys: [],
+              hiddenOfflineTerminalScopes: [],
+              terminalOrder: [],
+            })
+          : null
+      ),
+      saveLocalState: () => undefined,
+      onLocalStateHydrated: () => () => undefined,
+    }));
+
+    const { useWorkbenchWorkspaceStore: reloadedStore } = await import('../workbenchWorkspaceStore');
+    expect(reloadedStore.getState().hiddenAutoRoots).toEqual([
+      'remote:prof-1:/',
+      'remote:ops@10.0.0.1:22:/srv/app',
+      '/Users/dev/hidden',
+    ]);
+    vi.doUnmock('@/lib/preferences/local-state');
+    vi.resetModules();
   });
 });

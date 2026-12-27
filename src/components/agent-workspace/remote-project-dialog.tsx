@@ -41,6 +41,7 @@ import {
   invokeListRemoteDirectory,
   invokeSupersedeRemoteDirectoryRequest,
   isTauriRuntime,
+  parseRemoteFsError,
 } from '@/lib/ipc/tauri';
 import { cn } from '@/lib/utils';
 import { useProfileStore } from '@/stores/profileStore';
@@ -74,6 +75,7 @@ interface TreeRow {
 }
 
 const REQUEST_KEY = 'agent-workspace-remote-project-dialog';
+const DIRECTORY_REQUEST_SUPERSEDED_MESSAGE = 'remote directory request superseded';
 const DIRECTORY_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 function normalizeRemotePathInput(raw: string): string {
@@ -110,7 +112,44 @@ function ancestorRemotePaths(path: string): string[] {
 
 function isValidRemoteAbsolutePath(raw: string): boolean {
   const trimmed = raw.trim();
-  return trimmed.startsWith('/') && !/[\x00-\x1f\x7f]/u.test(trimmed);
+  if (!trimmed.startsWith('/') || trimmed.includes('\\') || /[\x00-\x1f\x7f]/u.test(trimmed)) {
+    return false;
+  }
+  const normalized = normalizeRemotePathInput(trimmed);
+  if (normalized === '/') return true;
+  return !normalized
+    .split('/')
+    .slice(1)
+    .some((part) => part === '' || part === '.' || part === '..');
+}
+
+function isSupersededRemoteDirError(error: unknown): boolean {
+  const parsed = parseRemoteFsError(error);
+  return parsed?.type === 'Other'
+    && parsed.payload.message === DIRECTORY_REQUEST_SUPERSEDED_MESSAGE;
+}
+
+function formatRemoteDirError(
+  error: unknown,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  const parsed = parseRemoteFsError(error);
+  if (parsed) {
+    if (parsed.type === 'Other') return parsed.payload.message;
+    if (parsed.type === 'HostKeyUnknown') {
+      return t('dialog.hostKeyUnknown.message', {
+        host: parsed.payload.host,
+        port: String(parsed.payload.port),
+      });
+    }
+    if (parsed.type === 'HostKeyMismatch') {
+      return t('dialog.hostKeyMismatch.message', {
+        host: parsed.payload.host,
+        port: String(parsed.payload.port),
+      });
+    }
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function RemoteProjectDialog({
@@ -125,7 +164,7 @@ export function RemoteProjectDialog({
   const profiles = useProfileStore((state) => state.profiles);
   const requestIdRef = useRef(0);
   const generationRef = useRef(0);
-  const activeRequestIdRef = useRef<number | null>(null);
+  const activeRequestsRef = useRef<Map<string, number>>(new Map());
   const wasOpenRef = useRef(false);
   const treeContainerRef = useRef<HTMLDivElement>(null);
 
@@ -161,25 +200,27 @@ export function RemoteProjectDialog({
 
   const cancelPendingRequests = useCallback(() => {
     generationRef.current += 1;
-    const activeId = activeRequestIdRef.current;
-    if (activeId !== null && isTauriRuntime()) {
-      void invokeSupersedeRemoteDirectoryRequest(REQUEST_KEY, activeId + 1).catch(() => {});
+    if (activeRequestsRef.current.size > 0 && isTauriRuntime()) {
+      for (const [requestKey, activeId] of activeRequestsRef.current) {
+        void invokeSupersedeRemoteDirectoryRequest(requestKey, activeId + 1).catch(() => {});
+      }
     }
-    activeRequestIdRef.current = null;
+    activeRequestsRef.current.clear();
   }, []);
 
   const loadDirectory = useCallback(async (
     profile: ConnectionProfile,
     rawPath: string,
     generation: number,
-  ): Promise<boolean> => {
-    if (!isTauriRuntime()) return false;
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> => {
+    if (!isTauriRuntime()) return { ok: false };
     const targetPath = normalizeRemotePathInput(rawPath);
-    if (!isValidRemoteAbsolutePath(targetPath)) return false;
+    if (!isValidRemoteAbsolutePath(targetPath)) return { ok: false };
 
+    const requestKey = `${REQUEST_KEY}:${targetPath}`;
     const requestId = requestIdRef.current + 2;
     requestIdRef.current = requestId;
-    activeRequestIdRef.current = requestId;
+    activeRequestsRef.current.set(requestKey, requestId);
 
     setLoadingPaths((prev) => {
       const next = new Set(prev);
@@ -195,28 +236,30 @@ export function RemoteProjectDialog({
 
     try {
       const authenticatedProfile = await useProfileStore.getState().ensurePassword(profile);
-      if (generationRef.current !== generation) return false;
+      if (generationRef.current !== generation) return { ok: false };
       const listing = await invokeListRemoteDirectory({
         ...buildRemoteConnectionRequest(authenticatedProfile),
         path: targetPath,
-        requestKey: REQUEST_KEY,
+        requestKey,
         requestId,
       });
-      if (generationRef.current !== generation) return false;
+      if (generationRef.current !== generation) return { ok: false };
       const nextDirs = listing.entries
         .filter((entry) => entry.kind === 'directory' && entry.name !== '.' && entry.name !== '..')
         .map((entry) => entry.name)
         .sort((a, b) => DIRECTORY_COLLATOR.compare(a, b));
       setChildrenByPath((prev) => ({ ...prev, [targetPath]: nextDirs }));
-      return true;
+      return { ok: true };
     } catch (error: unknown) {
-      if (generationRef.current !== generation) return false;
-      const message = error instanceof Error ? error.message : String(error);
+      if (generationRef.current !== generation || isSupersededRemoteDirError(error)) {
+        return { ok: false };
+      }
+      const message = formatRemoteDirError(error, t);
       setErrorByPath((prev) => ({ ...prev, [targetPath]: message }));
-      return false;
+      return { ok: false, error: message };
     } finally {
-      if (activeRequestIdRef.current === requestId) {
-        activeRequestIdRef.current = null;
+      if (activeRequestsRef.current.get(requestKey) === requestId) {
+        activeRequestsRef.current.delete(requestKey);
       }
       if (generationRef.current === generation) {
         setLoadingPaths((prev) => {
@@ -227,7 +270,7 @@ export function RemoteProjectDialog({
         });
       }
     }
-  }, []);
+  }, [t]);
 
   const resetAndLoadHost = useCallback((profile: ConnectionProfile | null, targetPath: string) => {
     cancelPendingRequests();
@@ -245,8 +288,8 @@ export function RemoteProjectDialog({
     void (async () => {
       for (const dir of ancestors) {
         if (generationRef.current !== generation) return;
-        const ok = await loadDirectory(profile, dir, generation);
-        if (!ok) return;
+        const result = await loadDirectory(profile, dir, generation);
+        if (!result.ok) return;
       }
     })();
   }, [cancelPendingRequests, loadDirectory]);
@@ -329,27 +372,33 @@ export function RemoteProjectDialog({
 
   const handleJumpToPath = useCallback(async () => {
     if (!selectedProfile) return;
-    const normalized = normalizeRemotePathInput(pathInput);
-    if (!isValidRemoteAbsolutePath(normalized)) {
+    if (!isValidRemoteAbsolutePath(pathInput)) {
       setPathError(t('agentWorkspace.remoteProject.invalidPath'));
       return;
     }
+    const normalized = normalizeRemotePathInput(pathInput);
     setPathError(null);
     setPathInput(normalized);
-    setSelectedTreePath(normalized);
     const ancestors = ancestorRemotePaths(normalized);
+    const generation = generationRef.current;
+    for (const dir of ancestors) {
+      if (generationRef.current !== generation) return;
+      if (dir in childrenByPath && dir !== normalized) continue;
+      const result = await loadDirectory(selectedProfile, dir, generation);
+      if (!result.ok) {
+        if (result.error && generationRef.current === generation) {
+          setPathError(result.error);
+        }
+        return;
+      }
+    }
+    if (generationRef.current !== generation) return;
+    setSelectedTreePath(normalized);
     setExpandedPaths((prev) => {
       const next = new Set(prev);
       for (const dir of ancestors) next.add(dir);
       return next;
     });
-    const generation = generationRef.current;
-    for (const dir of ancestors) {
-      if (generationRef.current !== generation) return;
-      if (dir in childrenByPath && dir !== normalized) continue;
-      const ok = await loadDirectory(selectedProfile, dir, generation);
-      if (!ok) return;
-    }
   }, [childrenByPath, loadDirectory, pathInput, selectedProfile, t]);
 
   const handleRefresh = useCallback(async () => {
@@ -357,9 +406,25 @@ export function RemoteProjectDialog({
     const target = isValidRemoteAbsolutePath(selectedTreePath)
       ? normalizeRemotePathInput(selectedTreePath)
       : '/';
+    const generation = generationRef.current;
     setManualRefreshing(true);
     try {
-      await loadDirectory(selectedProfile, target, generationRef.current);
+      if (!('/' in childrenByPath)) {
+        const ancestors = ancestorRemotePaths(target);
+        setExpandedPaths((prev) => {
+          const next = new Set(prev);
+          for (const dir of ancestors) next.add(dir);
+          return next;
+        });
+        for (const dir of ancestors) {
+          if (generationRef.current !== generation) return;
+          const result = await loadDirectory(selectedProfile, dir, generation);
+          if (!result.ok) return;
+        }
+        return;
+      }
+      await loadDirectory(selectedProfile, target, generation);
+      if (generationRef.current !== generation) return;
       setExpandedPaths((prev) => {
         const next = new Set(prev);
         next.add(target);
@@ -368,7 +433,7 @@ export function RemoteProjectDialog({
     } finally {
       setManualRefreshing(false);
     }
-  }, [loadDirectory, manualRefreshing, selectedProfile, selectedTreePath]);
+  }, [childrenByPath, loadDirectory, manualRefreshing, selectedProfile, selectedTreePath]);
 
   const visibleRows = useMemo<readonly TreeRow[]>(() => {
     const rows: TreeRow[] = [];
@@ -390,11 +455,11 @@ export function RemoteProjectDialog({
 
   const handleConfirm = useCallback(() => {
     if (!selectedProfile) return;
-    const normalized = normalizeRemotePathInput(pathInput);
-    if (!isValidRemoteAbsolutePath(normalized)) {
+    if (!isValidRemoteAbsolutePath(pathInput)) {
       setPathError(t('agentWorkspace.remoteProject.invalidPath'));
       return;
     }
+    const normalized = normalizeRemotePathInput(pathInput);
     const alias = selectedProfile.name?.trim();
     onConfirm({
       profileId: selectedProfile.id,

@@ -926,4 +926,25 @@ describe('Workbench local workspace mode (M1)', () => {
     }));
     expect(listFileReferences).toHaveBeenCalledWith('agent-workspace-project-cold-2', '', secondSignal);
   });
+
+  it('does not silently fall back to a local session when selectedProjectKey points to a missing remote entry', async () => {
+    useProfileStore.setState({ profiles: [] });
+    useWorkbenchWorkspaceStore.getState().setSelectedProject('remote:prof-deleted:/srv/orphan');
+
+    const adapter = createMockAdapter();
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    await userEvent.setup().type(textbox, 'check status');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-ai-failed-draft]')).not.toBeNull();
+    });
+    expect(adapter.submit).not.toHaveBeenCalled();
+  });
 });

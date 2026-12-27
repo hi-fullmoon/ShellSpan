@@ -96,8 +96,10 @@ import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import {
+  extractProjectKeyPath,
   localProjectKey,
   normalizeWorkbenchRootPath,
+  parseRemoteProjectKey,
   projectHostLabel,
   resolveProjectDisplayName,
   useWorkbenchWorkspaceStore,
@@ -1441,6 +1443,7 @@ export function AgentWorkspaceSidebar({
     readonly originalName: string;
     readonly path: string;
     readonly endpoint: string;
+    readonly remoteLocation?: RemoteProjectLocation;
   } | null>(null);
   const [projectRenameValue, setProjectRenameValue] = useState('');
   const [removeProjectTarget, setRemoveProjectTarget] = useState<{
@@ -1578,23 +1581,32 @@ export function AgentWorkspaceSidebar({
     const groups: Array<ProjectGroupItem & { readonly addedAt: number; readonly allSessionsCount: number; readonly hasActiveSession: boolean; readonly latestActivityMs: number; readonly visible: boolean }> = [...allKeys].map((key) => {
       const entry = entryMap.get(key);
       const isRemote = entry?.location?.kind === 'remote' || key.startsWith('remote:');
-      const remoteLocation = entry?.location?.kind === 'remote' ? entry.location : undefined;
+      const path = entry?.path ?? extractProjectKeyPath(key);
+      const parsedRemoteKey = !entry && isRemote ? parseRemoteProjectKey(key) : null;
+      const discoveredProfile = parsedRemoteKey ? profileById.get(parsedRemoteKey.scope) : undefined;
+      const remoteLocation: RemoteProjectLocation | undefined = entry?.location?.kind === 'remote'
+        ? entry.location
+        : discoveredProfile
+          ? {
+              kind: 'remote',
+              profileId: discoveredProfile.id,
+              path,
+              host: discoveredProfile.host,
+              port: discoveredProfile.port,
+              username: discoveredProfile.username,
+              ...(discoveredProfile.name?.trim() ? { alias: discoveredProfile.name.trim() } : {}),
+            }
+          : undefined;
       const locationKind: 'local' | 'remote' = isRemote ? 'remote' : 'local';
-      const path = entry?.path
-        ?? (key.startsWith('local:')
-          ? key.slice('local:'.length)
-          : (() => {
-              const firstColon = key.indexOf(':', 'remote:'.length);
-              return firstColon >= 0 ? key.slice(firstColon + 1) : key;
-            })());
       const originalName = workbenchWorkspaceFolderName(path);
       const customName = entry?.displayName?.trim();
       const hasCustomName = Boolean(customName && customName !== originalName);
       const name = hasCustomName && customName ? customName : originalName;
       const matchingProfile = remoteLocation ? profileById.get(remoteLocation.profileId) : undefined;
       const profileMissing = Boolean(
-        remoteLocation && (
-          !matchingProfile
+        isRemote && (
+          !remoteLocation
+          || !matchingProfile
           || matchingProfile.host !== remoteLocation.host
           || matchingProfile.port !== remoteLocation.port
           || matchingProfile.username !== remoteLocation.username
@@ -1850,12 +1862,7 @@ export function AgentWorkspaceSidebar({
       const rawProjectPath = groupKey
         ? (entryByKey.get(groupKey)?.path
           ?? normalizedRoot
-          ?? (groupKey.startsWith('remote:')
-            ? (() => {
-                const firstColon = groupKey.indexOf(':', 'remote:'.length);
-                return firstColon >= 0 ? groupKey.slice(firstColon + 1) : null;
-              })()
-            : null))
+          ?? extractProjectKeyPath(groupKey))
         : null;
       const originalFolderName = rawProjectPath ? workbenchWorkspaceFolderName(rawProjectPath) : '';
       const originalLocation = originalFolderName && originalFolderName !== subtitle
@@ -1982,6 +1989,15 @@ export function AgentWorkspaceSidebar({
     setGeneralRenameOpen(false);
   };
 
+  const ensureRemoteEntryMaterialized = (
+    key: string,
+    remoteLocation?: RemoteProjectLocation,
+  ): void => {
+    if (!remoteLocation) return;
+    if (useWorkbenchWorkspaceStore.getState().projects.some((item) => item.key === key)) return;
+    addRemoteProject(remoteLocation);
+  };
+
   const handleOpenProjectRename = (group: ProjectGroupItem, endpoint: string): void => {
     setRenameProjectTarget({
       key: group.key,
@@ -1989,27 +2005,39 @@ export function AgentWorkspaceSidebar({
       originalName: group.originalName,
       path: group.path,
       endpoint,
+      ...(group.remoteLocation ? { remoteLocation: group.remoteLocation } : {}),
     });
     setProjectRenameValue(group.hasCustomName ? group.name : '');
   };
 
   const handleSaveProjectRename = (): void => {
     if (renameProjectTarget) {
+      ensureRemoteEntryMaterialized(renameProjectTarget.key, renameProjectTarget.remoteLocation);
       renameProjectByKey(renameProjectTarget.key, projectRenameValue);
     }
     setRenameProjectTarget(null);
   };
 
-  const handleNewProjectSession = (projectKey: string): void => {
+  const handleNewProjectSession = (group: ProjectGroupItem): void => {
+    if (group.locationKind === 'remote' && !group.remoteLocation) {
+      setRemoteProjectDialog({
+        mode: 'rebind',
+        rebindKey: group.key,
+        initialProfileId: null,
+        initialPath: group.path,
+      });
+      return;
+    }
+    ensureRemoteEntryMaterialized(group.key, group.remoteLocation);
     setExplicitGeneralDraft(false);
-    setProjectCollapsedByKey(projectKey, false);
-    useAgentWorkspaceStore.getState().enterForProjectEntry(projectKey);
+    setProjectCollapsedByKey(group.key, false);
+    useAgentWorkspaceStore.getState().enterForProjectEntry(group.key);
     projectBridge?.newSession();
   };
 
   const handleConfirmRemoteProject = (input: RemoteProjectInput): void => {
     if (remoteProjectDialog?.mode === 'rebind' && remoteProjectDialog.rebindKey) {
-      const nextKey = rebindProject(remoteProjectDialog.rebindKey, input);
+      const nextKey = rebindProject(remoteProjectDialog.rebindKey, input) ?? addRemoteProject(input);
       if (nextKey) {
         showSuccess(t('agentWorkspace.remoteProject.rebound', {
           name: `${workbenchWorkspaceFolderName(input.path)} · ${input.alias ?? input.host}`,
@@ -2910,10 +2938,14 @@ export function AgentWorkspaceSidebar({
                                 if (isFilteringGroups) {
                                   toggleFilteredGroupCollapse(`project:${group.key}`);
                                 } else {
+                                  ensureRemoteEntryMaterialized(group.key, group.remoteLocation);
                                   toggleCollapseProjectByKey(group.key);
                                 }
                               }}
-                              onTogglePin={() => togglePinProjectByKey(group.key)}
+                              onTogglePin={() => {
+                                ensureRemoteEntryMaterialized(group.key, group.remoteLocation);
+                                togglePinProjectByKey(group.key);
+                              }}
                               onRename={() => handleOpenProjectRename(group, copyTarget)}
                               onRemove={() => setRemoveProjectTarget({
                                 key: group.key,
@@ -2921,14 +2953,14 @@ export function AgentWorkspaceSidebar({
                                 path: copyTarget,
                                 hasCustomName: group.hasCustomName,
                               })}
-                              onNewSession={() => handleNewProjectSession(group.key)}
+                              onNewSession={() => handleNewProjectSession(group)}
                               onCopyPath={() => handleCopyText(copyTarget, t('agentWorkspace.sidebar.copyPathDone'))}
                               onRevealPath={group.locationKind === 'local' && canRevealProjectLocally ? () => {
                                 void invokeRevealPath(group.path).catch((reason: unknown) => {
                                   showError(reason instanceof Error ? reason.message : String(reason));
                                 });
                               } : undefined}
-                              onRebind={group.locationKind === 'remote' && group.remoteLocation ? () => {
+                              onRebind={group.locationKind === 'remote' ? () => {
                                 setRemoteProjectDialog({
                                   mode: 'rebind',
                                   rebindKey: group.key,
@@ -3202,10 +3234,14 @@ export function AgentWorkspaceSidebar({
                                 if (isFilteringGroups) {
                                   toggleFilteredGroupCollapse(`project:${group.key}`);
                                 } else {
+                                  ensureRemoteEntryMaterialized(group.key, group.remoteLocation);
                                   toggleCollapseProjectByKey(group.key);
                                 }
                               }}
-                              onTogglePin={() => togglePinProjectByKey(group.key)}
+                              onTogglePin={() => {
+                                ensureRemoteEntryMaterialized(group.key, group.remoteLocation);
+                                togglePinProjectByKey(group.key);
+                              }}
                               onRename={() => handleOpenProjectRename(group, copyTarget)}
                               onRemove={() => setRemoveProjectTarget({
                                 key: group.key,
@@ -3213,14 +3249,14 @@ export function AgentWorkspaceSidebar({
                                 path: copyTarget,
                                 hasCustomName: group.hasCustomName,
                               })}
-                              onNewSession={() => handleNewProjectSession(group.key)}
+                              onNewSession={() => handleNewProjectSession(group)}
                               onCopyPath={() => handleCopyText(copyTarget, t('agentWorkspace.sidebar.copyPathDone'))}
                               onRevealPath={group.locationKind === 'local' && canRevealProjectLocally ? () => {
                                 void invokeRevealPath(group.path).catch((reason: unknown) => {
                                   showError(reason instanceof Error ? reason.message : String(reason));
                                 });
                               } : undefined}
-                              onRebind={group.locationKind === 'remote' && group.remoteLocation ? () => {
+                              onRebind={group.locationKind === 'remote' ? () => {
                                 setRemoteProjectDialog({
                                   mode: 'rebind',
                                   rebindKey: group.key,

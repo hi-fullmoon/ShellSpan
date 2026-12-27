@@ -2635,4 +2635,70 @@ describe('AgentWorkspaceSidebar', () => {
     expect(useWorkbenchWorkspaceStore.getState().projects.find((item) => item.key === projectKey)?.displayName).toBeUndefined();
     expect(within(refreshedGroup).getByText('bijie-report')).toBeVisible();
   });
+
+  it('materializes auto-discovered remote projects with matching profiles and prompts rebind for orphaned ones', async () => {
+    const user = userEvent.setup();
+    const projectBridge = makeBridge({
+      sessions: [
+        makeSummary({
+          id: 'agent-workspace-project-auto-live',
+          title: 'Live remote history',
+          workspaceRoot: '/srv/live-app',
+          projectKey: 'remote:prof-live:/srv/live-app',
+        }),
+        makeSummary({
+          id: 'agent-workspace-project-auto-orphan',
+          title: 'Orphan remote history',
+          workspaceRoot: '/srv/orphan-app',
+          projectKey: 'remote:ops@10.0.0.9:22:/srv/orphan-app',
+        }),
+      ],
+    });
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-live',
+          name: 'prod-live',
+          host: '175.178.66.45',
+          port: 22,
+          username: 'root',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar projectBridge={projectBridge} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    // Fallback host:port key extracts the folder name cleanly (not "22:/srv/orphan-app").
+    const orphanGroup = document.querySelector('[data-project-key="remote:ops@10.0.0.9:22:/srv/orphan-app"]') as HTMLElement;
+    expect(orphanGroup).not.toBeNull();
+    expect(within(orphanGroup).getByText('orphan-app')).toBeVisible();
+    expect(within(orphanGroup).getByText(t('agentWorkspace.sidebar.profileMissing'))).toBeVisible();
+
+    // Clicking New Session on an orphaned remote project opens Rebind instead of starting a local session.
+    await user.click(within(orphanGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.newProjectSession', { name: 'orphan-app' }),
+    }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    expect(screen.getByText(t('agentWorkspace.remoteProject.rebindTitle'))).toBeVisible();
+    expect(projectBridge.newSession).not.toHaveBeenCalled();
+
+    // Close the rebind dialog and verify the live auto-discovered remote project materializes on New Session.
+    await user.click(screen.getByRole('button', { name: t('common.cancel') }));
+    const liveGroup = document.querySelector('[data-project-key="remote:prof-live:/srv/live-app"]') as HTMLElement;
+    expect(liveGroup).not.toBeNull();
+    await user.click(within(liveGroup).getByRole('button', {
+      name: t('agentWorkspace.sidebar.newProjectSession', { name: 'live-app' }),
+    }));
+    expect(useWorkbenchWorkspaceStore.getState().projects.some(
+      (entry) => entry.key === 'remote:prof-live:/srv/live-app',
+    )).toBe(true);
+    expect(projectBridge.newSession).toHaveBeenCalledTimes(1);
+  });
 });

@@ -116,15 +116,29 @@ export function workbenchWorkspaceFolderName(path: string): string {
   return parts[parts.length - 1] ?? normalized;
 }
 
-function projectKeyPath(key: string): string {
+export function parseRemoteProjectKey(
+  key: string,
+): { readonly scope: string; readonly path: string } | null {
+  const trimmed = key.trim();
+  if (!trimmed.startsWith('remote:')) return null;
+  const rest = trimmed.slice('remote:'.length);
+  // Remote keys are `remote:<profileId>:<absPath>` or fallback `remote:<user>@<host>:<port>:<absPath>`.
+  // Locate the `:/` boundary when present so `:port:` in fallback keys is never misparsed as part of the path.
+  const pathBoundary = rest.indexOf(':/');
+  const colonIndex = pathBoundary >= 0 ? pathBoundary : rest.indexOf(':');
+  if (colonIndex <= 0) return null;
+  const scope = rest.slice(0, colonIndex).trim();
+  const path = normalizeWorkbenchRootPath(rest.slice(colonIndex + 1));
+  if (!scope || !path) return null;
+  return { scope, path };
+}
+
+export function extractProjectKeyPath(key: string): string {
   if (key.startsWith('local:')) {
     return normalizeWorkbenchRootPath(key.slice('local:'.length)) ?? key.slice('local:'.length);
   }
-  if (key.startsWith('remote:')) {
-    const firstColon = key.indexOf(':', 'remote:'.length);
-    const raw = firstColon >= 0 ? key.slice(firstColon + 1) : key;
-    return normalizeWorkbenchRootPath(raw) ?? raw;
-  }
+  const parsedRemote = parseRemoteProjectKey(key);
+  if (parsedRemote) return parsedRemote.path;
   return normalizeWorkbenchRootPath(key) ?? key;
 }
 
@@ -139,7 +153,7 @@ export function resolveProjectDisplayName(
     if (entry) {
       return entry.displayName ?? workbenchWorkspaceFolderName(entry.path);
     }
-    return workbenchWorkspaceFolderName(projectKeyPath(trimmed));
+    return workbenchWorkspaceFolderName(extractProjectKeyPath(trimmed));
   }
   const normalized = normalizeWorkbenchRootPath(trimmed) ?? trimmed;
   const entry = projects.find((item) => item.key === localProjectKey(normalized));
@@ -235,16 +249,30 @@ function normalizeProjects(rawProjects: unknown): readonly WorkspaceProjectEntry
   return normalized;
 }
 
-function normalizePathList(rawList: unknown): readonly string[] {
+function normalizeHiddenRootToken(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('remote:')) {
+    const parsed = parseRemoteProjectKey(trimmed);
+    return parsed ? `remote:${parsed.scope}:${parsed.path}` : null;
+  }
+  if (trimmed.startsWith('local:')) {
+    const path = normalizeWorkbenchRootPath(trimmed.slice('local:'.length));
+    return path ? localProjectKey(path) : null;
+  }
+  return normalizeWorkbenchRootPath(trimmed);
+}
+
+function normalizeHiddenAutoRootList(rawList: unknown): readonly string[] {
   if (!Array.isArray(rawList)) return [];
   const seen = new Set<string>();
   const result: string[] = [];
   for (const item of rawList) {
     if (typeof item !== 'string') continue;
-    const path = normalizeWorkbenchRootPath(item);
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
-    result.push(path);
+    const token = normalizeHiddenRootToken(item);
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    result.push(token);
   }
   return result;
 }
@@ -282,7 +310,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV3 {
     const selectedProjectKey = rawSelectedKey && projects.some((entry) => entry.key === rawSelectedKey)
       ? rawSelectedKey
       : (selectedRoot ? localProjectKey(selectedRoot) : null);
-    const hiddenAutoRoots = normalizePathList(parsed.hiddenAutoRoots);
+    const hiddenAutoRoots = normalizeHiddenAutoRootList(parsed.hiddenAutoRoots);
     const pinnedSessionIds = normalizeSessionIdList(parsed.pinnedSessionIds);
     const viewMode: WorkspaceSidebarViewMode = parsed.viewMode === 'recent' ? 'recent' : 'grouped';
     const sortBy: WorkspaceProjectSortBy = parsed.sortBy === 'name'

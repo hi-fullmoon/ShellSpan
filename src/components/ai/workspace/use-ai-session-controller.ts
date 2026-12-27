@@ -1106,6 +1106,9 @@ export function useAiSessionController({
             },
           };
         }
+        if (wsState.selectedProjectKey?.startsWith('remote:')) {
+          throw new Error(t('agentWorkspace.remoteProject.profileMissing'));
+        }
         const mountedRoot = workspaceRoot ?? workbenchSelectedRoot ?? undefined;
         const sessionId = `agent-workspace-project-${generateCompactUuid()}`;
         return {
