@@ -6,6 +6,7 @@ import { AiConversationNodeList } from '../workspace/ai-conversation-node-seat';
 import { createAiComposerState } from '@/lib/ai/composer-machine';
 import { projectAgentChatNodes } from '@/lib/ai/conversation-projection';
 import { taskTokenBudgetView } from '@/tests/fixtures/task-token-budget';
+import { conversationFoldRecording } from '@/tests/fixtures/conversation-fold-runtime';
 import type { AgentSessionEvent } from '@/types/agent-session';
 import type { Locale } from '@/types';
 import capture from '@/tests/fixtures/agent-skills-runtime.json';
@@ -23,6 +24,18 @@ export async function mount(host: HTMLElement, locale: Locale = 'zh-CN') {
   const user = view.nodes.find(node => node.kind === 'userMessage');
   if (!user) throw new Error('Recorded user input is required');
   const events = capture as unknown as AgentSessionEvent[];
+  const directEvents = conversationFoldRecording.direct.events;
+  const directFirstChunk = directEvents.findIndex(event => event.type === 'assistant/chunk');
+  const directUser = {
+    ...user,
+    key: 'user:direct-continuity',
+    sessionId: directEvents[0]?.sessionId ?? user.sessionId,
+    turnId: directEvents[0]?.turnId ?? user.turnId,
+    messageId: 'direct-continuity',
+    clientSubmissionId: undefined,
+    content: 'ping',
+    delivery: 'committed' as const,
+  };
   return {
     delivery(delivery: 'pending' | 'committed' | 'failed') {
       flushSync(() => root.render(<AiConversationNodeList nodes={[{ ...user, delivery }]} />));
@@ -40,6 +53,20 @@ export async function mount(host: HTMLElement, locale: Locale = 'zh-CN') {
       flushSync(() => root.render(<AiConversation
         nodes={projectAgentChatNodes(events.slice(0, length)).filter(node => node.kind !== 'systemPrompt')}
         status={status} throughSeq={events[length - 1]?.seq ?? null} />));
+    },
+    direct(stage: 'submitted' | 'started' | 'streaming' | 'completed') {
+      const sliceLength = stage === 'submitted'
+        ? 0
+        : stage === 'started'
+          ? directFirstChunk
+          : stage === 'streaming'
+            ? directFirstChunk + 1
+            : directEvents.length;
+      const slice = sliceLength === 0 ? [] : projectAgentChatNodes(directEvents.slice(0, sliceLength));
+      flushSync(() => root.render(<AiConversation
+        nodes={[directUser, ...slice]}
+        status={stage === 'completed' ? 'idle' : 'running'}
+        throughSeq={sliceLength === 0 ? null : (directEvents[sliceLength - 1]?.seq ?? null)} />));
     },
     firstVisibleProcess: events.findIndex((_, index) => projectAgentChatNodes(events.slice(0, index + 1))
       .some(node => node.kind === 'turnProcess' && node.children.some(child => child.kind === 'contextInjection'

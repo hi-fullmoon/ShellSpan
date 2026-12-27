@@ -64,7 +64,6 @@ type AiConversationNodeRendererProps<Kind extends AiConversationNode['kind']> = 
   readonly turnProcess?: AiConversationNodeOf<'turnProcess'>;
   readonly deferMessageActions?: boolean;
   readonly processControlOnly?: boolean;
-  readonly hasResponse?: boolean;
   readonly processPanelIds?: string;
   readonly renderers?: AiConversationNodeRendererMap;
   readonly onOpenStoredOutput?: (node: AiConversationNodeOf<'tool'>, artifactId: string) => void;
@@ -867,6 +866,12 @@ export function isVisibleTurnProcessChild(
   return true;
 }
 
+export function hasVisibleTurnProcessChildren(
+  node: AiConversationNodeOf<'turnProcess'>,
+): boolean {
+  return node.children.some((child) => isVisibleTurnProcessChild(child, node.children));
+}
+
 function turnProcessSummary(node: AiConversationNodeOf<'turnProcess'>, t: ReturnType<typeof useI18n>['t']): string {
   const counts = new Map<AiConversationNodeOf<'turnProcess'>['children'][number]['kind'], number>();
   for (const child of node.children) {
@@ -1027,11 +1032,9 @@ function TurnProcessRow({
   onOpenStoredOutput,
   renderers = aiConversationNodeRenderers,
   processControlOnly,
-  hasResponse,
   processPanelIds,
 }: AiConversationNodeRendererProps<'turnProcess'>) {
-  if (!node.children.some((child) => isVisibleTurnProcessChild(child, node.children))
-    && !(processControlOnly && hasResponse && !node.hasEndBoundary)) return null;
+  if (!hasVisibleTurnProcessChildren(node)) return null;
   const key = turnProcessDisclosureKey(node);
   return <TurnProcessDisclosure key={key} node={node} renderers={renderers} onOpenStoredOutput={onOpenStoredOutput} onOpenArtifact={onOpenArtifact} processControlOnly={processControlOnly} processPanelIds={processPanelIds} />;
 }
@@ -1070,7 +1073,6 @@ function renderNode(
   inTurnProcess = false,
   deferMessageActions = false,
   processControlOnly = false,
-  hasResponse = false,
   processPanelIds?: string,
   turnProcess?: AiConversationNodeOf<'turnProcess'>,
   groupedTools?: readonly AiConversationNodeOf<'tool'>[],
@@ -1112,7 +1114,6 @@ function renderNode(
         onOpenStoredOutput,
         onOpenArtifact,
         processControlOnly,
-        hasResponse,
         processPanelIds,
       });
     case 'turnTail':
@@ -1189,7 +1190,6 @@ const ConversationNodeContent = React.memo(
       inTurnProcess,
       false,
       false,
-      false,
       undefined,
       undefined,
       groupedTools,
@@ -1230,7 +1230,6 @@ export const AiConversationNodeSeat = React.memo(
     inTurnProcess = false,
     turnProcess,
     processControlOnly = false,
-    hasResponse = false,
     processPanelIds,
   }: {
     readonly node: AiConversationNode;
@@ -1243,7 +1242,6 @@ export const AiConversationNodeSeat = React.memo(
     readonly inTurnProcess?: boolean;
     readonly turnProcess?: AiConversationNodeOf<'turnProcess'>;
     readonly processControlOnly?: boolean;
-    readonly hasResponse?: boolean;
     readonly processPanelIds?: string;
     readonly onOpenStoredOutput?: (node: AiConversationNodeOf<'tool'>, artifactId: string) => void;
     readonly onOpenArtifact?: (node: AiConversationNodeOf<'artifact'>) => void;
@@ -1264,7 +1262,6 @@ export const AiConversationNodeSeat = React.memo(
           inTurnProcess,
           deferMessageActions,
           processControlOnly,
-          hasResponse,
           processPanelIds,
           turnProcess,
           groupedTools,
@@ -1280,7 +1277,6 @@ export const AiConversationNodeSeat = React.memo(
     previous.inTurnProcess === next.inTurnProcess &&
     previous.turnProcess === next.turnProcess &&
     previous.processControlOnly === next.processControlOnly &&
-    previous.hasResponse === next.hasResponse &&
     previous.processPanelIds === next.processPanelIds &&
     sameGroupedTools(previous.groupedTools, next.groupedTools) &&
     sameConversationNode(previous.node, next.node),

@@ -15,7 +15,7 @@ import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-statu
 import { MessageScroller, type MessageScrollerHandle, type MessageScrollerVisibleNode } from '../chat-primitives';
 import { conversationItemId, createConversationTurnExtractor, type AiConversationTurnSummary } from '@/lib/ai/conversation-turns';
 import { AiConversationTurnNav } from './ai-conversation-turn-nav';
-import { AiConversationNodeSeat, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
+import { AiConversationNodeSeat, hasVisibleTurnProcessChildren, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
 import { AiTurnFileBaselinesContext, useStableConversationTurnBaselines } from './ai-turn-changes-summary';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { conversationRows, type AiConversationRow } from './ai-conversation-rows';
@@ -34,7 +34,7 @@ const PendingResponseIndicator = memo(function PendingResponseIndicator({ proces
   const { t } = useI18n();
   return (
     <Marker
-      className={cn('ai-turn-status inline-flex min-h-8 w-fit self-start items-center whitespace-nowrap', processing ? 'gap-0' : 'gap-1')}
+      className={cn('ai-turn-status inline-flex min-h-6 w-fit self-start items-center whitespace-nowrap', processing ? 'gap-0' : 'gap-1')}
       role="status"
       aria-live="polite"
       data-ai-thinking-indicator={continuing ? undefined : ''}
@@ -125,7 +125,7 @@ const AgentWaitingIndicator = memo(function AgentWaitingIndicator({
   const showRetryNow = isNetworkWait && Boolean(onWakeRetry);
   const marker = (
     <Marker
-      className="ai-turn-status inline-flex min-h-6.5 max-w-full w-fit self-start items-center gap-1"
+      className="ai-turn-status inline-flex min-h-6 max-w-full w-fit self-start items-center gap-1"
       role="status"
       aria-live="polite"
       data-ai-running-indicator=""
@@ -167,7 +167,6 @@ const ConversationRow = memo(function ConversationRow({
   indicator,
   process,
   processMember,
-  hasResponse,
   groupedTools,
   panelId,
   ...props
@@ -194,15 +193,21 @@ const ConversationRow = memo(function ConversationRow({
     if (process && processMember && bodyMounted && ref.current) return registerProcessMember(process, ref.current);
   }, [bodyMounted, processKey, processMember]);
   return (
-    <Collapsible className="ai-conversation-row flex min-w-0 flex-col gap-4" open={!processMember || open}
-      data-ai-process-owner={processMember ? process?.key : undefined}>
+    <Collapsible
+      className={cn(
+        'ai-conversation-row flex min-w-0 flex-col',
+        props.node.kind === 'userMessage' ? 'gap-3' : 'gap-4',
+      )}
+      open={!processMember || open}
+      data-ai-process-owner={processMember ? process?.key : undefined}
+    >
       <CollapsibleContent id={panelId} keepMounted className="ai-conversation-row-panel">
         <div ref={ref} className="ai-conversation-row-body" data-ai-process-child={processMember ? props.node.kind : undefined}
           data-ai-process-child-key={processMember ? props.node.key : undefined}>
           {bodyMounted && <AiConversationNodeSeat {...props} inTurnProcess={processMember}
             groupedTools={groupedTools}
             turnProcess={props.node.kind === 'turnTail' ? process : undefined}
-            processControlOnly={props.node.kind === 'turnProcess'} hasResponse={hasResponse} />}
+            processControlOnly={props.node.kind === 'turnProcess'} />}
         </div>
       </CollapsibleContent>
       {indicator && (props.node.kind === 'turnTail' ? <div className="ml-1.5">{indicator}</div> : indicator)}
@@ -475,7 +480,7 @@ export const AiConversation = memo(function AiConversation({
     allNodes.flatMap((node) => (node.kind === 'turnProcess' && node.hasStartBoundary ? [`${node.sessionId}:${node.turnId}`] : [])),
   );
   const showAskThinking = (running || pending) && runningIndicator === 'ask' && !visibleResponseStarted;
-  const processResponseStarted = latestProcess?.children.some((node) => isVisibleTurnProcessChild(node, latestProcess.children));
+  const processResponseStarted = latestProcess ? hasVisibleTurnProcessChildren(latestProcess) : false;
   const showAgentThinking =
     status === 'running' &&
     runningIndicator === 'agent' &&
@@ -493,10 +498,10 @@ export const AiConversation = memo(function AiConversation({
   );
   const processingAtTail =
     (lastNode?.kind === 'turnProcess' && lastNode.status === 'running'
-      && lastNode.children.some((node) => isVisibleTurnProcessChild(node, lastNode.children)))
+      && hasVisibleTurnProcessChildren(lastNode))
     || (sameActiveTurn && lastNode?.kind === 'assistantMessage'
-      && (lastNode.state === 'streaming' || lastNode.partialReason !== undefined))
-    || (sameActiveTurn && Boolean(processResponseStarted)
+      && (lastNode.state === 'streaming' || (processResponseStarted && lastNode.partialReason !== undefined)))
+    || (sameActiveTurn && processResponseStarted
       && (lastNode?.kind === 'artifact' || lastNode?.kind === 'compaction'));
   const compacting = allNodes.some(
     (node) =>
@@ -522,7 +527,7 @@ export const AiConversation = memo(function AiConversation({
     && runningIndicator === 'agent'
     && sameActiveTurn
     && lastNode?.kind === 'assistantMessage'
-    && (lastNode.state === 'streaming' || lastNode.partialReason !== undefined);
+    && (lastNode.state === 'streaming' || (processResponseStarted && lastNode.partialReason !== undefined));
   const showAgentProcessing = (status === 'running' && runningIndicator === 'agent' && !processingAtTail && !compacting)
     || stalledMidStream;
   // Keep the trailing status in the last message row. A separate status item
@@ -581,14 +586,13 @@ export const AiConversation = memo(function AiConversation({
         )
       }
     >
-      {rows.map(({ node, process, processMember, hasResponse, groupedTools, processChildKeys }, index) => (
+      {rows.map(({ node, process, processMember, groupedTools, processChildKeys }, index) => (
         <ConversationRow
           key={conversationItemId(node)}
           node={node}
           renderers={renderers}
           process={process}
           processMember={processMember}
-          hasResponse={hasResponse}
           groupedTools={groupedTools}
           panelId={`${panelPrefix}:${node.key}`}
           processPanelIds={node.kind === 'turnProcess'
@@ -600,7 +604,8 @@ export const AiConversation = memo(function AiConversation({
             'ai-conversation-row-slot flex flex-col gap-4',
             processMember && 'ai-conversation-process-item',
             node.kind === 'assistantMessage' && 'ai-conversation-assistant-item',
-            node.kind === 'assistantMessage' && process && (processMember || !process.hasEndBoundary)
+            node.kind === 'assistantMessage' && process
+              && (processMember || (!process.hasEndBoundary && hasVisibleTurnProcessChildren(process)))
               && 'ai-conversation-process-prose',
             node.kind === 'turnProcess' && 'ai-conversation-process-control',
             node.kind === 'turnTail' && '-ml-1.5',

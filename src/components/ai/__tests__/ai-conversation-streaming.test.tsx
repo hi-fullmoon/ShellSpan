@@ -7,6 +7,7 @@ import { agentSessionBaselineScenarios } from '@/tests/fixtures/agent-session-ba
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import skillsCapture from '@/tests/fixtures/agent-skills-runtime.json';
+import { conversationFoldRecording } from '@/tests/fixtures/conversation-fold-runtime';
 import type { AgentSessionEvent } from '@/types/agent-session';
 import { inboxTimelineEvidence } from '@/tests/fixtures/agent-inbox-timeline';
 import { withOptimisticConversationNodes } from '@/lib/ai/optimistic-submission';
@@ -296,4 +297,71 @@ it('opens completed history without top-anchoring and anchors newly submitted tu
   expect([...container.querySelectorAll<HTMLElement>('[data-scroll-anchor="true"]')].map((item) => item.dataset.messageId))
     .toEqual(['user:fresh-question']);
   expect(container.querySelector('[data-message-scroller-spacer]')).not.toHaveClass('hidden');
+});
+
+it('omits an empty process header during direct-answer streaming while keeping recovery processing visible', async () => {
+  useAppStore.setState({ locale: 'zh-CN' });
+  await initI18n('zh-CN');
+  const directEvents = conversationFoldRecording.direct.events;
+  const firstChunk = directEvents.findIndex((event) => event.type === 'assistant/chunk');
+  const userTemplate = projectAgentChatNodes(skillsCapture as unknown as AgentSessionEvent[])
+    .find((node) => node.kind === 'userMessage');
+  if (!userTemplate || userTemplate.kind !== 'userMessage') throw new Error('Recorded user input is required');
+  const directTurnId = directEvents[0]?.turnId ?? 'direct-turn';
+  const directSessionId = directEvents[0]?.sessionId ?? 'direct-session';
+  const user = {
+    ...userTemplate,
+    key: 'user:direct-ping',
+    sessionId: directSessionId,
+    turnId: directTurnId,
+    messageId: 'direct-ping',
+    clientSubmissionId: undefined,
+    content: 'ping',
+    delivery: 'committed' as const,
+  };
+
+  // Before the first chunk, an empty turnProcess row hosts the 24px processing indicator.
+  const waitingNodes = [user, ...projectAgentChatNodes(directEvents.slice(0, firstChunk))];
+  const { container, rerender } = render(
+    <AiConversation nodes={waitingNodes} status="running" throughSeq={directEvents[firstChunk - 1]?.seq ?? null} />,
+  );
+  const thinking = container.querySelector('[data-ai-thinking-indicator]');
+  expect(thinking).toBeInTheDocument();
+  expect(thinking).toHaveClass('min-h-6');
+  expect(container.querySelector('.ai-turn-process-trigger')).toBeNull();
+
+  // During direct streaming, no empty process header or process-prose gap is inserted above the answer.
+  const streamingNodes = [user, ...projectAgentChatNodes(directEvents.slice(0, firstChunk + 1))];
+  rerender(
+    <AiConversation nodes={streamingNodes} status="running" throughSeq={directEvents[firstChunk]?.seq ?? null} />,
+  );
+  expect(container.querySelector('.ai-turn-process-trigger')).toBeNull();
+  expect(container.querySelector('[data-ai-thinking-indicator]')).toBeNull();
+  expect(container.querySelector('[data-ai-running-indicator]')).toBeNull();
+  const streamingSeat = container.querySelector('[data-ai-node-kind="assistantMessage"]')
+    ?.closest('[data-slot="message-scroller-item"]');
+  expect(streamingSeat).toHaveClass('ai-conversation-assistant-item');
+  expect(streamingSeat).not.toHaveClass('ai-conversation-process-prose');
+
+  // A partial failure before any visible process child retains a trailing processing indicator while running.
+  const partialFailedNodes = streamingNodes.map((node) => (
+    node.kind === 'assistantMessage'
+      ? { ...node, state: 'failed' as const, partialReason: 'requestFailed' as const }
+      : node
+  ));
+  rerender(
+    <AiConversation nodes={partialFailedNodes} status="running" throughSeq={directEvents[firstChunk]?.seq ?? null} />,
+  );
+  expect(container.querySelector('.ai-turn-process-trigger')).toBeNull();
+  expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('处理中');
+
+  // Settling the direct turn keeps the same assistant seat without any process header.
+  const completedNodes = [user, ...projectAgentChatNodes(directEvents)];
+  rerender(
+    <AiConversation nodes={completedNodes} status="idle" throughSeq={directEvents[directEvents.length - 1]?.seq ?? null} />,
+  );
+  expect(container.querySelector('.ai-turn-process-trigger')).toBeNull();
+  expect(container.querySelector('[data-ai-node-kind="assistantMessage"]')?.closest('[data-slot="message-scroller-item"]'))
+    .toBe(streamingSeat);
+  expect(container.querySelector('[data-ai-node-kind="turnTail"]')).toBeInTheDocument();
 });

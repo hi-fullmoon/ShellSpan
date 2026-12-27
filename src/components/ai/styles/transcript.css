@@ -29,6 +29,17 @@
   display: none;
 }
 
+/* Empty panels still supply the row's top inset; suppress the sibling gap so
+   trailing status indicators do not double-count spacing before output starts. */
+.ai-conversation-row:has(> .ai-conversation-row-panel > .ai-conversation-row-body:empty),
+.ai-conversation-row:has(> .ai-conversation-row-panel > .ai-conversation-row-body > .ai-transcript-flow-item:only-child:empty) {
+  gap: 0;
+}
+
+.ai-conversation-row:has(> .ai-conversation-row-panel[hidden]):has(> :not(.ai-conversation-row-panel)) {
+  padding-top: 16px;
+}
+
 .ai-conversation-row-slot {
   --ai-conversation-row-gap: 16px;
   --ai-conversation-row-inset: 20px;
@@ -52,7 +63,9 @@
   --ai-conversation-row-gap: 4px;
 }
 
-.ai-conversation-content > .ai-conversation-row-slot.ai-conversation-assistant-item {
+.ai-conversation-content > .ai-conversation-row-slot.ai-conversation-process-control,
+.ai-conversation-content > .ai-conversation-row-slot.ai-conversation-assistant-item,
+.ai-conversation-content > .ai-conversation-row-slot:has(.ai-ask-reasoning-row) {
   --ai-conversation-row-gap: 12px;
 }
 

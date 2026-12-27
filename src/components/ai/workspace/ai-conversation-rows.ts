@@ -16,7 +16,6 @@ export interface AiConversationRow {
   readonly node: AiConversationNode;
   readonly process?: AiConversationNodeOf<'turnProcess'>;
   readonly processMember?: boolean;
-  readonly hasResponse?: boolean;
   readonly groupedTools?: readonly AiConversationNodeOf<'tool'>[];
   readonly processChildKeys?: readonly string[];
 }
@@ -216,7 +215,6 @@ export function conversationRows(nodes: readonly AiConversationNode[]): AiConver
   const rows: AiConversationRow[] = [];
   let process: AiConversationNodeOf<'turnProcess'> | undefined;
   let turnProcesses: AiConversationNodeOf<'turnProcess'>[] = [];
-  let controlIndex = -1;
   for (const node of nodes) {
     if (node.kind === 'turnProcess') {
       if (
@@ -229,7 +227,6 @@ export function conversationRows(nodes: readonly AiConversationNode[]): AiConver
         turnProcesses.push(node);
       }
       process = node;
-      controlIndex = rows.length;
       const entries = groupTurnProcessChildren(node.children);
       let processChildKeys = processChildKeysCache.get(entries);
       if (!processChildKeys) {
@@ -257,9 +254,6 @@ export function conversationRows(nodes: readonly AiConversationNode[]): AiConver
           turnProcesses = [];
         }
         process = undefined;
-      }
-      if (node.kind === 'assistantMessage' && process) {
-        rows[controlIndex] = { ...rows[controlIndex], hasResponse: true };
       }
       const tailProcess = node.kind === 'turnTail' && process && turnProcesses.length > 1
         ? {

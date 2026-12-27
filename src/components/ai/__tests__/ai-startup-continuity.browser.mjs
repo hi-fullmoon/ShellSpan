@@ -105,7 +105,7 @@ try {
         });
         assert.deepEqual(pendingGeometry, completedGeometry,
           'Processing and completed rows must retain the same height and label center');
-        assert.equal(completedGeometry.height, 32);
+        assert.equal(completedGeometry.height, 24);
         assert.equal(await page.locator('[data-ai-running-indicator] [data-slot="spinner"]').count(), 1,
           'A completed turn must retain processing while the session is still running');
         await page.screenshot({ path: `/tmp/shellspan-processing-tail-${engine.name()}-${width}.png` });
@@ -117,6 +117,28 @@ try {
         assert.equal(preservedFooter, true, 'Settling the runtime must preserve the completed footer');
         assert.equal(await page.locator('[data-ai-processing]').count(), 0,
           'Processing must clear when the runtime becomes idle');
+        await page.evaluate(() => window.startup.direct('submitted'));
+        await page.locator('[data-ai-thinking-indicator]').waitFor({ state: 'visible' });
+        const submittedProcessing = await page.locator('[data-ai-thinking-indicator]').evaluate(statusGeometry);
+        await page.evaluate(() => window.startup.direct('started'));
+        await page.locator('[data-ai-thinking-indicator]').waitFor({ state: 'visible' });
+        const startedProcessing = await page.locator('[data-ai-thinking-indicator]').evaluate(statusGeometry);
+        assert.deepEqual(startedProcessing, submittedProcessing,
+          `turn/start empty process row must not shift Processing in ${engine.name()} ${locale} ${width}px`);
+        await page.evaluate(() => window.startup.direct('streaming'));
+        const directAnswer = page.locator('[data-ai-node-kind="assistantMessage"] .ai-assistant-markdown p').first();
+        await directAnswer.waitFor({ state: 'visible' });
+        assert.equal(await page.locator('.ai-turn-process').count(), 0,
+          'Direct-answer streaming must not mount an empty process header');
+        const streamingTop = await directAnswer.evaluate(element => element.getBoundingClientRect().top);
+        assert.ok(Math.abs(streamingTop - startedProcessing[1].y) < 1,
+          `Direct-answer first line must align with initial Processing without jumping: ${streamingTop} vs ${startedProcessing[1].y}`);
+        await page.evaluate(() => window.startup.direct('completed'));
+        await page.locator('[data-ai-node-kind="turnTail"]').waitFor({ state: 'visible' });
+        assert.equal(await page.locator('.ai-turn-process').count(), 0);
+        const completedTop = await directAnswer.evaluate(element => element.getBoundingClientRect().top);
+        assert.ok(Math.abs(completedTop - streamingTop) < 0.5,
+          `Completing a direct answer must not shift text vertically: ${completedTop} vs ${streamingTop}`);
         await page.evaluate(() => window.startup.delivery('pending'));
         const bubble = page.locator('.ai-message-bubble-user');
         await bubble.waitFor();
