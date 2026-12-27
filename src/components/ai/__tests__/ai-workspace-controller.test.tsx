@@ -4682,4 +4682,49 @@ describe('Queue mutation controller', () => {
     expect(screen.getByRole('button', { name: t('ai.workspace.question.actionCancel') })).toBeEnabled();
     expect(screen.getByRole('button', { name: t('ai.workspace.question.actionChangePlan') })).toBeEnabled();
   });
+
+  it('creates terminal and workbench sessions with prefixed 32-hex UUIDs and independent task IDs', async () => {
+    const terminalId = 'd183b2d0-b35c-4318-9bc7-413a87425790';
+    connectedTerminal(terminalId);
+    const agent = adapter({
+      submit: vi.fn(async (_sessionId, input) => ({
+        sessionId: input.create?.request.sessionId ?? 'created',
+        clientOperationId: input.clientOperationId,
+        mode: input.mode,
+      })),
+    });
+
+    const terminalHook = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(terminalHook.result.current.canStartAgent).toBe(true));
+    act(() => {
+      terminalHook.result.current.setDraft('check logs');
+      terminalHook.result.current.submit('primary');
+    });
+
+    await waitFor(() => expect(agent.submit).toHaveBeenCalledOnce());
+    const terminalCreate = vi.mocked(agent.submit).mock.calls[0]?.[1]?.create;
+    expect(terminalCreate?.kind).toBe('agent');
+    if (terminalCreate?.kind === 'agent') {
+      expect(terminalCreate.request.sessionId).toMatch(/^agent-[0-9a-f]{32}$/);
+      expect(terminalCreate.request.sessionId).not.toContain(terminalId);
+      expect(terminalCreate.request.taskId).toMatch(/^task-[0-9a-f]{32}$/);
+    }
+    terminalHook.unmount();
+
+    vi.mocked(agent.submit).mockClear();
+    const workbenchHook = renderHook(() => useAiSessionController({ scope: 'workbench', adapter: agent }));
+    await waitFor(() => expect(workbenchHook.result.current.canStartAgent).toBe(true));
+    act(() => {
+      workbenchHook.result.current.setDraft('quick question');
+      workbenchHook.result.current.submit('primary');
+    });
+
+    await waitFor(() => expect(agent.submit).toHaveBeenCalledOnce());
+    const workbenchCreate = vi.mocked(agent.submit).mock.calls[0]?.[1]?.create;
+    expect(workbenchCreate?.kind).toBe('agent');
+    if (workbenchCreate?.kind === 'agent') {
+      expect(workbenchCreate.request.sessionId).toMatch(/^ask-workbench-[0-9a-f]{32}$/);
+      expect(workbenchCreate.request.taskId).toMatch(/^conversation-[0-9a-f]{32}$/);
+    }
+  });
 });

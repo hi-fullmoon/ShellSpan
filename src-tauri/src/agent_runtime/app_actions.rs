@@ -747,6 +747,28 @@ fn resolve_inherited_workbench_local_root(
     super::commands::validate_workbench_local_root(candidate, home, data_dir).ok()
 }
 
+fn format_root_session_id(
+    is_workbench_ask: bool,
+    has_terminal: bool,
+    has_profile: bool,
+    origin_is_agent_workspace: bool,
+) -> String {
+    let suffix = Uuid::new_v4().simple();
+    if is_workbench_ask {
+        format!("ask-workbench-{suffix}")
+    } else if has_terminal {
+        if origin_is_agent_workspace {
+            format!("agent-workspace-agent-{suffix}")
+        } else {
+            format!("agent-{suffix}")
+        }
+    } else if has_profile {
+        format!("agent-direct-{suffix}")
+    } else {
+        format!("agent-{suffix}")
+    }
+}
+
 impl AppSessionCoordinator for TauriAppSessionCoordinator {
     fn create_root_session(
         &self,
@@ -946,23 +968,15 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
         };
 
         let origin_is_agent_workspace = origin_session_id.starts_with("agent-workspace-");
-        let session_id = if target
-            .as_ref()
-            .is_some_and(|t| t.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID)
-        {
-            format!("ask-workbench-{}", Uuid::new_v4())
-        } else if let Some(terminal_id) = request.terminal_session_id.as_deref() {
-            if origin_is_agent_workspace {
-                format!("agent-workspace-agent-{terminal_id}-{}", Uuid::new_v4())
-            } else {
-                format!("agent-{terminal_id}-{}", Uuid::new_v4())
-            }
-        } else if let Some(profile_id) = request.profile_id.as_deref() {
-            format!("agent-direct-{profile_id}-{}", Uuid::new_v4())
-        } else {
-            format!("agent-{}", Uuid::new_v4())
-        };
-        let task_id = format!("task-{}", Uuid::new_v4());
+        let session_id = format_root_session_id(
+            target
+                .as_ref()
+                .is_some_and(|t| t.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID),
+            request.terminal_session_id.is_some(),
+            request.profile_id.is_some(),
+            origin_is_agent_workspace,
+        );
+        let task_id = format!("task-{}", Uuid::new_v4().simple());
         let fallback_goal = request
             .title
             .as_deref()
@@ -5711,5 +5725,37 @@ mod tests {
             send_prompt_err,
             "app_session action 'sendPrompt' requires 'targetSessionId' and 'prompt'"
         );
+    }
+
+    #[test]
+    fn root_session_ids_use_prefixes_with_compact_uuids() {
+        let cases = [
+            (
+                format_root_session_id(true, false, false, false),
+                "ask-workbench-",
+            ),
+            (
+                format_root_session_id(false, true, false, true),
+                "agent-workspace-agent-",
+            ),
+            (format_root_session_id(false, true, false, false), "agent-"),
+            (
+                format_root_session_id(false, false, true, false),
+                "agent-direct-",
+            ),
+            (format_root_session_id(false, false, false, false), "agent-"),
+        ];
+        for (session_id, prefix) in cases {
+            let suffix = session_id
+                .strip_prefix(prefix)
+                .unwrap_or_else(|| panic!("expected {session_id} to start with {prefix}"));
+            assert_eq!(suffix.len(), 32, "{session_id}");
+            assert!(
+                suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                "{session_id}"
+            );
+        }
     }
 }

@@ -441,6 +441,10 @@ function patchSessionSummariesFromEvent(
   return { next, found: true };
 }
 
+function generateCompactUuid(): string {
+  return crypto.randomUUID().replace(/-/g, '');
+}
+
 /** Interpret Composer effects against the Agent adapter while committed views stay adapter-owned. */
 export function useAiSessionController({
   scope,
@@ -1029,12 +1033,12 @@ export function useAiSessionController({
     if (scope === 'workbench') {
       if (projectAgentWorkspaceMode) {
         const mountedRoot = workspaceRoot ?? workbenchSelectedRoot ?? undefined;
-        const sessionId = `agent-workspace-project-${operationId()}`;
+        const sessionId = `agent-workspace-project-${generateCompactUuid()}`;
         return {
           kind: 'agent',
           request: {
             sessionId,
-            taskId: `task-${sessionId}`,
+            taskId: `task-${generateCompactUuid()}`,
             goal: intent.goal,
             target: {
               kind: 'local',
@@ -1056,12 +1060,12 @@ export function useAiSessionController({
           },
         };
       }
-      const sessionId = `ask-workbench-${operationId()}`;
+      const sessionId = `ask-workbench-${generateCompactUuid()}`;
       return {
         kind: 'agent',
         request: {
           sessionId,
-          taskId: `conversation-${sessionId}`,
+          taskId: `conversation-${generateCompactUuid()}`,
           goal: intent.goal,
           target: {
             kind: 'local',
@@ -1082,12 +1086,12 @@ export function useAiSessionController({
     if (scope !== 'terminal' || !activeTerminal || activeTerminal.status !== 'connected') {
       throw new Error(t('ai.workspace.error.connectedTerminalRequired'));
     }
-    const sessionId = `${agentWorkspaceMode ? 'agent-workspace-agent' : 'agent'}-${activeTerminal.sessionId}-${operationId()}`;
+    const sessionId = `${agentWorkspaceMode ? 'agent-workspace-agent' : 'agent'}-${generateCompactUuid()}`;
     return {
       kind: 'agent',
       request: {
         sessionId,
-        taskId: `task-${sessionId}`,
+        taskId: `task-${generateCompactUuid()}`,
         goal: intent.goal,
         target: {
           ...runtimeTarget(activeTerminal, localSandboxPreview ? undefined : workspaceRoot),
@@ -1101,7 +1105,7 @@ export function useAiSessionController({
         ...(localSandboxOptOut && executionCanToggleLocalSandbox ? { bypassLocalSandbox: true } : {}),
       },
     };
-  }, [activeTerminal, executionCanToggleLocalSandbox, agentWorkspaceMode, localSandboxOptOut, localSandboxPreview, newLocalSandboxKind, operationId, projectAgentWorkspaceMode, scope, t, terminalCreationSurface, workbenchSelectedRoot]);
+  }, [activeTerminal, executionCanToggleLocalSandbox, agentWorkspaceMode, localSandboxOptOut, localSandboxPreview, newLocalSandboxKind, projectAgentWorkspaceMode, scope, t, terminalCreationSurface, workbenchSelectedRoot]);
 
   const projectKey = `${workspaceScopeKey}:${openedSessionId ?? 'new'}:${skillNavigation}:${agentWorkspaceMode ? activeTerminal?.sessionId ?? '' : ''}`;
   const projectEpoch = useRef({ key: projectKey });
