@@ -5,6 +5,7 @@ import { createPartialLinePromptWriter } from '@/lib/terminal/partial-line-promp
 import { NATIVE_INPUT_DISPLAY } from '@/lib/terminal/native-input-display';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from '../agent-terminal-lease-state';
 import { installTerminalCommandDecorations } from '../registry/terminal-command-decorations';
+import terminalCss from '../../../styles/terminal.css?raw';
 
 const write = (terminal: Terminal, data: string) =>
   new Promise<void>((resolve) => terminal.write(data, resolve));
@@ -288,5 +289,18 @@ describe('installTerminalCommandDecorations', () => {
       decorations.dispose();
       terminal.dispose();
     }
+  });
+
+  it('styles the left-gutter command rail with a clear 3px square-edged bar and high-visibility contrast', () => {
+    const railBlock = terminalCss.match(/(?:^|\n)\.terminal-agent-command\s*\{[^}]+\}/)?.[0] ?? '';
+    const barBlock = terminalCss.match(/(?:^|\n)\.terminal-agent-command::before\s*\{[^}]+\}/)?.[0] ?? '';
+
+    expect(railBlock).toContain('left: -12px;');
+    expect(railBlock).toContain('width: 3px;');
+    expect(barBlock).not.toContain('border-radius');
+    const mixPercent = Number(
+      barBlock.match(/color-mix\(in srgb,\s*var\(--terminal-agent-glow\)\s+([\d.]+)%/)?.[1] ?? 0,
+    );
+    expect(mixPercent).toBeGreaterThanOrEqual(80);
   });
 });

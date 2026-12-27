@@ -321,7 +321,7 @@
 .terminal-agent-command {
   position: absolute;
   left: -12px;
-  width: 2px;
+  width: 3px;
   z-index: 7;
   pointer-events: none;
 }
@@ -330,7 +330,7 @@
   content: '';
   position: absolute;
   inset: 1px 0;
-  background: color-mix(in srgb, var(--terminal-agent-glow) 60%, transparent);
+  background: color-mix(in srgb, var(--terminal-agent-glow) 85%, transparent);
   transition: background-color 160ms ease;
 }
 
