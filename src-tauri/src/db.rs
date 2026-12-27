@@ -434,9 +434,17 @@ pub(crate) struct SftpRemoteOrphanRow {
     pub(crate) attempt_count: i64,
 }
 
+#[derive(Default)]
+struct OrphanCountCache {
+    initialized: bool,
+    per_host: std::collections::HashMap<String, i64>,
+    total: i64,
+}
+
 #[derive(Clone)]
 pub(crate) struct Database {
     conn: Arc<Mutex<Connection>>,
+    orphan_counts: Arc<Mutex<OrphanCountCache>>,
 }
 
 impl Database {
@@ -487,11 +495,12 @@ impl Database {
                 .map_err(|e| format!("failed to secure database file: {e}"))?;
         }
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
         )
             .map_err(|e| format!("failed to set pragmas: {e}"))?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
+            orphan_counts: Arc::new(Mutex::new(OrphanCountCache::default())),
         };
         db.initialize_schema()?;
         Ok(db)
@@ -1652,6 +1661,33 @@ impl Database {
         self.record_sftp_remote_orphan_at(host_key, remote_path, kind, current_timestamp_ms())
     }
 
+    fn ensure_orphan_count_cache(
+        conn: &Connection,
+        cache: &mut OrphanCountCache,
+    ) -> Result<(), String> {
+        if cache.initialized {
+            return Ok(());
+        }
+        cache.per_host.clear();
+        cache.total = 0;
+        let mut stmt = conn
+            .prepare("SELECT host_key, COUNT(*) FROM sftp_remote_orphans GROUP BY host_key")
+            .map_err(|e| format!("failed to initialize SFTP orphan counts: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|e| format!("failed to query SFTP orphan counts: {e}"))?;
+        for row in rows {
+            let (host_key, count) =
+                row.map_err(|e| format!("failed to read SFTP orphan count row: {e}"))?;
+            cache.total += count;
+            cache.per_host.insert(host_key, count);
+        }
+        cache.initialized = true;
+        Ok(())
+    }
+
     pub(crate) fn record_sftp_remote_orphan_at(
         &self,
         host_key: &str,
@@ -1663,6 +1699,34 @@ impl Database {
             .conn
             .lock()
             .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let mut counts = self
+            .orphan_counts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::ensure_orphan_count_cache(&conn, &mut counts)?;
+        let projected_host = counts.per_host.get(host_key).copied().unwrap_or(0) + 1;
+        let projected_total = counts.total + 1;
+
+        // Fast path: when well below both per-host and global caps, persist in
+        // a single INSERT statement without redundant COUNT(*) scans.
+        if projected_host <= MAX_SFTP_ORPHANS_PER_HOST && projected_total <= MAX_SFTP_ORPHANS_GLOBAL
+        {
+            conn.execute(
+                "INSERT INTO sftp_remote_orphans (host_key, remote_path, kind, created_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(host_key, remote_path) DO UPDATE SET \
+                 kind=excluded.kind, created_at=excluded.created_at, \
+                 last_attempt_at=NULL, attempt_count=0",
+                params![host_key, remote_path, kind.as_str(), now_ms],
+            )
+            .map_err(|e| format!("failed to record SFTP remote orphan: {e}"))?;
+            // Treat upsert conservatively as +1; if an existing row was updated
+            // instead of inserted, the next cap-check syncs exact counts.
+            *counts.per_host.entry(host_key.to_string()).or_insert(0) += 1;
+            counts.total += 1;
+            return Ok(());
+        }
+
         let tx = conn
             .transaction()
             .map_err(|e| format!("failed to start orphan journal transaction: {e}"))?;
@@ -1713,7 +1777,10 @@ impl Database {
             .map_err(|e| format!("failed to trim global SFTP remote orphans: {e}"))?;
         }
         tx.commit()
-            .map_err(|e| format!("failed to commit SFTP remote orphan record: {e}"))
+            .map_err(|e| format!("failed to commit SFTP remote orphan record: {e}"))?;
+        counts.initialized = false;
+        let _ = Self::ensure_orphan_count_cache(&conn, &mut counts);
+        Ok(())
     }
 
     pub(crate) fn remove_sftp_remote_orphan(
@@ -1725,12 +1792,26 @@ impl Database {
             .conn
             .lock()
             .map_err(|e| format!("database lock poisoned: {e}"))?;
-        conn.execute(
-            "DELETE FROM sftp_remote_orphans WHERE host_key = ?1 AND remote_path = ?2",
-            params![host_key, remote_path],
-        )
-        .map(|_| ())
-        .map_err(|e| format!("failed to remove SFTP remote orphan: {e}"))
+        let removed = conn
+            .execute(
+                "DELETE FROM sftp_remote_orphans WHERE host_key = ?1 AND remote_path = ?2",
+                params![host_key, remote_path],
+            )
+            .map_err(|e| format!("failed to remove SFTP remote orphan: {e}"))?;
+        if removed > 0 {
+            let mut counts = self
+                .orphan_counts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if counts.initialized {
+                let removed_i64 = removed as i64;
+                if let Some(entry) = counts.per_host.get_mut(host_key) {
+                    *entry = (*entry - removed_i64).max(0);
+                }
+                counts.total = (counts.total - removed_i64).max(0);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn has_sftp_remote_orphans(&self, host_key: &str) -> Result<bool, String> {
@@ -1820,16 +1901,31 @@ impl Database {
             params![host_key, remote_path, now_ms],
         )
         .map_err(|e| format!("failed to update SFTP remote orphan attempt: {e}"))?;
-        tx.execute(
-            "DELETE FROM sftp_remote_orphans \
-             WHERE host_key = ?1 AND remote_path = ?2 \
-               AND attempt_count >= ?3 \
-               AND (?4 - created_at) >= ?5",
-            params![host_key, remote_path, max_attempts, now_ms, max_age_ms],
-        )
-        .map_err(|e| format!("failed to retire aged SFTP remote orphan: {e}"))?;
+        let retired = tx
+            .execute(
+                "DELETE FROM sftp_remote_orphans \
+                 WHERE host_key = ?1 AND remote_path = ?2 \
+                   AND attempt_count >= ?3 \
+                   AND (?4 - created_at) >= ?5",
+                params![host_key, remote_path, max_attempts, now_ms, max_age_ms],
+            )
+            .map_err(|e| format!("failed to retire aged SFTP remote orphan: {e}"))?;
         tx.commit()
-            .map_err(|e| format!("failed to commit SFTP remote orphan attempt: {e}"))
+            .map_err(|e| format!("failed to commit SFTP remote orphan attempt: {e}"))?;
+        if retired > 0 {
+            let mut counts = self
+                .orphan_counts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if counts.initialized {
+                let retired_i64 = retired as i64;
+                if let Some(entry) = counts.per_host.get_mut(host_key) {
+                    *entry = (*entry - retired_i64).max(0);
+                }
+                counts.total = (counts.total - retired_i64).max(0);
+            }
+        }
+        Ok(())
     }
 
     // --- Agent Memory ---

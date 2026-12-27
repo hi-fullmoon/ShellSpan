@@ -101,4 +101,39 @@ describe('SFTP source highlighting', () => {
       vi.stubGlobal('Worker', originalWorker);
     }
   });
+
+  it('reuses a single pooled worker across sequential uncached highlight requests', async () => {
+    const originalWorker = globalThis.Worker;
+    let workerConstructions = 0;
+    let workerTerminations = 0;
+    class PooledMockHighlightWorker {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      constructor() {
+        workerConstructions += 1;
+      }
+      postMessage(payload: { content: string; language: string }) {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: highlightSftpSource(payload.content, payload.language),
+          } as MessageEvent<unknown>);
+        });
+      }
+      terminate() {
+        workerTerminations += 1;
+      }
+    }
+    vi.stubGlobal('Worker', PooledMockHighlightWorker);
+    try {
+      const first = await highlightSftpCode('const poolCheckOne = 1;', 'one.ts');
+      const second = await highlightSftpCode('const poolCheckTwo = 2;', 'two.ts');
+      expect(first).not.toBeNull();
+      expect(second).not.toBeNull();
+      expect(workerConstructions).toBe(1);
+      expect(workerTerminations).toBe(0);
+    } finally {
+      vi.stubGlobal('Worker', originalWorker);
+    }
+  });
 });

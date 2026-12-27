@@ -135,7 +135,9 @@ const Sftp: React.FC = () => {
       return;
     }
     if (connections.some((connection) => connection.pendingConnection)) return;
-    stageSftpWorkspace(serializeSftpWorkspace(connections, activeConnectionId));
+    if (!stageSftpWorkspace(serializeSftpWorkspace(connections, activeConnectionId))) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       void flushSftpWorkspace().catch((error) => {
         logger.error('failed to save SFTP workspace', error);

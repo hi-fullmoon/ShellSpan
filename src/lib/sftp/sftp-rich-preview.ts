@@ -232,9 +232,12 @@ function readTarEntries(bytes: Uint8Array): ArchivePreviewEntry[] | undefined {
   return entries.length > 0 ? entries : undefined;
 }
 
-export function parseArchiveEntries(content: string, extension: string): ArchivePreviewEntry[] | undefined {
-  if (!content) return undefined;
-  const bytes = decodePreviewBase64(content);
+export function parseArchiveEntries(
+  content: string | Uint8Array,
+  extension: string,
+): ArchivePreviewEntry[] | undefined {
+  if (content instanceof Uint8Array ? content.byteLength === 0 : !content) return undefined;
+  const bytes = content instanceof Uint8Array ? content : decodePreviewBase64(content);
   if (extension === 'zip') return readZipEntries(bytes);
   if (extension === 'tar') return readTarEntries(bytes);
   return undefined;
@@ -431,72 +434,166 @@ export function extractOfficePreviewFromParts(
   return undefined;
 }
 
-export function parseOfficePreview(content: string, extension: string): OfficePreview | undefined {
-  if (!content) return undefined;
+export function parseOfficePreview(
+  content: string | Uint8Array,
+  extension: string,
+): OfficePreview | undefined {
+  if (content instanceof Uint8Array ? content.byteLength === 0 : !content) return undefined;
   if (extension === 'doc') {
-    const paragraphs = content
+    const text = content instanceof Uint8Array ? strFromU8(content) : content;
+    const paragraphs = text
       .split(/\r?\n/)
-      .map((text) => text.trimEnd())
-      .filter((text) => text.trim())
+      .map((line) => line.trimEnd())
+      .filter((line) => line.trim())
       .slice(0, MAX_DOCUMENT_BLOCKS);
     if (paragraphs.length === 0) return undefined;
     return {
       kind: 'document',
-      blocks: paragraphs.map((text, index) => ({
+      blocks: paragraphs.map((line, index) => ({
         kind: index === 0 ? 'heading' : 'paragraph',
-        text,
+        text: line,
       })),
     };
   }
-  const files = unzipBoundedOfficeParts(decodePreviewBase64(content), extension);
+  const bytes = content instanceof Uint8Array ? content : decodePreviewBase64(content);
+  const files = unzipBoundedOfficeParts(bytes, extension);
   return extractOfficePreviewFromParts(files, extension);
 }
 
+const RICH_PREVIEW_WORKER_IDLE_TTL_MS = 30_000;
+
+interface RichPreviewWorkerJob {
+  payload: { kind: 'archive' | 'office'; content: string | Uint8Array; extension: string };
+  signal?: AbortSignal;
+  resolve: (value: unknown) => void;
+}
+
+let sharedRichPreviewWorker: Worker | null = null;
+let sharedRichPreviewWorkerCtor: typeof Worker | null = null;
+let richPreviewIdleTimer: ReturnType<typeof setTimeout> | undefined;
+let activeRichPreviewJob: RichPreviewWorkerJob | null = null;
+const richPreviewQueue: RichPreviewWorkerJob[] = [];
+
+function clearRichPreviewIdleTimer(): void {
+  if (richPreviewIdleTimer !== undefined) {
+    clearTimeout(richPreviewIdleTimer);
+    richPreviewIdleTimer = undefined;
+  }
+}
+
+function disposeRichPreviewWorker(): void {
+  clearRichPreviewIdleTimer();
+  if (sharedRichPreviewWorker) {
+    sharedRichPreviewWorker.onmessage = null;
+    sharedRichPreviewWorker.onerror = null;
+    sharedRichPreviewWorker.onmessageerror = null;
+    sharedRichPreviewWorker.terminate();
+    sharedRichPreviewWorker = null;
+    sharedRichPreviewWorkerCtor = null;
+  }
+}
+
+function scheduleRichPreviewIdleDispose(): void {
+  clearRichPreviewIdleTimer();
+  if (!sharedRichPreviewWorker || activeRichPreviewJob || richPreviewQueue.length > 0) return;
+  richPreviewIdleTimer = setTimeout(() => {
+    richPreviewIdleTimer = undefined;
+    if (!activeRichPreviewJob && richPreviewQueue.length === 0) {
+      disposeRichPreviewWorker();
+    }
+  }, RICH_PREVIEW_WORKER_IDLE_TTL_MS);
+}
+
+function acquireRichPreviewWorker(): Worker {
+  clearRichPreviewIdleTimer();
+  if (sharedRichPreviewWorker && sharedRichPreviewWorkerCtor === Worker) {
+    return sharedRichPreviewWorker;
+  }
+  disposeRichPreviewWorker();
+  sharedRichPreviewWorker = new Worker(
+    new URL('./sftp-rich-preview.worker.ts', import.meta.url),
+    { type: 'module' },
+  );
+  sharedRichPreviewWorkerCtor = Worker;
+  return sharedRichPreviewWorker;
+}
+
+function pumpRichPreviewQueue(): void {
+  if (activeRichPreviewJob) return;
+  while (richPreviewQueue.length > 0) {
+    const next = richPreviewQueue.shift()!;
+    if (next.signal?.aborted) {
+      next.resolve(undefined);
+      continue;
+    }
+    activeRichPreviewJob = next;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const finish = (result: unknown, terminateWorker: boolean): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      next.signal?.removeEventListener('abort', onAbort);
+      if (terminateWorker) {
+        disposeRichPreviewWorker();
+      } else if (sharedRichPreviewWorker) {
+        sharedRichPreviewWorker.onmessage = null;
+        sharedRichPreviewWorker.onerror = null;
+        sharedRichPreviewWorker.onmessageerror = null;
+      }
+      if (activeRichPreviewJob === next) {
+        activeRichPreviewJob = null;
+      }
+      next.resolve(result);
+      pumpRichPreviewQueue();
+      scheduleRichPreviewIdleDispose();
+    };
+    const onAbort = (): void => finish(undefined, true);
+    try {
+      const worker = acquireRichPreviewWorker();
+      next.signal?.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(() => finish(undefined, true), RICH_PREVIEW_WORKER_TIMEOUT_MS);
+      worker.onmessage = (event: MessageEvent<{ ok: boolean; value?: unknown }>) => {
+        finish(event.data?.ok ? event.data.value : undefined, false);
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        finish(undefined, true);
+      };
+      worker.onmessageerror = () => finish(undefined, true);
+      worker.postMessage(next.payload);
+      return;
+    } catch {
+      finish(undefined, true);
+      return;
+    }
+  }
+  scheduleRichPreviewIdleDispose();
+}
+
 function runRichPreviewWorker<T>(
-  payload: { kind: 'archive' | 'office'; content: string; extension: string },
+  payload: { kind: 'archive' | 'office'; content: string | Uint8Array; extension: string },
   signal?: AbortSignal,
 ): Promise<T | undefined> {
   if (signal?.aborted || typeof Worker === 'undefined') {
     return Promise.resolve(undefined);
   }
   return new Promise((resolve) => {
-    let worker: Worker | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let settled = false;
-    const finish = (result: T | undefined): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-      worker?.terminate();
-      resolve(result);
-    };
-    const abort = (): void => finish(undefined);
-    try {
-      worker = new Worker(new URL('./sftp-rich-preview.worker.ts', import.meta.url), { type: 'module' });
-      signal?.addEventListener('abort', abort, { once: true });
-      timer = setTimeout(() => finish(undefined), RICH_PREVIEW_WORKER_TIMEOUT_MS);
-      worker.onmessage = (event: MessageEvent<{ ok: boolean; value?: T }>) => {
-        finish(event.data?.ok ? event.data.value : undefined);
-      };
-      worker.onerror = (event) => {
-        event.preventDefault();
-        finish(undefined);
-      };
-      worker.onmessageerror = () => finish(undefined);
-      worker.postMessage(payload);
-    } catch {
-      finish(undefined);
-    }
+    richPreviewQueue.push({
+      payload,
+      signal,
+      resolve: (value) => resolve(value as T | undefined),
+    });
+    pumpRichPreviewQueue();
   });
 }
 
 export async function parseArchiveEntriesAsync(
-  content: string,
+  content: string | Uint8Array,
   extension: string,
   signal?: AbortSignal,
 ): Promise<ArchivePreviewEntry[] | undefined> {
-  if (!content) return undefined;
+  if (content instanceof Uint8Array ? content.byteLength === 0 : !content) return undefined;
   if (typeof Worker === 'undefined') {
     try {
       return parseArchiveEntries(content, extension);
@@ -508,11 +605,11 @@ export async function parseArchiveEntriesAsync(
 }
 
 export async function parseOfficePreviewAsync(
-  content: string,
+  content: string | Uint8Array,
   extension: string,
   signal?: AbortSignal,
 ): Promise<OfficePreview | undefined> {
-  if (!content) return undefined;
+  if (content instanceof Uint8Array ? content.byteLength === 0 : !content) return undefined;
   if (extension === 'doc' || typeof Worker === 'undefined') {
     try {
       return parseOfficePreview(content, extension);

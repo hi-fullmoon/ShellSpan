@@ -26,6 +26,8 @@ const logger = createLogger('sftp');
 
 export interface DirectoryLoadOptions {
   preserveCurrentOnError?: boolean;
+  /** Skip background revalidation when a cached listing is fresher than this window. */
+  skipRevalidateWithinMs?: number;
 }
 
 export type DirectoryLoadResult =

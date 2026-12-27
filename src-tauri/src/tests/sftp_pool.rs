@@ -948,3 +948,101 @@
         assert!(!connect_generation_is_current(&in_flight, &leader));
         assert!(!in_flight.contains_key(&key));
     }
+
+    #[test]
+    fn acquire_pair_bounds_both_distinct_hosts_and_avoids_abba_deadlock() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("build tokio runtime");
+        runtime.block_on(async {
+            let limiter = SftpTransferLimiter::default();
+            // Fill host-b's per-host bulk slots first.
+            let mut host_b_permits = Vec::new();
+            for _ in 0..MAX_CONCURRENT_SFTP_TRANSFERS_PER_HOST {
+                host_b_permits.push(
+                    limiter
+                        .acquire("host-b:22:alice", None, "cancelled")
+                        .await
+                        .expect("host-b permit"),
+                );
+            }
+
+            // A cross-host transfer from host-a -> host-b must block because
+            // host-b is saturated (and similarly source saturation blocks).
+            let cancel = AtomicBool::new(true);
+            let cancelled = limiter
+                .acquire_pair(
+                    "host-a:22:alice",
+                    "host-b:22:alice",
+                    Some(&cancel),
+                    "cancelled",
+                )
+                .await;
+            assert!(cancelled.is_err());
+
+            drop(host_b_permits);
+
+            // Opposing cross-host transfers (A->B and B->A) acquire permits in
+            // lexicographical order and complete without deadlock.
+            let (first, second) = tokio::time::timeout(Duration::from_millis(500), async {
+                tokio::join!(
+                    limiter.acquire_pair("host-a:22:alice", "host-b:22:alice", None, "cancelled"),
+                    limiter.acquire_pair("host-b:22:alice", "host-a:22:alice", None, "cancelled"),
+                )
+            })
+            .await
+            .expect("opposing cross-host transfers must not deadlock");
+            assert!(first.is_ok());
+            assert!(second.is_ok());
+
+            // Same-host pair only consumes one per-host slot.
+            let same = limiter
+                .acquire_pair("host-a:22:alice", "host-a:22:alice", None, "cancelled")
+                .await;
+            assert!(same.is_ok());
+        });
+    }
+
+    #[test]
+    fn evict_expired_with_ttl_reaps_idle_activity_owners_and_empty_pool() {
+        let pool = SftpPool::default();
+        let request = sample_request();
+        let owner = pool.activity_owner(&request);
+        assert_eq!(pool.evict_expired_with_ttl(Duration::ZERO), 0);
+        drop(owner);
+        pool.evict_expired_with_ttl(Duration::ZERO);
+        let owners = pool
+            .activity_owners
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(owners.is_empty());
+    }
+
+    #[test]
+    fn interactive_pool_checkout_respects_abort_and_empty_miss() {
+        let pool = SftpPool::default();
+        let request = sample_request();
+
+        assert!(pool
+            .checkout_interactive(&request, None)
+            .expect("empty interactive pool returns Ok(None)")
+            .is_none());
+
+        let aborted = AtomicBool::new(true);
+        match pool.checkout_interactive(&request, Some(&aborted)) {
+            Err(ConnectionError::Other { message }) => {
+                assert_eq!(message, SFTP_POOL_GET_ABORTED_MESSAGE);
+            }
+            Err(error) => panic!("unexpected interactive checkout error: {error:?}"),
+            Ok(_) => panic!("aborted interactive checkout unexpectedly succeeded"),
+        }
+
+        assert_eq!(pool.evict_expired_interactive_with_ttl(Duration::ZERO), 0);
+        pool.invalidate(&request);
+        assert!(pool
+            .interactive
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty());
+    }

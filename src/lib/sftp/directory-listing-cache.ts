@@ -2,9 +2,15 @@ import type { RemoteDirectoryListing } from '@/types';
 
 // Short-lived cache of remote directory listings so back/forward navigation
 // and revisiting a folder render instantly; the caller always revalidates
-// against the server in the background and overwrites the entry.
+// against the server unless explicitly skipped inside a short freshness window.
 const TTL_MS = 60_000;
 const MAX_KEYS = 100;
+const MAX_TOTAL_ENTRIES = 100_000;
+
+export interface CachedDirectoryListingResult {
+  listing: RemoteDirectoryListing;
+  ageMs: number;
+}
 
 interface CachedListing {
   scope: string;
@@ -13,23 +19,39 @@ interface CachedListing {
 }
 
 const cache = new Map<string, CachedListing>();
+let totalCachedEntries = 0;
+
+function deleteCacheEntry(key: string): void {
+  const existing = cache.get(key);
+  if (!existing) return;
+  totalCachedEntries = Math.max(0, totalCachedEntries - existing.listing.entries.length);
+  cache.delete(key);
+}
 
 function cacheKey(scope: string, path: string): string {
   return JSON.stringify([scope, path]);
+}
+
+export function getCachedDirectoryListingEntry(
+  scope: string,
+  path: string,
+): CachedDirectoryListingResult | undefined {
+  const key = cacheKey(scope, path);
+  const cached = cache.get(key);
+  if (!cached) return undefined;
+  const ageMs = Date.now() - cached.cachedAt;
+  if (ageMs > TTL_MS) {
+    deleteCacheEntry(key);
+    return undefined;
+  }
+  return { listing: cached.listing, ageMs };
 }
 
 export function getCachedDirectoryListing(
   scope: string,
   path: string,
 ): RemoteDirectoryListing | undefined {
-  const key = cacheKey(scope, path);
-  const cached = cache.get(key);
-  if (!cached) return undefined;
-  if (Date.now() - cached.cachedAt > TTL_MS) {
-    cache.delete(key);
-    return undefined;
-  }
-  return cached.listing;
+  return getCachedDirectoryListingEntry(scope, path)?.listing;
 }
 
 export function setCachedDirectoryListing(
@@ -40,18 +62,21 @@ export function setCachedDirectoryListing(
   const now = Date.now();
   for (const [existingKey, cached] of cache) {
     if (now - cached.cachedAt > TTL_MS) {
-      cache.delete(existingKey);
+      deleteCacheEntry(existingKey);
     }
   }
   const key = cacheKey(scope, path);
   // Refresh insertion order so the oldest key is evicted first.
-  cache.delete(key);
+  deleteCacheEntry(key);
   cache.set(key, { scope, listing, cachedAt: now });
-  if (cache.size > MAX_KEYS) {
+  totalCachedEntries += listing.entries.length;
+  while (
+    cache.size > 1
+    && (cache.size > MAX_KEYS || totalCachedEntries > MAX_TOTAL_ENTRIES)
+  ) {
     const oldest = cache.keys().next();
-    if (!oldest.done) {
-      cache.delete(oldest.value);
-    }
+    if (oldest.done) break;
+    deleteCacheEntry(oldest.value);
   }
 }
 
@@ -61,7 +86,7 @@ export function setCachedDirectoryListing(
 export function invalidateDirectoryListingCache(scope: string): void {
   for (const [key, cached] of cache) {
     if (cached.scope === scope) {
-      cache.delete(key);
+      deleteCacheEntry(key);
     }
   }
 }
@@ -79,7 +104,7 @@ function scopeMatchesRouteKey(scope: string, routeKey: string): boolean {
 export function invalidateDirectoryListingCacheByRouteKey(routeKey: string): void {
   for (const [key, cached] of cache) {
     if (scopeMatchesRouteKey(cached.scope, routeKey)) {
-      cache.delete(key);
+      deleteCacheEntry(key);
     }
   }
 }
@@ -100,7 +125,7 @@ export function invalidateDirectoryListingCacheByConnectionId(
 ): void {
   for (const [key, cached] of cache) {
     if (scopeMatchesConnectionId(cached.scope, connectionId, side)) {
-      cache.delete(key);
+      deleteCacheEntry(key);
     }
   }
 }
@@ -109,4 +134,5 @@ export function invalidateDirectoryListingCacheByConnectionId(
 // one test's listing would leak into the next test sharing a connection id.
 export function clearDirectoryListingCache(): void {
   cache.clear();
+  totalCachedEntries = 0;
 }

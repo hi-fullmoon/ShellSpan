@@ -54,6 +54,8 @@ export interface SftpPaneProps {
   onOpenTerminal?: () => void;
 }
 
+const HISTORY_CACHE_FRESHNESS_MS = 3_000;
+
 interface HistoryState {
   stack: string[];
   index: number;
@@ -368,6 +370,10 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         const isCurrentNavigationContext = (): boolean =>
           mountedRef.current && paneSourceKeyRef.current === startSourceKey;
 
+        const loadOptions = {
+          preserveCurrentOnError,
+          ...(historyMode !== 'push' ? { skipRevalidateWithinMs: HISTORY_CACHE_FRESHNESS_MS } : {}),
+        };
         const loadPromise = isLocal
           ? loadLocalDirectory(target, isCurrentNavigationContext, { preserveCurrentOnError })
           : location
@@ -382,7 +388,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               location,
               { preserveCurrentOnError },
             )
-            : loadRemoteDirectory(target, isCurrentNavigationContext, undefined, { preserveCurrentOnError });
+            : loadRemoteDirectory(target, isCurrentNavigationContext, undefined, loadOptions);
 
         void loadPromise.then((result) => {
           const isCurrentHistoryMove =
@@ -1246,7 +1252,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           )}
           {!error && (
             <SftpFileList
-              entries={visibleEntries}
+              entries={filteredVisibleEntries}
+              entriesPreFiltered
+              resolvedOwners={isLocal ? undefined : connection.resolvedOwners?.[side]}
               side={side}
               localMode={isLocal}
               selectedPaths={selectedPaths}

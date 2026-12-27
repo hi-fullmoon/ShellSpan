@@ -1248,7 +1248,7 @@ export const StructuredDataPreview: React.FC<{
   );
 };
 
-export const ArchivePreview: React.FC<{ content: string; extension: string; fallback: React.ReactNode }> = ({ content, extension, fallback }) => {
+export const ArchivePreview: React.FC<{ content: string | Uint8Array; extension: string; fallback: React.ReactNode }> = ({ content, extension, fallback }) => {
   const { t } = useI18n();
   const [filterQuery, setFilterQuery] = useState('');
   const canUseWorker = typeof Worker !== 'undefined';
@@ -1261,7 +1261,7 @@ export const ArchivePreview: React.FC<{ content: string; extension: string; fall
     }
   }, [canUseWorker, content, extension]);
   const [asyncState, setAsyncState] = useState<{
-    content: string;
+    content: string | Uint8Array;
     extension: string;
     entries: ArchivePreviewEntry[] | undefined;
   }>();
@@ -1382,7 +1382,7 @@ const SpreadsheetSheet: React.FC<{ sheet: SpreadsheetPreviewSheet }> = ({ sheet 
 );
 
 export const OfficeDocumentPreview: React.FC<{
-  content: string;
+  content: string | Uint8Array;
   extension: string;
   noticeActions?: React.ReactNode;
 }> = ({ content, extension, noticeActions }) => {
@@ -1397,7 +1397,7 @@ export const OfficeDocumentPreview: React.FC<{
     }
   }, [canUseWorker, content, extension]);
   const [asyncState, setAsyncState] = useState<{
-    content: string;
+    content: string | Uint8Array;
     extension: string;
     preview: OfficePreview | undefined;
   }>();

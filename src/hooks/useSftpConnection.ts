@@ -22,7 +22,7 @@ import {
   parseRemoteFsError,
 } from '@/lib/ipc/tauri';
 import {
-  getCachedDirectoryListing,
+  getCachedDirectoryListingEntry,
   invalidateDirectoryListingCache,
   setCachedDirectoryListing,
 } from '@/lib/sftp/directory-listing-cache';
@@ -165,6 +165,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
     path: string;
     content: string;
     expectedSha256?: string | null;
+    expectedSize?: number | null;
     force?: boolean;
     lineEnding?: TextLineEnding;
     hasBom?: boolean;
@@ -189,6 +190,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
   const panePath = side === 'local' ? connection.localPath : connection.remotePath;
   const setPath = useSftpStore((state) => state.setPath);
   const setEntries = useSftpStore((state) => state.setEntries);
+  const mergeResolvedOwners = useSftpStore((state) => state.mergeResolvedOwners);
   const setLoading = useSftpStore((state) => state.setLoading);
   const setError = useSftpStore((state) => state.setError);
   const setPaneState = useSftpStore((state) => state.setPaneState);
@@ -259,7 +261,8 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
 
   // Fills in owner/group names after the listing is already on screen: ids
   // that miss the backend identity cache are resolved via a single remote
-  // exec, then merged into the entries if the pane is still on this path.
+  // exec, then merged into the pane's resolved-owner lookup map so large
+  // directory entry arrays are never cloned and re-sorted a second time.
   const resolveEntryOwners = useCallback(
     async (
       listing: RemoteDirectoryListing,
@@ -268,29 +271,37 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       requestId: number,
     ) => {
       if (!isLatest()) return;
-      const ownerIds = [
-        ...new Set(
-          listing.entries
-            .filter((entry) => entry.ownerUid !== undefined && !entry.ownerName)
-            .map((entry) => entry.ownerUid as number),
-        ),
-      ];
-      const groupIds = [
-        ...new Set(
-          listing.entries
-            .filter((entry) => entry.groupGid !== undefined && !entry.groupName)
-            .map((entry) => entry.groupGid as number),
-        ),
-      ];
-      if (ownerIds.length === 0 && groupIds.length === 0) return;
+      const existingOwners = useSftpStore
+        .getState()
+        .connections.find((item) => item.id === connection.id)
+        ?.resolvedOwners?.[side];
+      const ownerIdSet = new Set<number>();
+      const groupIdSet = new Set<number>();
+      for (const entry of listing.entries) {
+        if (
+          entry.ownerUid !== undefined
+          && !entry.ownerName
+          && existingOwners?.ownerNames[entry.ownerUid] === undefined
+        ) {
+          ownerIdSet.add(entry.ownerUid);
+        }
+        if (
+          entry.groupGid !== undefined
+          && !entry.groupName
+          && existingOwners?.groupNames[entry.groupGid] === undefined
+        ) {
+          groupIdSet.add(entry.groupGid);
+        }
+      }
+      if (ownerIdSet.size === 0 && groupIdSet.size === 0) return;
       if (!isLatest()) return;
       try {
         const owners = await invokeResolveRemoteEntryOwners({
           ...remoteConnection,
           requestKey: backendRequestKey,
           requestId,
-          ownerIds,
-          groupIds,
+          ownerIds: Array.from(ownerIdSet),
+          groupIds: Array.from(groupIdSet),
         });
         if (!isLatest()) return;
         const current = useSftpStore
@@ -299,31 +310,13 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
         if (!current) return;
         const currentPath = side === 'local' ? current.localPath : current.remotePath;
         if (currentPath !== listing.path) return;
-        const currentEntries = (side === 'local'
-          ? current.localEntries
-          : current.remoteEntries) as RemoteFileEntry[];
-        const merged = currentEntries.map((entry) => ({
-          ...entry,
-          ownerName:
-            entry.ownerName ??
-            (entry.ownerUid !== undefined ? owners.ownerNames[entry.ownerUid] : undefined),
-          groupName:
-            entry.groupName ??
-            (entry.groupGid !== undefined ? owners.groupNames[entry.groupGid] : undefined),
-        }));
-        setEntries(connection.id, side, merged);
-        // Keep the directory cache in sync so revisiting this path shows the
-        // resolved names instantly too.
-        setCachedDirectoryListing(directoryCacheScope, listing.path, {
-          ...listing,
-          entries: merged,
-        });
+        mergeResolvedOwners(connection.id, side, owners);
       } catch (error) {
         if (!isLatest()) return;
         logger.warn('Failed to resolve remote entry owners', error);
       }
     },
-    [connection.id, directoryCacheScope, remoteConnection, setEntries, side],
+    [connection.id, mergeResolvedOwners, remoteConnection, side],
   );
 
   const loadRemoteDirectory = useCallback(
@@ -354,7 +347,8 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       const backendRequestKey = getBackendDirectoryListRequestKey(requestKey);
       const requestedPath = path ?? '';
       const normalizedPath = requestedPath || undefined;
-      const cached = getCachedDirectoryListing(directoryCacheScope, requestedPath);
+      const cachedEntry = getCachedDirectoryListingEntry(directoryCacheScope, requestedPath);
+      const cached = cachedEntry?.listing;
       const canPreserveOnError = options?.preserveCurrentOnError === true && !cached;
       if (cached) {
         // Render the cached listing instantly and revalidate below; only a
@@ -369,12 +363,24 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       if (!canPreserveOnError) {
         setError(connection.id, side);
       }
+      if (
+        cachedEntry
+        && !location
+        && options?.skipRevalidateWithinMs !== undefined
+        && cachedEntry.ageMs < options.skipRevalidateWithinMs
+      ) {
+        setError(connection.id, side);
+        void resolveEntryOwners(cachedEntry.listing, isLatest, backendRequestKey, requestId);
+        return { status: 'loaded', path: cachedEntry.listing.path };
+      }
       const applyListing = (listing: RemoteDirectoryListing): void => {
         setError(connection.id, side);
         setPath(connection.id, side, listing.path);
         setEntries(connection.id, side, listing.entries);
-        setCachedDirectoryListing(directoryCacheScope, requestedPath, listing);
         setCachedDirectoryListing(directoryCacheScope, listing.path, listing);
+        if (requestedPath !== listing.path) {
+          setCachedDirectoryListing(directoryCacheScope, requestedPath, listing);
+        }
         if (location) {
           const entryName = location.entryName;
           const entry = entryName === undefined ? undefined : listing.entries.find(({ name }) => name === entryName);
@@ -965,6 +971,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       path: string;
       content: string;
       expectedSha256?: string | null;
+      expectedSize?: number | null;
       force?: boolean;
       lineEnding?: TextLineEnding;
       hasBom?: boolean;
@@ -975,6 +982,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
         path: params.path,
         content: params.content,
         expectedSha256: params.expectedSha256,
+        expectedSize: params.expectedSize,
         force: params.force,
         lineEnding: params.lineEnding,
         hasBom: params.hasBom,

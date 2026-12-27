@@ -12,8 +12,12 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const SFTP_POOL_IDLE_TTL: Duration = Duration::from_secs(300);
+const SFTP_POOL_REAPER_INTERVAL: Duration = Duration::from_secs(60);
 const SFTP_POOL_HEALTH_CHECK_IDLE: Duration = Duration::from_secs(30);
 const MAX_SFTP_POOL_ENTRIES: usize = 32;
+const INTERACTIVE_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
+const MAX_INTERACTIVE_POOL_PER_KEY: usize = 2;
+const MAX_INTERACTIVE_POOL_TOTAL: usize = 16;
 pub(crate) const SFTP_POOL_GET_ABORTED_MESSAGE: &str = "sftp pool lookup aborted";
 const SFTP_CONNECT_WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Backstop for followers waiting on a leader's handshake; aligned with
@@ -42,27 +46,29 @@ impl TransferConcurrencyLane {
         }
     }
 
+    fn host_semaphore(&self, host_key: &str) -> Arc<tokio::sync::Semaphore> {
+        let mut per_host = self
+            .per_host
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        per_host.retain(|key, sem| {
+            key == host_key
+                || Arc::strong_count(sem) > 1
+                || sem.available_permits() < self.per_host_limit
+        });
+        per_host
+            .entry(host_key.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(self.per_host_limit)))
+            .clone()
+    }
+
     async fn acquire(
         &self,
         host_key: &str,
         cancel_flag: Option<&AtomicBool>,
         cancel_message: &str,
     ) -> Result<SftpTransferPermit, String> {
-        let host_semaphore = {
-            let mut per_host = self
-                .per_host
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            per_host.retain(|key, sem| {
-                key == host_key
-                    || Arc::strong_count(sem) > 1
-                    || sem.available_permits() < self.per_host_limit
-            });
-            per_host
-                .entry(host_key.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(self.per_host_limit)))
-                .clone()
-        };
+        let host_semaphore = self.host_semaphore(host_key);
 
         // Acquire the per-host permit before the global permit so queued work
         // for one saturated host can never consume global permits and starve
@@ -73,6 +79,41 @@ impl TransferConcurrencyLane {
             acquire_semaphore_cancellable(self.global.clone(), cancel_flag, cancel_message).await?;
         Ok(SftpTransferPermit {
             _host_permit: host_permit,
+            _secondary_host_permit: None,
+            _global_permit: global_permit,
+        })
+    }
+
+    async fn acquire_pair(
+        &self,
+        first_host_key: &str,
+        second_host_key: &str,
+        cancel_flag: Option<&AtomicBool>,
+        cancel_message: &str,
+    ) -> Result<SftpTransferPermit, String> {
+        if first_host_key == second_host_key {
+            return self
+                .acquire(first_host_key, cancel_flag, cancel_message)
+                .await;
+        }
+        // Always lock distinct host buckets in lexicographical order to prevent
+        // ABBA deadlocks between opposing cross-host transfers.
+        let (ordered_first, ordered_second) = if first_host_key < second_host_key {
+            (first_host_key, second_host_key)
+        } else {
+            (second_host_key, first_host_key)
+        };
+        let first_semaphore = self.host_semaphore(ordered_first);
+        let second_semaphore = self.host_semaphore(ordered_second);
+        let first_permit =
+            acquire_semaphore_cancellable(first_semaphore, cancel_flag, cancel_message).await?;
+        let second_permit =
+            acquire_semaphore_cancellable(second_semaphore, cancel_flag, cancel_message).await?;
+        let global_permit =
+            acquire_semaphore_cancellable(self.global.clone(), cancel_flag, cancel_message).await?;
+        Ok(SftpTransferPermit {
+            _host_permit: first_permit,
+            _secondary_host_permit: Some(second_permit),
             _global_permit: global_permit,
         })
     }
@@ -106,6 +147,7 @@ impl Default for SftpTransferLimiter {
 
 pub(crate) struct SftpTransferPermit {
     _host_permit: tokio::sync::OwnedSemaphorePermit,
+    _secondary_host_permit: Option<tokio::sync::OwnedSemaphorePermit>,
     _global_permit: tokio::sync::OwnedSemaphorePermit,
 }
 
@@ -129,6 +171,18 @@ impl SftpTransferLimiter {
     ) -> Result<SftpTransferPermit, String> {
         self.bulk
             .acquire(host_key, cancel_flag, cancel_message)
+            .await
+    }
+
+    pub(crate) async fn acquire_pair(
+        &self,
+        first_host_key: &str,
+        second_host_key: &str,
+        cancel_flag: Option<&AtomicBool>,
+        cancel_message: &str,
+    ) -> Result<SftpTransferPermit, String> {
+        self.bulk
+            .acquire_pair(first_host_key, second_host_key, cancel_flag, cancel_message)
             .await
     }
 
@@ -199,6 +253,12 @@ pub(crate) struct JumpHostKey {
 pub(crate) struct SftpPool {
     activity_owners: Arc<Mutex<HashMap<ConnectionKey, std::sync::Weak<uuid::Uuid>>>>,
     sessions: Arc<Mutex<HashMap<ConnectionKey, PooledEntry>>>,
+    /// Separate short-TTL checkout/checkin pool of dedicated SFTP sessions for
+    /// interactive reads/writes (preview, edit, open, owner lookup). Entries
+    /// are popped out exclusively during an operation so they never contend
+    /// with the shared browsing pool mutex while still eliminating repeated
+    /// SSH handshakes across rapid previews/saves.
+    interactive: Arc<Mutex<HashMap<ConnectionKey, Vec<PooledEntry>>>>,
     in_flight: Arc<Mutex<HashMap<ConnectionKey, Arc<ConnectSlot>>>>,
 }
 
@@ -228,6 +288,12 @@ fn disconnect_entries(entries: Vec<PooledEntry>) {
 
 fn disconnect_entries_in_background(entries: Vec<PooledEntry>) {
     if entries.is_empty() {
+        return;
+    }
+    // Reuse Tokio's bounded blocking pool when running inside the app runtime
+    // instead of spawning an unbounded number of standalone OS threads.
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(move || disconnect_entries(entries));
         return;
     }
     if let Err(error) = std::thread::Builder::new()
@@ -343,6 +409,201 @@ impl SftpPool {
             });
         crate::petdex::types::ActivityOwner::Connection(owner)
     }
+    /// Periodically reaps idle pooled sessions so unused remote `sshd` /
+    /// `sftp-server` processes and local sockets are released even when the
+    /// user stops interacting with the SFTP view.
+    pub(crate) fn spawn_reaper(&self) {
+        let pool = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut interval = tokio::time::interval(SFTP_POOL_REAPER_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let evicted = pool.evict_expired();
+                if evicted > 0 {
+                    debug!("SFTP pool background reaper evicted {evicted} idle session(s)");
+                }
+            }
+        });
+    }
+
+    pub(crate) fn evict_expired(&self) -> usize {
+        self.evict_expired_with_ttl(SFTP_POOL_IDLE_TTL)
+            + self.evict_expired_interactive_with_ttl(INTERACTIVE_POOL_IDLE_TTL)
+    }
+
+    pub(crate) fn evict_expired_with_ttl(&self, ttl: Duration) -> usize {
+        let mut evicted = Vec::new();
+        {
+            let mut sessions = self.lock_sessions();
+            let expired_keys: Vec<ConnectionKey> = sessions
+                .iter()
+                .filter(|(_, entry)| entry.last_used.elapsed() > ttl)
+                .map(|(key, _)| key.clone())
+                .collect();
+            for expired_key in expired_keys {
+                if let Some(entry) = sessions.remove(&expired_key) {
+                    debug!(
+                        "SFTP pool entry reaped after idle TTL {}",
+                        expired_key.label()
+                    );
+                    evicted.push(entry);
+                }
+            }
+        }
+        {
+            let mut owners = self
+                .activity_owners
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            owners.retain(|_, owner| owner.strong_count() > 0);
+        }
+        let count = evicted.len();
+        disconnect_entries_in_background(evicted);
+        count
+    }
+
+    pub(crate) fn evict_expired_interactive_with_ttl(&self, ttl: Duration) -> usize {
+        let mut evicted = Vec::new();
+        {
+            let mut interactive = self.lock_interactive();
+            Self::drain_expired_interactive(&mut interactive, ttl, &mut evicted);
+        }
+        let count = evicted.len();
+        disconnect_entries_in_background(evicted);
+        count
+    }
+
+    /// Exclusively borrows an idle dedicated SFTP connection for short-lived
+    /// interactive work (preview, edit read/write, external open, owner exec).
+    /// Returns `Ok(None)` when no healthy idle connection is available.
+    pub(crate) fn checkout_interactive(
+        &self,
+        request: &RemoteConnectionRequest,
+        abort_flag: Option<&AtomicBool>,
+    ) -> Result<Option<Arc<Mutex<ConnectedSftp>>>, ConnectionError> {
+        ensure_pool_lookup_not_aborted(abort_flag)?;
+        let key = connection_key(request);
+        let mut evicted = Vec::new();
+        loop {
+            ensure_pool_lookup_not_aborted(abort_flag)?;
+            let candidate = {
+                let mut interactive = self.lock_interactive();
+                Self::drain_expired_interactive(
+                    &mut interactive,
+                    INTERACTIVE_POOL_IDLE_TTL,
+                    &mut evicted,
+                );
+                let popped = interactive.get_mut(&key).and_then(Vec::pop);
+                if interactive.get(&key).is_some_and(Vec::is_empty) {
+                    interactive.remove(&key);
+                }
+                popped
+            };
+            if !evicted.is_empty() {
+                disconnect_entries_in_background(std::mem::take(&mut evicted));
+            }
+            let Some(entry) = candidate else {
+                return Ok(None);
+            };
+            if should_health_check(entry.last_verified.elapsed()) {
+                match connection_is_healthy(&entry.connection, abort_flag) {
+                    Ok(true) => return Ok(Some(entry.connection)),
+                    Ok(false) => {
+                        debug!(
+                            "Interactive SFTP pool entry failed health check {}",
+                            key.label()
+                        );
+                        disconnect_entries_in_background(vec![entry]);
+                        continue;
+                    }
+                    Err(error) => {
+                        // Caller aborted while probing: return the entry if we
+                        // did not prove it dead, or disconnect it cleanly.
+                        disconnect_entries_in_background(vec![entry]);
+                        return Err(error);
+                    }
+                }
+            }
+            return Ok(Some(entry.connection));
+        }
+    }
+
+    /// Returns a healthy dedicated SFTP connection to the short-lived
+    /// interactive pool after an operation succeeds without cancellation or
+    /// transport error.
+    pub(crate) fn checkin_interactive(
+        &self,
+        request: &RemoteConnectionRequest,
+        connection: Arc<Mutex<ConnectedSftp>>,
+    ) {
+        let key = connection_key(request);
+        let now = Instant::now();
+        let entry = PooledEntry {
+            connection,
+            last_used: now,
+            last_verified: now,
+        };
+        let mut evicted = Vec::new();
+        {
+            let mut interactive = self.lock_interactive();
+            Self::drain_expired_interactive(
+                &mut interactive,
+                INTERACTIVE_POOL_IDLE_TTL,
+                &mut evicted,
+            );
+            let bucket = interactive.entry(key.clone()).or_default();
+            while bucket.len() >= MAX_INTERACTIVE_POOL_PER_KEY {
+                evicted.push(bucket.remove(0));
+            }
+            bucket.push(entry);
+
+            let mut total: usize = interactive.values().map(Vec::len).sum();
+            while total > MAX_INTERACTIVE_POOL_TOTAL {
+                let oldest_key = interactive
+                    .iter()
+                    .filter_map(|(k, entries)| {
+                        entries.first().map(|oldest| (k.clone(), oldest.last_used))
+                    })
+                    .min_by_key(|(_, last_used)| *last_used)
+                    .map(|(k, _)| k);
+                let Some(evict_key) = oldest_key else {
+                    break;
+                };
+                if let Some(entries) = interactive.get_mut(&evict_key) {
+                    if !entries.is_empty() {
+                        evicted.push(entries.remove(0));
+                        total = total.saturating_sub(1);
+                    }
+                    if entries.is_empty() {
+                        interactive.remove(&evict_key);
+                    }
+                }
+            }
+        }
+        disconnect_entries_in_background(evicted);
+    }
+
+    fn drain_expired_interactive(
+        interactive: &mut HashMap<ConnectionKey, Vec<PooledEntry>>,
+        ttl: Duration,
+        evicted: &mut Vec<PooledEntry>,
+    ) {
+        interactive.retain(|_, entries| {
+            let mut kept = Vec::with_capacity(entries.len());
+            for entry in entries.drain(..) {
+                if entry.last_used.elapsed() > ttl {
+                    evicted.push(entry);
+                } else {
+                    kept.push(entry);
+                }
+            }
+            *entries = kept;
+            !entries.is_empty()
+        });
+    }
+
     pub(crate) fn get(
         &self,
         request: &RemoteConnectionRequest,
@@ -477,13 +738,16 @@ impl SftpPool {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let cancelled_in_flight = in_flight.remove(&key).is_some();
         let removed = self.lock_sessions().remove(&key);
+        let removed_interactive = self.lock_interactive().remove(&key).unwrap_or_default();
         drop(in_flight);
-        if removed.is_some() || cancelled_in_flight {
+        if removed.is_some() || !removed_interactive.is_empty() || cancelled_in_flight {
             debug!("SFTP pool connection invalidated {}", key.label());
         }
         // Disconnect and drop in the background outside the pool lock so a slow
         // or stalled session never blocks the invalidating caller.
-        disconnect_entries_in_background(removed.into_iter().collect());
+        let mut to_disconnect: Vec<PooledEntry> = removed.into_iter().collect();
+        to_disconnect.extend(removed_interactive);
+        disconnect_entries_in_background(to_disconnect);
     }
 
     /// Invalidates a pooled session only if it is still the exact instance
@@ -653,6 +917,12 @@ impl SftpPool {
 
     fn lock_sessions(&self) -> MutexGuard<'_, HashMap<ConnectionKey, PooledEntry>> {
         self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_interactive(&self) -> MutexGuard<'_, HashMap<ConnectionKey, Vec<PooledEntry>>> {
+        self.interactive
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

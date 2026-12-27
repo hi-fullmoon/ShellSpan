@@ -128,4 +128,25 @@ describe('SftpFileListRow file name tooltip', () => {
 
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
   });
+
+  it('skips per-row getComputedStyle probes when list-level nameMaxWidth and nameFont are provided', () => {
+    const computedStyleSpy = vi.spyOn(window, 'getComputedStyle');
+    render(
+      <SftpFileListRow
+        entry={entry}
+        side="local"
+        selected={false}
+        batchMode={false}
+        nameMaxWidth={240}
+        nameFont="400 13px sans-serif"
+        fontRevision={1}
+        selectedEntries={[]}
+        onSelect={vi.fn()}
+        onDoubleClick={vi.fn()}
+        onContextMenu={vi.fn()}
+      />,
+    );
+
+    expect(computedStyleSpy).not.toHaveBeenCalled();
+  });
 });

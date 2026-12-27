@@ -1060,4 +1060,43 @@ describe('useSftpConnection keychain key recovery', () => {
     expect(state.remotePath).toBe('/remote');
     expect(state.remoteLoading).toBe(false);
   });
+
+  it('skips background revalidation inside skipRevalidateWithinMs for fresh cached listings', async () => {
+    tauri.invokeListRemoteDirectory.mockResolvedValue({ path: '/fresh', entries: [file] });
+    const connection = createConnection();
+    useSftpStore.setState({ connections: [connection], activeConnectionId: connection.id });
+    const { result } = renderHook(() => useSftpConnection(connection));
+
+    await act(() => result.current.loadRemoteDirectory('/fresh'));
+    expect(tauri.invokeListRemoteDirectory).toHaveBeenCalledTimes(1);
+
+    const outcome = await act(() =>
+      result.current.loadRemoteDirectory('/fresh', undefined, undefined, { skipRevalidateWithinMs: 3_000 }),
+    );
+    expect(outcome.status).toBe('loaded');
+    expect(tauri.invokeListRemoteDirectory).toHaveBeenCalledTimes(1);
+
+    // Omitting skipRevalidateWithinMs (e.g. manual refresh or direct navigation) still revalidates.
+    await act(() => result.current.loadRemoteDirectory('/fresh'));
+    expect(tauri.invokeListRemoteDirectory).toHaveBeenCalledTimes(2);
+  });
+
+  it('merges resolved owners into side map without cloning remoteEntries array', () => {
+    const connection = createConnection();
+    useSftpStore.setState({
+      connections: [{ ...connection, remoteEntries: [file] }],
+      activeConnectionId: connection.id,
+    });
+    const entriesBefore = useSftpStore.getState().connections[0]!.remoteEntries;
+
+    useSftpStore.getState().mergeResolvedOwners(connection.id, 'remote', {
+      ownerNames: { 1000: 'deploy' },
+      groupNames: { 100: 'staff' },
+    });
+
+    const after = useSftpStore.getState().connections[0]!;
+    expect(after.remoteEntries).toBe(entriesBefore);
+    expect(after.resolvedOwners?.remote?.ownerNames[1000]).toBe('deploy');
+    expect(after.resolvedOwners?.remote?.groupNames[100]).toBe('staff');
+  });
 });

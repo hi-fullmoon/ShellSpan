@@ -1,6 +1,9 @@
 const ELLIPSIS = '…';
+const MAX_MEASURE_CACHE_ENTRIES = 2_000;
 
 let canvasContext: CanvasRenderingContext2D | null | undefined;
+let lastCanvasFont = '';
+const measureCache = new Map<string, number>();
 
 function getCanvasContext(): CanvasRenderingContext2D | null {
   if (canvasContext === undefined) {
@@ -12,6 +15,17 @@ function getCanvasContext(): CanvasRenderingContext2D | null {
   return canvasContext;
 }
 
+function canCacheMeasurements(): boolean {
+  if (typeof document === 'undefined') return true;
+  const fonts = document.fonts;
+  return !fonts || fonts.status === 'loaded';
+}
+
+export function clearMeasureTextWidthCache(): void {
+  measureCache.clear();
+  lastCanvasFont = '';
+}
+
 /**
  * Measure text width in px using a shared canvas. Returns null when canvas
  * measurement is unavailable (e.g. jsdom), so callers can fall back to
@@ -20,8 +34,29 @@ function getCanvasContext(): CanvasRenderingContext2D | null {
 export function measureTextWidth(text: string, font: string): number | null {
   const ctx = getCanvasContext();
   if (!ctx) return null;
-  ctx.font = font;
-  return ctx.measureText(text).width;
+  const cacheable = canCacheMeasurements();
+  const cacheKey = cacheable ? `${font}\0${text}` : '';
+  if (cacheable) {
+    const cached = measureCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
+  if (lastCanvasFont !== font) {
+    ctx.font = font;
+    lastCanvasFont = font;
+  }
+  const width = ctx.measureText(text).width;
+  if (cacheable) {
+    if (measureCache.size >= MAX_MEASURE_CACHE_ENTRIES) {
+      const oldest = measureCache.keys().next();
+      if (!oldest.done) {
+        measureCache.delete(oldest.value);
+      }
+    }
+    measureCache.set(cacheKey, width);
+  }
+  return width;
 }
 
 /**

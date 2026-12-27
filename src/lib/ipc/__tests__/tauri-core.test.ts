@@ -17,6 +17,7 @@ vi.mock('@/lib/logger', () => ({
 import {
   buildRemoteConnectionRequest,
   buildSessionCreateRequest,
+  decodePreviewIpcResponse,
   invokeAgentTerminalLeaseReady,
   invokeCancelRemoteFileRead,
   invokeCleanupStorage,
@@ -428,5 +429,69 @@ describe('connection request serialization', () => {
         password: 'secret',
       },
     });
+  });
+
+  it('decodes raw binary IPC preview frames for binary, utf8, and none encodings', () => {
+    const buildFrame = (meta: Record<string, unknown>, payload: Uint8Array): ArrayBuffer => {
+      const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
+      const frame = new Uint8Array(4 + metaBytes.length + payload.length);
+      new DataView(frame.buffer).setUint32(0, metaBytes.length, false);
+      frame.set(metaBytes, 4);
+      frame.set(payload, 4 + metaBytes.length);
+      return frame.buffer;
+    };
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const binaryDecoded = decodePreviewIpcResponse(
+      buildFrame(
+        {
+          path: '/srv/logo.png',
+          name: 'logo.png',
+          size: 4,
+          isText: false,
+          contentEncoding: 'binary',
+          truncated: false,
+        },
+        pngBytes,
+      ),
+    );
+    expect(binaryDecoded.contentEncoding).toBe('binary');
+    expect(binaryDecoded.content).toBe('');
+    expect(binaryDecoded.contentBytes).toBeInstanceOf(Uint8Array);
+    expect(Array.from(binaryDecoded.contentBytes!)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+    const utf8Decoded = decodePreviewIpcResponse(
+      buildFrame(
+        {
+          path: '/etc/hosts',
+          name: 'hosts',
+          size: 10,
+          isText: true,
+          contentEncoding: 'utf8',
+          truncated: false,
+        },
+        new TextEncoder().encode('127.0.0.1\n'),
+      ),
+    );
+    expect(utf8Decoded.contentEncoding).toBe('utf8');
+    expect(utf8Decoded.content).toBe('127.0.0.1\n');
+    expect(utf8Decoded.contentBytes).toBeUndefined();
+
+    const noneDecoded = decodePreviewIpcResponse(
+      buildFrame(
+        {
+          path: '/srv/huge.mp4',
+          name: 'huge.mp4',
+          size: 50_000_000,
+          isText: false,
+          contentEncoding: 'none',
+          truncated: true,
+        },
+        new Uint8Array(0),
+      ),
+    );
+    expect(noneDecoded.contentEncoding).toBe('none');
+    expect(noneDecoded.content).toBe('');
+    expect(noneDecoded.truncated).toBe(true);
   });
 });

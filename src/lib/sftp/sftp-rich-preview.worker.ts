@@ -6,7 +6,7 @@ import {
 
 interface RichPreviewWorkerRequest {
   kind: 'archive' | 'office';
-  content: string;
+  content: string | Uint8Array;
   extension: string;
 }
 
@@ -22,7 +22,8 @@ workerScope.onmessage = (event: MessageEvent<RichPreviewWorkerRequest>) => {
       workerScope.postMessage({ ok: true, value: parseArchiveEntries(content, extension) });
       return;
     }
-    const parts = unzipBoundedOfficeParts(decodePreviewBase64(content), extension);
+    const bytes = content instanceof Uint8Array ? content : decodePreviewBase64(content);
+    const parts = unzipBoundedOfficeParts(bytes, extension);
     const buffers = new Set<ArrayBuffer>();
     for (const part of Object.values(parts)) {
       if (part.buffer instanceof ArrayBuffer) {

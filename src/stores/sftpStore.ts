@@ -70,6 +70,11 @@ export interface SftpRemoteClipboard {
   sourceConnectionKey: string;
 }
 
+export interface SftpResolvedOwners {
+  ownerNames: Record<number, string>;
+  groupNames: Record<number, string>;
+}
+
 export interface SftpConnection {
   id: string;
   sessionId?: string;
@@ -86,6 +91,7 @@ export interface SftpConnection {
   remotePath: string;
   localEntries: LocalFileEntry[];
   remoteEntries: RemoteFileEntry[];
+  resolvedOwners?: Partial<Record<SftpSide, SftpResolvedOwners>>;
   localLoading: boolean;
   remoteLoading: boolean;
   localError?: string;
@@ -204,6 +210,11 @@ interface SftpState {
     id: string,
     side: SftpSide,
     entries: LocalFileEntry[] | RemoteFileEntry[],
+  ) => void;
+  mergeResolvedOwners: (
+    id: string,
+    side: SftpSide,
+    owners: SftpResolvedOwners,
   ) => void;
   setLoading: (id: string, side: SftpSide, loading: boolean) => void;
   setError: (id: string, side: SftpSide, error?: string, hostKeyError?: boolean) => void;
@@ -566,6 +577,7 @@ export const useSftpStore = create<SftpState>()((set) => ({
           remoteBookmarks: reconnectingRestored
             ? current.remoteBookmarks
             : { ...current.remoteBookmarks, [side]: [] },
+          resolvedOwners: { ...current.resolvedOwners, [side]: undefined },
           remoteClipboard:
             current.remoteClipboard?.sourceSide === side
               ? undefined
@@ -751,6 +763,7 @@ export const useSftpStore = create<SftpState>()((set) => ({
         [getErrorKey(side)]: undefined,
         [getPaneKey(side)]: createDefaultPaneState(),
         remoteBookmarks: { ...current.remoteBookmarks, [side]: [] },
+        resolvedOwners: { ...current.resolvedOwners, [side]: undefined },
         remoteClipboard:
           current.remoteClipboard?.sourceSide === side
             ? undefined
@@ -810,6 +823,7 @@ export const useSftpStore = create<SftpState>()((set) => ({
           remoteBookmarks: reconnectingRestored
             ? current.remoteBookmarks
             : { ...current.remoteBookmarks, [side]: [] },
+          resolvedOwners: { ...current.resolvedOwners, [side]: undefined },
           remoteClipboard:
             current.remoteClipboard?.sourceSide === side
               ? undefined
@@ -917,6 +931,33 @@ export const useSftpStore = create<SftpState>()((set) => ({
         [getEntriesKey(side)]: entries,
       })),
     })),
+
+  mergeResolvedOwners: (id, side, owners) =>
+    set((state) => {
+      const target = state.connections.find((connection) => connection.id === id);
+      if (!target) return state;
+      const existing = target.resolvedOwners?.[side];
+      const nextOwnerNames = { ...existing?.ownerNames, ...owners.ownerNames };
+      const nextGroupNames = { ...existing?.groupNames, ...owners.groupNames };
+      const unchanged = existing !== undefined
+        && Object.keys(nextOwnerNames).length === Object.keys(existing.ownerNames).length
+        && Object.keys(nextGroupNames).length === Object.keys(existing.groupNames).length
+        && Object.entries(owners.ownerNames).every(([uid, name]) => existing.ownerNames[Number(uid)] === name)
+        && Object.entries(owners.groupNames).every(([gid, name]) => existing.groupNames[Number(gid)] === name);
+      if (unchanged) return state;
+      return {
+        connections: updateConnection(state, id, (connection) => ({
+          ...connection,
+          resolvedOwners: {
+            ...connection.resolvedOwners,
+            [side]: {
+              ownerNames: nextOwnerNames,
+              groupNames: nextGroupNames,
+            },
+          },
+        })),
+      };
+    }),
 
   setLoading: (id, side, loading) =>
     set((state) => ({

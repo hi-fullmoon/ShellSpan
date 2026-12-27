@@ -419,6 +419,75 @@ pub(crate) struct ReadRemoteFileResponse {
     pub(crate) truncated: bool,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct RawFilePreviewResponse {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) is_text: bool,
+    pub(crate) content_encoding: String,
+    pub(crate) truncated: bool,
+    pub(crate) payload: Vec<u8>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RawFilePreviewMetadata<'a> {
+    path: &'a str,
+    name: &'a str,
+    size: u64,
+    is_text: bool,
+    content_encoding: &'a str,
+    truncated: bool,
+}
+
+impl RawFilePreviewResponse {
+    /// Encodes `[meta_len: u32 BE][meta_json][raw_payload]` for Tauri binary
+    /// IPC responses, avoiding Base64 expansion and JSON string escaping for
+    /// large binary previews (images, PDFs, media, archives, Office docs).
+    pub(crate) fn into_ipc_frame(self) -> Vec<u8> {
+        let meta = RawFilePreviewMetadata {
+            path: &self.path,
+            name: &self.name,
+            size: self.size,
+            is_text: self.is_text,
+            content_encoding: &self.content_encoding,
+            truncated: self.truncated,
+        };
+        let meta_json = serde_json::to_vec(&meta).expect("serialize preview metadata");
+        let meta_len = u32::try_from(meta_json.len()).expect("preview metadata fits u32");
+        let mut frame = Vec::with_capacity(4 + meta_json.len() + self.payload.len());
+        frame.extend_from_slice(&meta_len.to_be_bytes());
+        frame.extend_from_slice(&meta_json);
+        frame.extend_from_slice(&self.payload);
+        frame
+    }
+
+    pub(crate) fn into_json_response(self) -> ReadRemoteFileResponse {
+        use base64::Engine;
+        let (content, content_encoding) = match self.content_encoding.as_str() {
+            "utf8" => (
+                String::from_utf8(self.payload).unwrap_or_default(),
+                "utf8".to_string(),
+            ),
+            "none" => (String::new(), "none".to_string()),
+            _ => (
+                base64::engine::general_purpose::STANDARD.encode(&self.payload),
+                "base64".to_string(),
+            ),
+        };
+        ReadRemoteFileResponse {
+            path: self.path,
+            name: self.name,
+            content,
+            size: self.size,
+            is_text: self.is_text,
+            content_encoding,
+            truncated: self.truncated,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum TextLineEnding {
@@ -480,6 +549,8 @@ pub(crate) struct WriteRemoteFileRequest {
     pub(crate) path: String,
     pub(crate) content: String,
     pub(crate) expected_sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) expected_size: Option<u64>,
     #[serde(default)]
     pub(crate) force: bool,
     #[serde(default = "default_line_ending_lf")]

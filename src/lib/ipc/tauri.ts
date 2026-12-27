@@ -1077,10 +1077,78 @@ export function invokeSaveLocalPreviewFile(path: string, destination: SaveFileDe
   return invokeLogged('save_local_preview_file', { path, destination });
 }
 
+const previewTextDecoder = new TextDecoder();
+
+interface RawPreviewMetadata {
+  path: string;
+  name: string;
+  size: number;
+  isText: boolean;
+  contentEncoding: 'utf8' | 'base64' | 'binary' | 'none';
+  truncated: boolean;
+}
+
+export function decodePreviewIpcResponse(
+  raw: ArrayBuffer | Uint8Array | ReadRemoteFileResponse,
+): ReadRemoteFileResponse {
+  if (!(raw instanceof ArrayBuffer) && !ArrayBuffer.isView(raw)) {
+    return raw;
+  }
+  const bytes = raw instanceof ArrayBuffer
+    ? new Uint8Array(raw)
+    : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (bytes.byteLength < 4) {
+    throw new Error('invalid preview IPC frame');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const metaLen = view.getUint32(0, false);
+  const payloadStart = 4 + metaLen;
+  if (payloadStart > bytes.byteLength) {
+    throw new Error('corrupted preview IPC metadata length');
+  }
+  const meta = JSON.parse(
+    previewTextDecoder.decode(bytes.subarray(4, payloadStart)),
+  ) as RawPreviewMetadata;
+  const payload = bytes.subarray(payloadStart);
+  if (meta.contentEncoding === 'utf8') {
+    return {
+      path: meta.path,
+      name: meta.name,
+      content: previewTextDecoder.decode(payload),
+      size: meta.size,
+      isText: meta.isText,
+      contentEncoding: 'utf8',
+      truncated: meta.truncated,
+    };
+  }
+  if (meta.contentEncoding === 'none') {
+    return {
+      path: meta.path,
+      name: meta.name,
+      content: '',
+      size: meta.size,
+      isText: false,
+      contentEncoding: 'none',
+      truncated: meta.truncated,
+    };
+  }
+  return {
+    path: meta.path,
+    name: meta.name,
+    content: '',
+    contentBytes: payload,
+    size: meta.size,
+    isText: false,
+    contentEncoding: 'binary',
+    truncated: meta.truncated,
+  };
+}
+
 export async function invokePreviewRemoteFile(
   request: ReadRemoteFileRequest,
 ): Promise<ReadRemoteFileResponse> {
-  return invokeLogged('preview_remote_file', { request });
+  const raw = await invokeLogged<ArrayBuffer | ReadRemoteFileResponse>('preview_remote_file', { request });
+  return decodePreviewIpcResponse(raw);
 }
 
 export async function invokeCancelRemoteFileRead(operationId: string): Promise<void> {
@@ -1090,7 +1158,8 @@ export async function invokeCancelRemoteFileRead(operationId: string): Promise<v
 export async function invokePreviewLocalFile(
   path: string,
 ): Promise<ReadRemoteFileResponse> {
-  return invokeLogged('preview_local_file', { path });
+  const raw = await invokeLogged<ArrayBuffer | ReadRemoteFileResponse>('preview_local_file', { path });
+  return decodePreviewIpcResponse(raw);
 }
 
 export async function invokeReadLocalFileForEdit(

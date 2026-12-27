@@ -57,6 +57,7 @@ import { isDangerousRemoteOpenFileName } from '@/lib/sftp/sftp-preview';
 const logger = createLogger('sftp');
 const MAX_PREVIEW_CACHE_ENTRIES = 20;
 const MAX_PREVIEW_CACHE_BYTES = 16 * 1024 * 1024;
+const previewEntryCollator = typeof Intl !== 'undefined' ? new Intl.Collator(undefined) : null;
 
 interface PreviewCacheEntry {
   content: ReadRemoteFileResponse;
@@ -99,6 +100,7 @@ export interface SftpPreviewEditActions {
     path: string;
     content: string;
     expectedSha256?: string | null;
+    expectedSize?: number | null;
     force?: boolean;
     lineEnding?: TextLineEnding;
     hasBom?: boolean;
@@ -279,7 +281,9 @@ export function useSftpPaneActions(
   }, []);
 
   const cachePreviewContent = useCallback((target: FileEntry, content: ReadRemoteFileResponse) => {
-    const bytes = content.content.length * 2;
+    const bytes = content.contentBytes
+      ? content.contentBytes.byteLength
+      : content.content.length * 2;
     if (bytes > MAX_PREVIEW_CACHE_BYTES) return;
     const cache = previewCacheRef.current;
     const existing = cache.get(target.path);
@@ -542,12 +546,14 @@ export function useSftpPaneActions(
 
   const defaultPreviewableEntries = useMemo(
     () => {
-      const collator = typeof Intl !== 'undefined' ? new Intl.Collator(undefined) : null;
+      if (!previewTarget) return [];
       return entries
         .filter((entry) => entry.kind === 'file' && (showHiddenFiles || !entry.name.startsWith('.')))
-        .sort((left, right) => (collator ? collator.compare(left.name, right.name) : left.name.localeCompare(right.name)));
+        .sort((left, right) => (
+          previewEntryCollator ? previewEntryCollator.compare(left.name, right.name) : left.name.localeCompare(right.name)
+        ));
     },
-    [entries, showHiddenFiles],
+    [entries, previewTarget, showHiddenFiles],
   );
   const previewableEntries = orderedPreviewFiles ?? defaultPreviewableEntries;
   const previewNavigation = useMemo<SftpPreviewNavigation | undefined>(() => {
@@ -575,7 +581,7 @@ export function useSftpPaneActions(
     [isLocal],
   );
 
-  const previewFileActions: SftpPreviewFileActions = {
+  const previewFileActions = useMemo<SftpPreviewFileActions>(() => ({
     isRemote: !isLocal,
     open: (target, applicationId) => onOpenWithDefaultEditor({ path: target.path, kind: 'file' }, applicationId),
     getDefaultApplicationIcon,
@@ -629,7 +635,22 @@ export function useSftpPaneActions(
         error(getToastErrorMessage(err));
       }
     },
-  };
+  }), [
+    closePreview,
+    connection.id,
+    downloadRemotePaths,
+    error,
+    getDefaultApplicationIcon,
+    isLocal,
+    loadRemoteDirectory,
+    onOpenWithDefaultEditor,
+    remoteConnectionKey,
+    runAfterPathsIdle,
+    setPaneState,
+    side,
+    success,
+    t,
+  ]);
 
   const onDownload = useCallback(
     async (entry?: FileEntry) => {
@@ -1108,9 +1129,20 @@ export function useSftpPaneActions(
     (entry?: FileEntry) => {
       const target = entry ?? selectedEntries[0];
       if (!target) return;
+      if (!isLocal && 'ownerUid' in target) {
+        const owners = connection.resolvedOwners?.[side];
+        if (owners) {
+          setPropertiesTarget({
+            ...target,
+            ownerName: target.ownerName ?? (target.ownerUid !== undefined ? owners.ownerNames[target.ownerUid] : undefined),
+            groupName: target.groupName ?? (target.groupGid !== undefined ? owners.groupNames[target.groupGid] : undefined),
+          });
+          return;
+        }
+      }
       setPropertiesTarget(target);
     },
-    [selectedEntries],
+    [connection.resolvedOwners, isLocal, selectedEntries, side],
   );
 
   const onRevealInFileManager = useCallback(

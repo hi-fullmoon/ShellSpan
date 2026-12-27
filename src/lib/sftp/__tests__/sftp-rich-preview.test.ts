@@ -163,4 +163,18 @@ describe('SFTP rich preview parsers', () => {
       expect(parsed.blocks).toHaveLength(2_000);
     }
   });
+
+  it('parses archive and office previews directly from raw Uint8Array bytes', () => {
+    const zipBytes = zipSync({ 'hello.txt': strToU8('world') });
+    expect(parseArchiveEntries(zipBytes, 'zip')).toEqual([
+      expect.objectContaining({ name: 'hello.txt', size: 5, isDirectory: false }),
+    ]);
+
+    const documentXml = '<?xml version="1.0"?><w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Raw bytes</w:t></w:r></w:p></w:body></w:document>';
+    const docxBytes = zipSync({ 'word/document.xml': strToU8(documentXml) });
+    expect(parseOfficePreview(docxBytes, 'docx')).toEqual({
+      kind: 'document',
+      blocks: [{ kind: 'paragraph', text: 'Raw bytes' }],
+    });
+  });
 });

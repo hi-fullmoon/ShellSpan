@@ -12,14 +12,13 @@ use crate::models::{
     JumpHostConfig, KeyCredentialSummary, KnownHostEntry, LocalDirectoryListing, LocalFileEntry,
     LocalFileStatResponse, LocalTerminalProfile, LogFileInfo, ManagedSession,
     OpenRemoteFileRequest, PortForwardStartRequest, PreflightCancellationRegistry, ProfileRow,
-    ReadEditableFileResponse, ReadRemoteFileRequest, ReadRemoteFileResponse,
-    RemoteConnectionRequest, RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryOwners,
-    RemoteEntryOwnersRequest, RemoteFileKind, RemoteFileReadCancellationRegistry, RemoteFsError,
-    RenameRemotePathRequest, SessionCommand, SessionCommandSender, SessionCreateRequest,
-    SessionIdentity, SessionStatus, SessionSummary, SessionTerminalKind, SftpBookmarkRow,
-    TransferBatchResult, TrustHostRequest, UpdateRemotePermissionsRequest, UploadLocalPathsRequest,
-    WriteFileResponse, WriteLocalFileRequest, WriteRemoteFileRequest,
-    REMOTE_FILE_READ_CANCELLED_MESSAGE,
+    ReadEditableFileResponse, ReadRemoteFileRequest, RemoteConnectionRequest,
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryOwners, RemoteEntryOwnersRequest,
+    RemoteFileKind, RemoteFileReadCancellationRegistry, RemoteFsError, RenameRemotePathRequest,
+    SessionCommand, SessionCommandSender, SessionCreateRequest, SessionIdentity, SessionStatus,
+    SessionSummary, SessionTerminalKind, SftpBookmarkRow, TransferBatchResult, TrustHostRequest,
+    UpdateRemotePermissionsRequest, UploadLocalPathsRequest, WriteFileResponse,
+    WriteLocalFileRequest, WriteRemoteFileRequest, REMOTE_FILE_READ_CANCELLED_MESSAGE,
 };
 use crate::sftp_orphans::{schedule_orphan_cleanup, SftpOrphanContext, SftpOrphanRegistry};
 use crate::sftp_pool::{SftpPool, SftpTransferLimiter};
@@ -2735,9 +2734,24 @@ pub(crate) async fn resolve_remote_entry_owners(
     pool: State<'_, SftpPool>,
     cache: State<'_, RemoteIdentityCache>,
     directory_requests: State<'_, DirectoryRequestRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<RemoteEntryOwners, RemoteFsError> {
     let superseded = directory_requests
         .register(&request.request_key, request.request_id)
+        .map_err(|message| RemoteFsError::Other { message })?;
+    if let Some(cached) =
+        crate::remote_fs::resolve_cached_remote_entry_owners(&request, Some(cache.inner()))
+    {
+        return Ok(cached);
+    }
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = transfer_limiter
+        .acquire_interactive(
+            &host_key,
+            Some(&superseded),
+            DIRECTORY_REQUEST_SUPERSEDED_MESSAGE,
+        )
+        .await
         .map_err(|message| RemoteFsError::Other { message })?;
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
@@ -2745,6 +2759,7 @@ pub(crate) async fn resolve_remote_entry_owners(
     let known_hosts = remote_known_hosts_path(&app)?;
     let prompt_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
         let prompt_superseded = superseded.clone();
@@ -3105,9 +3120,16 @@ pub(crate) async fn copy_remote_to_remote(
     let cancel_flag = copies
         .register(request.operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
-    let host_key = SftpTransferLimiter::host_bucket_key(&request.destination_connection);
+    let source_host_key = SftpTransferLimiter::host_bucket_key(&request.source_connection);
+    let destination_host_key =
+        SftpTransferLimiter::host_bucket_key(&request.destination_connection);
     let permit = match transfer_limiter
-        .acquire(&host_key, Some(&cancel_flag), "remote copy cancelled")
+        .acquire_pair(
+            &source_host_key,
+            &destination_host_key,
+            Some(&cancel_flag),
+            "remote copy cancelled",
+        )
         .await
     {
         Ok(permit) => permit,
@@ -3793,11 +3815,13 @@ pub(crate) async fn open_remote_file(
 }
 
 #[tauri::command]
-pub(crate) async fn preview_local_file(path: String) -> Result<ReadRemoteFileResponse, String> {
+pub(crate) async fn preview_local_file(path: String) -> Result<tauri::ipc::Response, String> {
     info!("Previewing local file path={path}");
-    let result = tauri::async_runtime::spawn_blocking(move || read_local_file_blocking(path))
-        .await
-        .map_err(|error| format!("failed to join local file preview task: {error}"))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::local_fs::read_local_file_raw_blocking(path)
+    })
+    .await
+    .map_err(|error| format!("failed to join local file preview task: {error}"))?;
     match &result {
         Ok(response) => {
             info!(
@@ -3809,7 +3833,7 @@ pub(crate) async fn preview_local_file(path: String) -> Result<ReadRemoteFileRes
             error!("Preview local file failed: {error}");
         }
     }
-    result
+    result.map(|response| tauri::ipc::Response::new(response.into_ipc_frame()))
 }
 
 #[tauri::command]
@@ -4029,7 +4053,7 @@ pub(crate) async fn preview_remote_file(
     pool: State<'_, SftpPool>,
     remote_file_reads: State<'_, RemoteFileReadCancellationRegistry>,
     transfer_limiter: State<'_, SftpTransferLimiter>,
-) -> Result<ReadRemoteFileResponse, RemoteFsError> {
+) -> Result<tauri::ipc::Response, RemoteFsError> {
     let operation_id = request.operation_id.clone();
     info!(
         "Previewing remote file operation_id={} path={} {}",
@@ -4070,7 +4094,7 @@ pub(crate) async fn preview_remote_file(
             format!("sftp-preview-{}", uuid::Uuid::new_v4()),
             move || prompt_cancel_flag.load(std::sync::atomic::Ordering::SeqCst),
             || {
-                read_remote_file_blocking(
+                crate::remote_fs::read_remote_file_raw_blocking(
                     request,
                     Some(&pool),
                     Some(&known_hosts),
@@ -4102,7 +4126,7 @@ pub(crate) async fn preview_remote_file(
             error!("Preview remote file failed operation_id={operation_id}: {error:?}");
         }
     }
-    result
+    result.map(|response| tauri::ipc::Response::new(response.into_ipc_frame()))
 }
 
 #[tauri::command]
@@ -5243,6 +5267,7 @@ fn remote_connection_request_from_session(
 struct PoolInvalidationGuard<'a> {
     pool: &'a SftpPool,
     connection_request: &'a RemoteConnectionRequest,
+    should_invalidate: bool,
 }
 
 fn should_prepare_remote_integration(remote_rollout_enabled: bool) -> bool {
@@ -5251,7 +5276,9 @@ fn should_prepare_remote_integration(remote_rollout_enabled: bool) -> bool {
 
 impl<'a> Drop for PoolInvalidationGuard<'a> {
     fn drop(&mut self) {
-        self.pool.invalidate(self.connection_request);
+        if self.should_invalidate {
+            self.pool.invalidate(self.connection_request);
+        }
     }
 }
 
@@ -5277,9 +5304,10 @@ pub(crate) fn spawn_ssh_thread(
                 .is_none_or(|manager| manager.target_state(&cancellation_session_id).is_err())
         };
         debug!("Spawned SSH worker session_id={session_id}");
-        let _guard = PoolInvalidationGuard {
+        let mut pool_invalidation_guard = PoolInvalidationGuard {
             pool: &pool,
             connection_request: &connection_request,
+            should_invalidate: false,
         };
         let identity = SessionIdentity {
             title: request.name.clone(),
@@ -5378,6 +5406,9 @@ pub(crate) fn spawn_ssh_thread(
                 let message = connection_error.message();
                 error!("SSH session failed session_id={session_id}: {message}");
                 let retryable = is_transport_disconnect_message(&message);
+                if retryable {
+                    pool_invalidation_guard.should_invalidate = true;
+                }
                 let _ = emit_status(
                     &app,
                     &session_id,
@@ -5855,16 +5886,22 @@ pub(crate) fn load_sftp_workspace(db: State<'_, Database>) -> Result<Option<Stri
 }
 
 #[tauri::command]
-pub(crate) fn save_sftp_workspace(
+pub(crate) async fn save_sftp_workspace(
     db: State<'_, Database>,
     workspace_json: String,
 ) -> Result<(), String> {
-    db.save_sftp_workspace(&workspace_json)
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.save_sftp_workspace(&workspace_json))
+        .await
+        .map_err(|error| format!("failed to join save SFTP workspace task: {error}"))?
 }
 
 #[tauri::command]
-pub(crate) fn clear_sftp_workspace(db: State<'_, Database>) -> Result<(), String> {
-    db.clear_sftp_workspace()
+pub(crate) async fn clear_sftp_workspace(db: State<'_, Database>) -> Result<(), String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.clear_sftp_workspace())
+        .await
+        .map_err(|error| format!("failed to join clear SFTP workspace task: {error}"))?
 }
 
 #[tauri::command]

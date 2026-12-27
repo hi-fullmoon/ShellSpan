@@ -3,7 +3,7 @@ import { useDndContext } from '@dnd-kit/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
-import type { SftpSide } from '@/stores/sftpStore';
+import type { SftpResolvedOwners, SftpSide } from '@/stores/sftpStore';
 import type { FileEntry } from './utils';
 import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
@@ -27,6 +27,9 @@ function compareText(a: string, b: string): number {
 
 export interface SftpFileListProps {
   entries: FileEntry[];
+  /** When true, `entries` have already been filtered by `filterQuery`. */
+  entriesPreFiltered?: boolean;
+  resolvedOwners?: SftpResolvedOwners;
   side: SftpSide;
   localMode?: boolean;
   selectedPaths: ReadonlySet<string>;
@@ -89,6 +92,8 @@ function compareEntries(
 
 export const SftpFileList: React.FC<SftpFileListProps> = ({
   entries,
+  entriesPreFiltered = false,
+  resolvedOwners,
   side,
   localMode,
   selectedPaths,
@@ -118,10 +123,13 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       : undefined;
   const parentRef = useRef<HTMLDivElement>(null);
   const headerViewportRef = useRef<HTMLDivElement>(null);
+  const fontProbeRef = useRef<HTMLSpanElement>(null);
   const listId = useId();
   const [sortColumn, setSortColumn] = useState<SftpFileListSortColumn>('name');
   const [sortDirection, setSortDirection] = useState<SftpFileListSortDirection>('default');
   const [listWidth, setListWidth] = useState<number | undefined>(undefined);
+  const [nameFont, setNameFont] = useState<string | undefined>(undefined);
+  const [fontRevision, setFontRevision] = useState(0);
   const lastSelectedIndexRef = useRef<number | undefined>(undefined);
   const [focusedPath, setFocusedPath] = useState<string | null | undefined>(undefined);
   const selectedPathsRef = useRef(selectedPaths);
@@ -139,11 +147,11 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   }, [currentPath, filterQuery, sortColumn, sortDirection]);
 
   const filteredEntries = useMemo(() => {
+    if (entriesPreFiltered) return entries;
     const query = filterQuery.trim().toLowerCase();
     if (!query) return entries;
-    return entries.filter((entry) => entry.name.toLowerCase().includes(query),
-    );
-  }, [entries, filterQuery]);
+    return entries.filter((entry) => entry.name.toLowerCase().includes(query));
+  }, [entries, entriesPreFiltered, filterQuery]);
 
   const sortedEntries = useMemo(() => {
     if (sortDirection === 'default') {
@@ -161,6 +169,38 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   const displayCount = showParent ? sortedEntries.length + 1 : sortedEntries.length;
 
   const columnLayout = resolveSftpColumnLayout(presentationSide, listWidth);
+  // Compute the file-name column budget once at the list level so virtualized
+  // rows never perform per-row getComputedStyle / clientWidth reflows while
+  // scrolling. Falls back to per-row DOM measurement when listWidth is 0/unset.
+  const nameMaxWidth = useMemo(() => {
+    if (listWidth === undefined || listWidth <= 0) return undefined;
+    const fixedTracksWidth = 148 + 88 + 96 + (columnLayout.showOwnerGroup ? 176 : 0);
+    const firstColumnWidth = Math.max(300, listWidth - 16 - fixedTracksWidth);
+    const chromeWidth = 8 + 20 + (batchMode ? 18 : 0) + 2;
+    return Math.max(0, firstColumnWidth - chromeWidth);
+  }, [batchMode, columnLayout.showOwnerGroup, listWidth]);
+
+  useEffect(() => {
+    const probe = fontProbeRef.current;
+    if (!probe || typeof window === 'undefined') return;
+    const readFont = (): void => {
+      const style = window.getComputedStyle(probe);
+      const nextFont = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      setNameFont((current) => (current === nextFont ? current : nextFont));
+    };
+    readFont();
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+    if (!fonts || fonts.status === 'loaded') return;
+    let cancelled = false;
+    void fonts.ready.then(() => {
+      if (cancelled) return;
+      readFont();
+      setFontRevision((value) => value + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const virtualizer = useVirtualizer({
     count: displayCount,
     getScrollElement: () => parentRef.current,
@@ -548,7 +588,14 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="relative flex h-full flex-col overflow-hidden">
+      <span
+        ref={fontProbeRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute top-0 left-0 text-[13px] font-medium"
+      >
+        M
+      </span>
       <div
         ref={headerViewportRef}
         data-testid="sftp-file-list-header-viewport"
@@ -640,6 +687,10 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
                         selected={selectedPaths.has(entry!.path)}
                         batchMode={batchMode}
                         listWidth={listWidth}
+                        nameMaxWidth={nameMaxWidth}
+                        nameFont={nameFont}
+                        fontRevision={fontRevision}
+                        resolvedOwners={resolvedOwners}
                         isDropTarget={entry!.kind === 'directory' && activeDropDirectoryPath === entry!.path}
                         selectedEntries={
                           selectedPaths.has(entry!.path)

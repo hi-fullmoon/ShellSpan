@@ -110,7 +110,7 @@ export function getFileExtension(name: string): string {
 
 export function getSftpPreviewDescriptor(
   name: string,
-  contentEncoding: 'utf8' | 'base64' | 'none',
+  contentEncoding: 'utf8' | 'base64' | 'binary' | 'none',
 ): SftpPreviewDescriptor {
   const extension = getFileExtension(name);
   if (contentEncoding === 'none') {
@@ -169,16 +169,25 @@ export function createPreviewDataUrl(content: string, mimeType: string): string 
   return `data:${mimeType};base64,${content}`;
 }
 
-export function formatHexPreviewRows(content: string, byteLimit = 4096) {
-  const encodedLimit = Math.ceil(byteLimit / 3) * 4;
-  const decoded = atob(content.slice(0, encodedLimit));
-  const length = Math.min(decoded.length, byteLimit);
+export function formatHexPreviewRows(content: string | Uint8Array, byteLimit = 4096) {
+  let sourceBytes: Uint8Array;
+  if (content instanceof Uint8Array) {
+    sourceBytes = content.subarray(0, byteLimit);
+  } else {
+    const encodedLimit = Math.ceil(byteLimit / 3) * 4;
+    const decoded = atob(content.slice(0, encodedLimit));
+    const decodedLen = Math.min(decoded.length, byteLimit);
+    sourceBytes = new Uint8Array(decodedLen);
+    for (let index = 0; index < decodedLen; index += 1) {
+      sourceBytes[index] = decoded.charCodeAt(index);
+    }
+  }
+  const length = sourceBytes.length;
   const rows: { offset: string; hex: string; ascii: string }[] = [];
   for (let offset = 0; offset < length; offset += 16) {
-    const bytes = Array.from(
-      { length: Math.min(16, length - offset) },
-      (_, index) => decoded.charCodeAt(offset + index),
-    );
+    const end = Math.min(offset + 16, length);
+    const slice = sourceBytes.subarray(offset, end);
+    const bytes = Array.from(slice);
     const hex = bytes.map((byte, index) => {
       const pair = byte.toString(16).padStart(2, '0');
       return index === 8 ? ` ${pair}` : pair;

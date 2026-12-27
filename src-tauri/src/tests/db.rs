@@ -6,6 +6,7 @@ pub(crate) fn test_db() -> Database {
     conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     let db = Database {
         conn: Arc::new(Mutex::new(conn)),
+        orphan_counts: Arc::new(Mutex::new(OrphanCountCache::default())),
     };
     db.initialize_schema().unwrap();
     db
@@ -362,6 +363,7 @@ fn failed_initialization_rolls_back_and_can_be_retried() {
         .unwrap();
     let db = Database {
         conn: Arc::new(Mutex::new(conn)),
+        orphan_counts: Arc::new(Mutex::new(OrphanCountCache::default())),
     };
     assert!(db.initialize_schema().is_err());
     {

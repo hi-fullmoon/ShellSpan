@@ -538,7 +538,7 @@ const MediaPreview: React.FC<{
   );
 };
 
-const BinaryPreview: React.FC<{ content: string; isArchive: boolean; totalSize?: number }> = ({
+const BinaryPreview: React.FC<{ content: string | Uint8Array; isArchive: boolean; totalSize?: number }> = ({
   content,
   isArchive,
   totalSize,
@@ -644,18 +644,30 @@ function usePreviewMediaUrl(
   content: ReadRemoteFileResponse,
   descriptor: SftpPreviewDescriptor,
 ): PreviewMediaUrlState {
+  const hasBinaryBytes = content.contentBytes instanceof Uint8Array;
   const shouldUseBlobUrl =
-    content.contentEncoding === 'base64'
-    && typeof URL !== 'undefined'
+    typeof URL !== 'undefined'
     && typeof URL.createObjectURL === 'function'
     && (
-      descriptor.kind === 'audio'
-      || descriptor.kind === 'video'
-      || (descriptor.kind === 'image' && content.content.length > LARGE_IMAGE_BASE64_THRESHOLD)
+      (hasBinaryBytes && (
+        descriptor.kind === 'image'
+        || descriptor.kind === 'audio'
+        || descriptor.kind === 'video'
+        || descriptor.kind === 'font'
+      ))
+      || (
+        content.contentEncoding === 'base64'
+        && (
+          descriptor.kind === 'audio'
+          || descriptor.kind === 'video'
+          || (descriptor.kind === 'image' && content.content.length > LARGE_IMAGE_BASE64_THRESHOLD)
+        )
+      )
     );
 
   const [blobState, setBlobState] = useState<{
     content: string;
+    contentBytes?: Uint8Array;
     mimeType: string;
     url: string;
     failed: boolean;
@@ -668,14 +680,26 @@ function usePreviewMediaUrl(
     }
     let url = '';
     try {
-      const bytes = decodePreviewBase64(content.content);
-      const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-        ? (bytes.buffer as ArrayBuffer)
-        : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-      url = URL.createObjectURL(new Blob([buffer], { type: descriptor.mimeType }));
-      setBlobState({ content: content.content, mimeType: descriptor.mimeType, url, failed: false });
+      const bytes = content.contentBytes ?? decodePreviewBase64(content.content);
+      const blobPart = bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : bytes.slice();
+      url = URL.createObjectURL(new Blob([blobPart], { type: descriptor.mimeType }));
+      setBlobState({
+        content: content.content,
+        contentBytes: content.contentBytes,
+        mimeType: descriptor.mimeType,
+        url,
+        failed: false,
+      });
     } catch {
-      setBlobState({ content: content.content, mimeType: descriptor.mimeType, url: '', failed: true });
+      setBlobState({
+        content: content.content,
+        contentBytes: content.contentBytes,
+        mimeType: descriptor.mimeType,
+        url: '',
+        failed: true,
+      });
       return undefined;
     }
     return () => {
@@ -683,12 +707,13 @@ function usePreviewMediaUrl(
         URL.revokeObjectURL(url);
       }
     };
-  }, [content.content, descriptor.mimeType, shouldUseBlobUrl]);
+  }, [content.content, content.contentBytes, descriptor.mimeType, shouldUseBlobUrl]);
 
   if (shouldUseBlobUrl) {
     const matchesCurrent =
       blobState !== null
       && blobState.content === content.content
+      && blobState.contentBytes === content.contentBytes
       && blobState.mimeType === descriptor.mimeType;
     return matchesCurrent
       ? { url: blobState.url, failed: blobState.failed }
@@ -968,23 +993,24 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
       <MediaPreview dataUrl={dataUrl} kind={descriptor.kind} name={content.name} noticeActions={noticeActions} />
     );
   }
+  const binaryPayload = content.contentBytes ?? content.content;
   if (descriptor.kind === 'pdf') {
-    return <SftpPdfPreview content={content.content} name={content.name} active={active} noticeActions={noticeActions} />;
+    return <SftpPdfPreview content={content.content} contentBytes={content.contentBytes} name={content.name} active={active} noticeActions={noticeActions} />;
   }
   if (descriptor.kind === 'font') return <FontPreview dataUrl={dataUrl} noticeActions={noticeActions} />;
   if (descriptor.kind === 'document' || descriptor.kind === 'spreadsheet' || descriptor.kind === 'presentation') {
-    return <OfficeDocumentPreview content={content.content} extension={descriptor.extension} noticeActions={noticeActions} />;
+    return <OfficeDocumentPreview content={binaryPayload} extension={descriptor.extension} noticeActions={noticeActions} />;
   }
   if (descriptor.kind === 'archive') {
     return (
       <ArchivePreview
-        content={content.content}
+        content={binaryPayload}
         extension={descriptor.extension}
-        fallback={<BinaryPreview content={content.content} isArchive totalSize={content.size} />}
+        fallback={<BinaryPreview content={binaryPayload} isArchive totalSize={content.size} />}
       />
     );
   }
-  return <BinaryPreview content={content.content} isArchive={false} totalSize={content.size} />;
+  return <BinaryPreview content={binaryPayload} isArchive={false} totalSize={content.size} />;
 };
 
 export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
@@ -1102,6 +1128,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         path: current.path,
         content: contentToSave,
         expectedSha256: force ? null : current.baseSha256,
+        expectedSize: force ? null : current.size,
         force,
         lineEnding: current.lineEnding,
         hasBom: current.hasBom,

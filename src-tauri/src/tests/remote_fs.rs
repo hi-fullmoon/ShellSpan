@@ -1843,7 +1843,8 @@
         };
         let cancel = AtomicBool::new(false);
         let download = || {
-            download_remote_open_copy(&request, Some(&known_hosts), &open_root, &cancel).unwrap()
+            download_remote_open_copy(&request, None, Some(&known_hosts), &open_root, &cancel)
+                .unwrap()
         };
         let (first_path, first_directory) = download();
         assert_eq!(
@@ -2644,4 +2645,170 @@
         assert!(validate_remote_path("/srv/../etc", false).is_err());
         assert!(validate_remote_path("/srv/./app", false).is_err());
         assert!(validate_remote_path("/srv/app\0evil", false).is_err());
+    }
+
+    #[test]
+    fn build_identity_lookup_command_uses_batched_getent_without_per_id_fork() {
+        let command = build_remote_identity_lookup_command(&[0, 1000, 1001], &[10, 100]);
+        assert!(command.contains("getent \"$db\" \"$@\""));
+        assert!(command.contains("while IFS=: read -r name _ id _; do"));
+        assert!(!command.contains("cut -d: -f1"));
+        assert!(!command.contains("for id in \"$@\""));
+    }
+
+    #[test]
+    fn parse_sha256_hex_output_and_shell_quoting_handle_special_paths() {
+        let digest = "a".repeat(64);
+        assert_eq!(
+            parse_sha256_hex_output(&format!("{digest}  /etc/hosts\n")),
+            Some(digest.clone())
+        );
+        assert_eq!(
+            parse_sha256_hex_output(&format!("{} */tmp/a b\n", "A".repeat(64))),
+            Some(digest)
+        );
+        assert_eq!(parse_sha256_hex_output("not-a-hash /etc/hosts"), None);
+        assert_eq!(
+            shell_single_quote_posix("/srv/it's a file.txt"),
+            "'/srv/it'\\''s a file.txt'"
+        );
+    }
+
+    #[test]
+    fn build_remote_transfer_manifest_enforces_total_entry_cap() {
+        struct FlatMockTree {
+            count: usize,
+        }
+
+        impl RemoteTreeReader for FlatMockTree {
+            fn lstat(&self, path: &Path) -> Result<FileStat, String> {
+                let is_root = path == Path::new("/root");
+                Ok(FileStat {
+                    size: Some(if is_root { 0 } else { 10 }),
+                    uid: None,
+                    gid: None,
+                    perm: Some(if is_root { 0o040755 } else { 0o100644 }),
+                    atime: None,
+                    mtime: None,
+                })
+            }
+
+            fn readdir(&self, _path: &Path) -> Result<Vec<(PathBuf, FileStat)>, String> {
+                Ok((0..self.count)
+                    .map(|index| {
+                        (
+                            PathBuf::from(format!("/root/file-{index}.txt")),
+                            FileStat {
+                                size: Some(10),
+                                uid: None,
+                                gid: None,
+                                perm: Some(0o100644),
+                                atime: None,
+                                mtime: None,
+                            },
+                        )
+                    })
+                    .collect())
+            }
+        }
+
+        let tree = FlatMockTree { count: 5 };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut total = 0;
+        let error = build_remote_transfer_manifest_bounded(
+            &tree,
+            Path::new("/root"),
+            None,
+            &cancel,
+            0,
+            RemoteManifestPurpose::Download,
+            &mut total,
+            4,
+        )
+        .err()
+        .expect("should enforce total entry cap");
+        assert!(remote_fs_error_message(&error).contains("maximum supported total entry count"));
+    }
+
+    #[test]
+    fn cleanup_stale_open_temp_files_enforces_total_byte_budget() {
+        let root = tempfile::tempdir().expect("create open cache root");
+        let older_dir = root.path().join("older");
+        let newer_dir = root.path().join("newer");
+        fs::create_dir(&older_dir).unwrap();
+        fs::create_dir(&newer_dir).unwrap();
+
+        fs::write(older_dir.join("a.bin"), vec![1u8; 64]).unwrap();
+        // Ensure deterministic mtime ordering between the two temp copies.
+        thread::sleep(Duration::from_millis(20));
+        fs::write(newer_dir.join("b.bin"), vec![2u8; 64]).unwrap();
+
+        cleanup_stale_open_temp_files_with_budget(root.path(), 80);
+
+        assert!(
+            !older_dir.exists(),
+            "oldest temp copy should be evicted when total cache exceeds budget"
+        );
+        assert!(
+            newer_dir.exists(),
+            "newest temp copy within budget should be preserved"
+        );
+    }
+
+    #[test]
+    fn raw_file_preview_response_encodes_binary_ipc_frame_with_length_prefixed_metadata() {
+        let binary_payload = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        let raw = RawFilePreviewResponse {
+            path: "/srv/assets/logo.png".to_string(),
+            name: "logo.png".to_string(),
+            size: binary_payload.len() as u64,
+            is_text: false,
+            content_encoding: "binary".to_string(),
+            truncated: false,
+            payload: binary_payload.clone(),
+        };
+        let frame = raw.clone().into_ipc_frame();
+        assert!(frame.len() > 4 + binary_payload.len());
+        let meta_len = u32::from_be_bytes(frame[0..4].try_into().unwrap()) as usize;
+        let meta: serde_json::Value =
+            serde_json::from_slice(&frame[4..4 + meta_len]).expect("valid preview metadata json");
+        assert_eq!(meta["path"], "/srv/assets/logo.png");
+        assert_eq!(meta["name"], "logo.png");
+        assert_eq!(meta["size"], 8);
+        assert_eq!(meta["isText"], false);
+        assert_eq!(meta["contentEncoding"], "binary");
+        assert_eq!(meta["truncated"], false);
+        assert_eq!(&frame[4 + meta_len..], binary_payload.as_slice());
+
+        // Legacy JSON conversion still base64-encodes binary payloads for tests.
+        let legacy = raw.into_json_response();
+        assert_eq!(legacy.content_encoding, "base64");
+        assert_eq!(legacy.content, "iVBORw0KGgo=");
+
+        // UTF-8 and unavailable ("none") frames keep exact payload bytes.
+        let utf8_frame = RawFilePreviewResponse {
+            path: "/etc/hosts".to_string(),
+            name: "hosts".to_string(),
+            size: 12,
+            is_text: true,
+            content_encoding: "utf8".to_string(),
+            truncated: false,
+            payload: b"127.0.0.1\n".to_vec(),
+        }
+        .into_ipc_frame();
+        let utf8_meta_len = u32::from_be_bytes(utf8_frame[0..4].try_into().unwrap()) as usize;
+        assert_eq!(&utf8_frame[4 + utf8_meta_len..], b"127.0.0.1\n");
+
+        let none_frame = RawFilePreviewResponse {
+            path: "/srv/video.mp4".to_string(),
+            name: "video.mp4".to_string(),
+            size: 100_000_000,
+            is_text: false,
+            content_encoding: "none".to_string(),
+            truncated: true,
+            payload: Vec::new(),
+        }
+        .into_ipc_frame();
+        let none_meta_len = u32::from_be_bytes(none_frame[0..4].try_into().unwrap()) as usize;
+        assert!(none_frame[4 + none_meta_len..].is_empty());
     }

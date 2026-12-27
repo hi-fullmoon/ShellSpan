@@ -82,4 +82,21 @@ describe('SFTP preview helpers', () => {
     expect(isDangerousRemoteOpenFileName('notes.txt')).toBe(false);
     expect(isDangerousRemoteOpenFileName('README')).toBe(false);
   });
+
+  it('classifies raw binary encoding and formats Uint8Array hex rows without base64 decoding', () => {
+    expect(getSftpPreviewDescriptor('photo.png', 'binary')).toMatchObject({
+      kind: 'image',
+      mimeType: 'image/png',
+    });
+    expect(getSftpPreviewDescriptor('legacy.txt', 'binary').kind).toBe('binary');
+
+    const atobSpy = vi.spyOn(globalThis, 'atob');
+    try {
+      const rows = formatHexPreviewRows(new Uint8Array([0x41, 0x42, 0x43, 0x00]));
+      expect(rows).toEqual([{ offset: '00000000', hex: '41 42 43 00', ascii: 'ABC.' }]);
+      expect(atobSpy).not.toHaveBeenCalled();
+    } finally {
+      atobSpy.mockRestore();
+    }
+  });
 });

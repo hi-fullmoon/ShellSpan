@@ -14,7 +14,7 @@ use crate::models::{
     CopyRemotePathRequest, CopyRemoteToRemoteRequest, CreateRemoteEntryKind,
     CreateRemoteEntryRequest, DeleteProgressTracker, DeleteRemotePathRequest,
     DownloadProgressTracker, DownloadRemotePathsRequest, DownloadScanStats, FileEditReadOnlyReason,
-    OpenRemoteFileRequest, ReadEditableFileResponse, ReadRemoteFileRequest, ReadRemoteFileResponse,
+    OpenRemoteFileRequest, RawFilePreviewResponse, ReadEditableFileResponse, ReadRemoteFileRequest,
     RemoteConnectionRequest, RemoteCopyProgressTracker, RemoteCopyScanStats,
     RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryOwners, RemoteEntryOwnersRequest,
     RemoteFileEntry, RemoteFileKind, RemoteFsError, RenameRemotePathRequest, TextLineEnding,
@@ -61,9 +61,12 @@ static TEST_TRANSFER_METRIC_RECORDS: std::sync::Mutex<Vec<String>> =
     std::sync::Mutex::new(Vec::new());
 
 const OPEN_TEMP_RETENTION: Duration = Duration::from_secs(60 * 60 * 24);
+const OPEN_TEMP_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_REMOTE_RECURSION_DEPTH: u32 = 512;
 const MAX_LOCAL_UPLOAD_RECURSION_DEPTH: u32 = 512;
 const MAX_REMOTE_DIRECTORY_ENTRIES: usize = 100_000;
+const MAX_REMOTE_TRANSFER_MANIFEST_ENTRIES: usize = 200_000;
+const REMOTE_EDIT_HASH_EXEC_THRESHOLD: u64 = 64 * 1024;
 const REMOTE_CLEANUP_BATCH_SIZE: usize = 512;
 const MAX_CLEANUP_FAILURES_PER_DIR: usize = 32;
 const OPEN_FILE_SIZE_LIMIT: u64 = 200 * 1024 * 1024;
@@ -789,11 +792,34 @@ fn apply_cached_entry_owner_names(
     }
 }
 
+// Fast-path cache check used before acquiring an interactive connection permit
+// so fully cached owner lookups never contend on per-host semaphores.
+pub(crate) fn resolve_cached_remote_entry_owners(
+    request: &RemoteEntryOwnersRequest,
+    cache: Option<&RemoteIdentityCache>,
+) -> Option<RemoteEntryOwners> {
+    let scope = remote_identity_scope(&request.connection);
+    let owner_ids = request.owner_ids.iter().copied().collect::<HashSet<_>>();
+    let group_ids = request.group_ids.iter().copied().collect::<HashSet<_>>();
+    let (owner_names, missing_owner_ids) =
+        lookup_cached_identity_names(scope.as_str(), cache, &owner_ids, RemoteIdentityKind::User);
+    let (group_names, missing_group_ids) =
+        lookup_cached_identity_names(scope.as_str(), cache, &group_ids, RemoteIdentityKind::Group);
+    if missing_owner_ids.is_empty() && missing_group_ids.is_empty() {
+        Some(RemoteEntryOwners {
+            owner_names,
+            group_names,
+        })
+    } else {
+        None
+    }
+}
+
 // Lazy owner/group name resolution: the frontend calls this after rendering a
 // listing so the readdir result is never delayed by the remote lookup exec.
 pub(crate) fn resolve_remote_entry_owners_blocking(
     request: RemoteEntryOwnersRequest,
-    _pool: Option<&SftpPool>,
+    pool: Option<&SftpPool>,
     cache: Option<&RemoteIdentityCache>,
     known_hosts: Option<&Path>,
     superseded: &AtomicBool,
@@ -810,31 +836,71 @@ pub(crate) fn resolve_remote_entry_owners_blocking(
 
     if !missing_owner_ids.is_empty() || !missing_group_ids.is_empty() {
         ensure_directory_request_current(superseded)?;
-        // Identity lookup only runs an SSH exec channel; skip opening an SFTP
-        // subsystem on the dedicated session and cap per-request id counts to
-        // keep the remote command bounded.
-        let result =
-            connect_ssh_session_with_abort(&request.connection, known_hosts, Some(superseded));
-        ensure_directory_request_current(superseded)?;
-        match result {
-            Ok((session, _jump_session)) => {
-                resolve_missing_identity_names(
+        // Prefer borrowing an already-authenticated idle interactive session so
+        // directory listings avoid spawning a fresh SSH handshake when one is
+        // warm; otherwise open a lightweight SSH-only session (no SFTP channel).
+        let pooled_interactive = match pool {
+            Some(pool) => match pool.checkout_interactive(&request.connection, Some(superseded)) {
+                Ok(entry) => entry,
+                Err(_) => {
+                    ensure_directory_request_current(superseded)?;
+                    None
+                }
+            },
+            None => None,
+        };
+        let mut resolved_via_pool = false;
+        if let Some(connected) = pooled_interactive {
+            let (completed, healthy) = {
+                let guard = connected
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let completed = resolve_missing_identity_names(
                     &scope,
-                    &session,
+                    &guard.session,
                     cache,
                     &missing_owner_ids,
                     &missing_group_ids,
                     &mut owner_names,
                     &mut group_names,
                     superseded,
+                    true,
                 )?;
                 ensure_directory_request_current(superseded)?;
+                (completed, completed && guard.session.authenticated())
+            };
+            if healthy && !superseded.load(AtomicOrdering::SeqCst) {
+                if let Some(pool) = pool {
+                    pool.checkin_interactive(&request.connection, connected);
+                }
             }
-            Err(error) => {
-                ensure_directory_request_current(superseded)?;
-                // Keep the numeric ids when the lookup connection fails, the
-                // same fallback as a failed lookup exec.
-                warn!("failed to reconnect for remote identity lookup: {error:?}");
+            resolved_via_pool = completed;
+        }
+        if !resolved_via_pool {
+            let result =
+                connect_ssh_session_with_abort(&request.connection, known_hosts, Some(superseded));
+            ensure_directory_request_current(superseded)?;
+            match result {
+                Ok((session, _jump_session)) => {
+                    resolve_missing_identity_names(
+                        &scope,
+                        &session,
+                        cache,
+                        &missing_owner_ids,
+                        &missing_group_ids,
+                        &mut owner_names,
+                        &mut group_names,
+                        superseded,
+                        false,
+                    )?;
+                    ensure_directory_request_current(superseded)?;
+                }
+                Err(error) => {
+                    ensure_directory_request_current(superseded)?;
+                    // Keep the numeric ids when the lookup connection fails, the
+                    // same fallback as a failed lookup exec.
+                    warn!("failed to reconnect for remote identity lookup: {error:?}");
+                }
             }
         }
     }
@@ -1266,6 +1332,11 @@ fn copy_remote_path_inner(
         stage_remote_tree(&connected.sftp, &destination_path, orphans, |payload| {
             let mut deferred_dir_perms = Vec::new();
             let tree_orphans = SftpOrphanContext::none();
+            let mut known_remote_directories = RemoteDirectoryCache::new(
+                payload
+                    .parent()
+                    .expect("remote staging payload has a parent"),
+            );
             copy_remote_entry_to_path(
                 &connected.sftp,
                 source_path,
@@ -1276,6 +1347,7 @@ fn copy_remote_path_inner(
                 &mut scan_stats,
                 &mut transfer_buffer,
                 &mut deferred_dir_perms,
+                &mut known_remote_directories,
                 &tree_orphans,
             )?;
             if cancel_flag.load(AtomicOrdering::SeqCst) {
@@ -1296,6 +1368,7 @@ fn copy_remote_path_inner(
         })
     } else {
         let mut deferred_dir_perms = Vec::new();
+        let mut known_remote_directories = RemoteDirectoryCache::new(&destination_directory);
         copy_remote_entry_to_path(
             &connected.sftp,
             source_path,
@@ -1306,6 +1379,7 @@ fn copy_remote_path_inner(
             &mut scan_stats,
             &mut transfer_buffer,
             &mut deferred_dir_perms,
+            &mut known_remote_directories,
             orphans,
         )
     };
@@ -1611,6 +1685,7 @@ fn upload_single_local_path<E: TransferEventEmitter>(
                 &mut staging_directories,
                 progress,
                 transfer_buffer,
+                true,
                 &tree_orphans,
                 warnings,
             )?;
@@ -1642,6 +1717,7 @@ fn upload_single_local_path<E: TransferEventEmitter>(
             known_remote_directories,
             progress,
             transfer_buffer,
+            false,
             orphans,
             warnings,
         )?;
@@ -2124,10 +2200,42 @@ fn build_remote_transfer_manifest<R: RemoteTreeReader>(
     depth: u32,
     purpose: RemoteManifestPurpose,
 ) -> Result<RemoteTransferManifest, RemoteFsError> {
+    let mut total_entries = 0_usize;
+    build_remote_transfer_manifest_bounded(
+        source,
+        source_path,
+        known_stat,
+        cancel_flag,
+        depth,
+        purpose,
+        &mut total_entries,
+        MAX_REMOTE_TRANSFER_MANIFEST_ENTRIES,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_remote_transfer_manifest_bounded<R: RemoteTreeReader>(
+    source: &R,
+    source_path: &Path,
+    known_stat: Option<FileStat>,
+    cancel_flag: &Arc<AtomicBool>,
+    depth: u32,
+    purpose: RemoteManifestPurpose,
+    total_entries: &mut usize,
+    max_entries: usize,
+) -> Result<RemoteTransferManifest, RemoteFsError> {
     if cancel_flag.load(AtomicOrdering::SeqCst) {
         return Err(purpose.cancellation_error());
     }
     ensure_remote_recursion_depth(depth)?;
+    if *total_entries >= max_entries {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote transfer exceeds the maximum supported total entry count of {max_entries}"
+            ),
+        });
+    }
+    *total_entries += 1;
 
     let stat = match known_stat {
         Some(stat) => stat,
@@ -2154,13 +2262,15 @@ fn build_remote_transfer_manifest<R: RemoteTreeReader>(
             // round-trips; only fall back to lstat when the server omitted
             // file-type permission bits.
             let known_child_stat = child_stat.perm.is_some().then_some(child_stat);
-            children.push(build_remote_transfer_manifest(
+            children.push(build_remote_transfer_manifest_bounded(
                 source,
                 &child_path,
                 known_child_stat,
                 cancel_flag,
                 depth + 1,
                 purpose,
+                total_entries,
+                max_entries,
             )?);
         }
     }
@@ -3741,17 +3851,12 @@ fn remote_join_os(parent: &Path, child: &OsString) -> PathBuf {
     }
 }
 
-fn read_cleanup_directory_batch(
-    sftp: &Sftp,
-    directory: &Path,
+fn read_cleanup_directory_batch_from_handle(
+    dir: &mut ssh2::File,
     failed_children: &HashSet<OsString>,
-) -> Result<Vec<(OsString, FileStat)>, RemoteFsError> {
-    let mut dir = sftp
-        .opendir(directory)
-        .map_err(|error| RemoteFsError::Other {
-            message: format!("failed to open remote directory for cleanup: {error}"),
-        })?;
+) -> Result<(Vec<(OsString, FileStat)>, bool), RemoteFsError> {
     let mut batch = Vec::new();
+    let mut reached_eof = false;
     while batch.len() < REMOTE_CLEANUP_BATCH_SIZE {
         match dir.readdir() {
             Ok((filename, stat)) => {
@@ -3763,7 +3868,10 @@ fn read_cleanup_directory_batch(
                 }
                 batch.push((name, stat));
             }
-            Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_FILE) => break,
+            Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_FILE) => {
+                reached_eof = true;
+                break;
+            }
             Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_EAGAIN) => {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -3774,7 +3882,7 @@ fn read_cleanup_directory_batch(
             }
         }
     }
-    Ok(batch)
+    Ok((batch, reached_eof))
 }
 
 fn ensure_cleanup_directory_writable(sftp: &Sftp, path: &Path, perm: Option<u32>) {
@@ -3819,29 +3927,93 @@ fn remove_remote_tree_entry(
         let mut failed_children = HashSet::new();
         let mut first_error: Option<RemoteFsError> = None;
         loop {
-            let batch = read_cleanup_directory_batch(sftp, path, &failed_children)?;
-            if batch.is_empty() {
-                break;
-            }
-            for (child_name, child_stat) in batch {
-                let child_path = remote_join_os(path, &child_name);
-                if let Err(error) =
-                    remove_remote_tree_entry(sftp, &child_path, child_stat.perm, depth + 1)
+            let mut dir = sftp.opendir(path).map_err(|error| RemoteFsError::Other {
+                message: format!("failed to open remote directory for cleanup: {error}"),
+            })?;
+            let mut removed_any_in_pass = false;
+            let mut pending_subdirs: Vec<(OsString, Option<u32>)> = Vec::new();
+            let reached_eof = loop {
+                let (batch, eof) =
+                    read_cleanup_directory_batch_from_handle(&mut dir, &failed_children)?;
+                if batch.is_empty() {
+                    break eof;
+                }
+                for (child_name, child_stat) in batch {
+                    // Defer child directories until after `dir` is closed so
+                    // deep trees never hold >1 SFTP directory handle open and
+                    // exhaust OpenSSH's per-session handle cap (~100 handles).
+                    if kind_from_permissions(child_stat.perm) == RemoteFileKind::Directory {
+                        pending_subdirs.push((child_name, child_stat.perm));
+                        continue;
+                    }
+                    let child_path = remote_join_os(path, &child_name);
+                    match remove_remote_tree_entry(sftp, &child_path, child_stat.perm, depth + 1) {
+                        Ok(()) => {
+                            removed_any_in_pass = true;
+                        }
+                        Err(error) => {
+                            if is_connection_error(&error) {
+                                return Err(error);
+                            }
+                            failed_children.insert(child_name);
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                            if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if eof
+                    || pending_subdirs.len() >= REMOTE_CLEANUP_BATCH_SIZE
+                    || failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR
                 {
-                    if is_connection_error(&error) {
-                        return Err(error);
+                    break eof;
+                }
+            };
+            drop(dir);
+
+            for (subdir_name, subdir_perm) in pending_subdirs {
+                if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR {
+                    break;
+                }
+                let child_path = remote_join_os(path, &subdir_name);
+                match remove_remote_tree_entry(sftp, &child_path, subdir_perm, depth + 1) {
+                    Ok(()) => {
+                        removed_any_in_pass = true;
                     }
-                    failed_children.insert(child_name);
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
-                    if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR {
-                        break;
+                    Err(error) => {
+                        if is_connection_error(&error) {
+                            return Err(error);
+                        }
+                        failed_children.insert(subdir_name);
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
                     }
                 }
             }
-            if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR {
+
+            if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR || first_error.is_some() {
                 break;
+            }
+            if !reached_eof && removed_any_in_pass {
+                continue;
+            }
+            match sftp.rmdir(path) {
+                Ok(()) => return Ok(()),
+                Err(error) if is_remote_path_missing(&error) => return Ok(()),
+                Err(_) if removed_any_in_pass => {
+                    // Some filesystems skip entries when unlinking during an
+                    // active readdir stream; do another pass if progress was made.
+                    continue;
+                }
+                Err(error) => {
+                    return Err(RemoteFsError::Other {
+                        message: format!("failed to replace remote directory: {error}"),
+                    });
+                }
             }
         }
         if let Some(error) = first_error {
@@ -3919,17 +4091,75 @@ fn safe_readdir_entries(
     Ok(entries)
 }
 
+fn checkout_or_connect_interactive_sftp(
+    connection: &RemoteConnectionRequest,
+    pool: Option<&SftpPool>,
+    known_hosts: Option<&Path>,
+    cancel_flag: &AtomicBool,
+    cancelled_message: &str,
+) -> Result<(Arc<std::sync::Mutex<crate::models::ConnectedSftp>>, bool), RemoteFsError> {
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return Err(RemoteFsError::Other {
+            message: cancelled_message.to_string(),
+        });
+    }
+    if let Some(pool) = pool {
+        match pool.checkout_interactive(connection, Some(cancel_flag)) {
+            Ok(Some(reused)) => return Ok((reused, true)),
+            Ok(None) => {}
+            Err(error) => {
+                if cancel_flag.load(AtomicOrdering::SeqCst) {
+                    return Err(RemoteFsError::Other {
+                        message: cancelled_message.to_string(),
+                    });
+                }
+                return Err(RemoteFsError::from_connection_error(error));
+            }
+        }
+    }
+    let fresh = connect_dedicated_sftp_cancellable(
+        connection,
+        known_hosts,
+        cancel_flag,
+        cancelled_message,
+    )?;
+    Ok((fresh, false))
+}
+
+fn maybe_return_interactive_sftp(
+    pool: Option<&SftpPool>,
+    connection: &RemoteConnectionRequest,
+    connected: Arc<std::sync::Mutex<crate::models::ConnectedSftp>>,
+    cancel_flag: &AtomicBool,
+    is_error_connection_failure: bool,
+) {
+    if is_error_connection_failure || cancel_flag.load(AtomicOrdering::SeqCst) {
+        return;
+    }
+    let Some(pool) = pool else {
+        return;
+    };
+    let still_authenticated = connected
+        .lock()
+        .map(|guard| guard.session.authenticated())
+        .unwrap_or(false);
+    if still_authenticated {
+        pool.checkin_interactive(connection, connected);
+    }
+}
+
 pub(crate) fn open_remote_file_blocking(
     request: OpenRemoteFileRequest,
-    _pool: Option<&SftpPool>,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     open_root: &Path,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<(), RemoteFsError> {
     let (local_path, temp_directory) =
-        download_remote_open_copy(&request, known_hosts, open_root, &cancel_flag)?;
+        download_remote_open_copy(&request, pool, known_hosts, open_root, &cancel_flag)?;
 
-    // The dedicated SFTP connection is closed before invoking the application.
+    // The dedicated SFTP connection is returned to the interactive pool or
+    // closed before invoking the external application.
     ensure_remote_file_read_not_cancelled(&cancel_flag)?;
     let launched = if let Some(application_id) = &request.application_id {
         crate::file_actions::open_with_application(&local_path, application_id)
@@ -3946,26 +4176,77 @@ pub(crate) fn open_remote_file_blocking(
 
 fn download_remote_open_copy(
     request: &OpenRemoteFileRequest,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     open_root: &Path,
     cancel_flag: &AtomicBool,
 ) -> Result<(PathBuf, OpenTempDirectory), RemoteFsError> {
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    // This is deliberately a dedicated SSH/SFTP session. A File owns its
-    // SFTP handle, but a short outer lock on the pooled connection would
-    // still share ssh2's session-level mutex and could race pool
-    // invalidation/disconnect between reads.
-    let connected = match OPEN_REMOTE_FILE_CONNECTION_MODE {
-        RemoteFileReadConnectionMode::Dedicated => {
-            let result =
-                connect_sftp_with_abort(&request.connection, None, known_hosts, Some(cancel_flag));
-            ensure_remote_file_read_not_cancelled(cancel_flag)?;
-            result?
-        }
+    // Always uses a dedicated SSH/SFTP session (never the shared browsing
+    // pool mutex), opportunistically borrowing an idle interactive session.
+    let (connected, reused) = match OPEN_REMOTE_FILE_CONNECTION_MODE {
+        RemoteFileReadConnectionMode::Dedicated => checkout_or_connect_interactive_sftp(
+            &request.connection,
+            pool,
+            known_hosts,
+            cancel_flag,
+            REMOTE_FILE_READ_CANCELLED_MESSAGE,
+        )?,
     };
+    let first_attempt =
+        download_remote_open_copy_with_connection(request, &connected, open_root, cancel_flag);
+    match first_attempt {
+        Ok(result) => {
+            maybe_return_interactive_sftp(pool, &request.connection, connected, cancel_flag, false);
+            Ok(result)
+        }
+        Err(error)
+            if reused
+                && is_connection_error(&error)
+                && !cancel_flag.load(AtomicOrdering::SeqCst) =>
+        {
+            drop(connected);
+            let fresh = connect_dedicated_sftp_cancellable(
+                &request.connection,
+                known_hosts,
+                cancel_flag,
+                REMOTE_FILE_READ_CANCELLED_MESSAGE,
+            )?;
+            let retry_result =
+                download_remote_open_copy_with_connection(request, &fresh, open_root, cancel_flag);
+            let retry_conn_err = retry_result.as_ref().is_err_and(is_connection_error);
+            maybe_return_interactive_sftp(
+                pool,
+                &request.connection,
+                fresh,
+                cancel_flag,
+                retry_conn_err,
+            );
+            retry_result
+        }
+        Err(error) => {
+            maybe_return_interactive_sftp(
+                pool,
+                &request.connection,
+                connected,
+                cancel_flag,
+                is_connection_error(&error),
+            );
+            Err(error)
+        }
+    }
+}
+
+fn download_remote_open_copy_with_connection(
+    request: &OpenRemoteFileRequest,
+    connected: &Arc<std::sync::Mutex<crate::models::ConnectedSftp>>,
+    open_root: &Path,
+    cancel_flag: &AtomicBool,
+) -> Result<(PathBuf, OpenTempDirectory), RemoteFsError> {
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _transfer_timeout = TransferTimeoutGuard::new(&connected.session);
     let remote_path = Path::new(&request.path);
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
     let stat_result = connected.sftp.lstat(remote_path);
@@ -3980,14 +4261,18 @@ fn download_remote_open_copy(
         });
     }
 
-    // `sftp.open` follows symlinks, so inspect and size-limit the link target
-    // rather than the link itself before pulling it into a local temp copy.
-    ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let target_stat_result = connected.sftp.stat(remote_path);
-    ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let target_stat = target_stat_result.map_err(|error| RemoteFsError::Other {
-        message: format!("failed to inspect remote file target: {error}"),
-    })?;
+    // `sftp.open` follows symlinks, so only resolve the target with a second
+    // `stat` round-trip when `lstat` actually observed a symlink.
+    let target_stat = if kind_from_permissions(stat.perm) == RemoteFileKind::Symlink {
+        ensure_remote_file_read_not_cancelled(cancel_flag)?;
+        let target_stat_result = connected.sftp.stat(remote_path);
+        ensure_remote_file_read_not_cancelled(cancel_flag)?;
+        target_stat_result.map_err(|error| RemoteFsError::Other {
+            message: format!("failed to inspect remote file target: {error}"),
+        })?
+    } else {
+        stat
+    };
     match kind_from_permissions(target_stat.perm) {
         RemoteFileKind::Directory => {
             return Err(RemoteFsError::Other {
@@ -4099,29 +4384,78 @@ fn mark_remote_open_quarantine(path: &Path) {
 pub(crate) const PREVIEW_COMPLETE_FILE_SIZE_LIMIT: u64 = 16 * 1024 * 1024;
 pub(crate) const PREVIEW_TEXT_PREFIX_SIZE_LIMIT: u64 = 256 * 1024;
 
-pub(crate) fn read_remote_file_blocking(
+pub(crate) fn read_remote_file_raw_blocking(
     request: ReadRemoteFileRequest,
-    _pool: Option<&SftpPool>,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: Arc<AtomicBool>,
-) -> Result<ReadRemoteFileResponse, RemoteFsError> {
-    read_remote_file_inner(request, known_hosts, &cancel_flag)
+) -> Result<RawFilePreviewResponse, RemoteFsError> {
+    read_remote_file_raw_inner(request, pool, known_hosts, &cancel_flag)
 }
 
-fn read_remote_file_inner(
+fn read_remote_file_raw_inner(
     request: ReadRemoteFileRequest,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: &AtomicBool,
-) -> Result<ReadRemoteFileResponse, RemoteFsError> {
+) -> Result<RawFilePreviewResponse, RemoteFsError> {
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let connected = match PREVIEW_REMOTE_FILE_CONNECTION_MODE {
-        RemoteFileReadConnectionMode::Dedicated => {
-            let result =
-                connect_sftp_with_abort(&request.connection, None, known_hosts, Some(cancel_flag));
-            ensure_remote_file_read_not_cancelled(cancel_flag)?;
-            result?
-        }
+    let (connected, reused) = match PREVIEW_REMOTE_FILE_CONNECTION_MODE {
+        RemoteFileReadConnectionMode::Dedicated => checkout_or_connect_interactive_sftp(
+            &request.connection,
+            pool,
+            known_hosts,
+            cancel_flag,
+            REMOTE_FILE_READ_CANCELLED_MESSAGE,
+        )?,
     };
+    let first_attempt = read_remote_file_raw_with_connection(&request, &connected, cancel_flag);
+    match first_attempt {
+        Ok(result) => {
+            maybe_return_interactive_sftp(pool, &request.connection, connected, cancel_flag, false);
+            Ok(result)
+        }
+        Err(error)
+            if reused
+                && is_connection_error(&error)
+                && !cancel_flag.load(AtomicOrdering::SeqCst) =>
+        {
+            drop(connected);
+            let fresh = connect_dedicated_sftp_cancellable(
+                &request.connection,
+                known_hosts,
+                cancel_flag,
+                REMOTE_FILE_READ_CANCELLED_MESSAGE,
+            )?;
+            let retry_result = read_remote_file_raw_with_connection(&request, &fresh, cancel_flag);
+            let retry_conn_err = retry_result.as_ref().is_err_and(is_connection_error);
+            maybe_return_interactive_sftp(
+                pool,
+                &request.connection,
+                fresh,
+                cancel_flag,
+                retry_conn_err,
+            );
+            retry_result
+        }
+        Err(error) => {
+            maybe_return_interactive_sftp(
+                pool,
+                &request.connection,
+                connected,
+                cancel_flag,
+                is_connection_error(&error),
+            );
+            Err(error)
+        }
+    }
+}
+
+fn read_remote_file_raw_with_connection(
+    request: &ReadRemoteFileRequest,
+    connected: &Arc<std::sync::Mutex<crate::models::ConnectedSftp>>,
+    cancel_flag: &AtomicBool,
+) -> Result<RawFilePreviewResponse, RemoteFsError> {
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -4146,15 +4480,20 @@ fn read_remote_file_inner(
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "remote-file".to_string());
 
-    // `sftp.open` follows symlinks, so use the target size rather than the
-    // link entry size. Oversized files still return metadata, allowing the UI
-    // to offer opening them with the system application instead of a toast.
-    ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let target_stat_result = connected.sftp.stat(remote_path);
-    ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let target_stat = target_stat_result.map_err(|error| RemoteFsError::Other {
-        message: format!("failed to inspect remote file target: {error}"),
-    })?;
+    // `sftp.open` follows symlinks, so only pay for a second `stat` round-trip
+    // when `lstat` observed a symlink. Oversized files still return metadata,
+    // allowing the UI to offer opening them with the system application instead
+    // of a toast.
+    let target_stat = if kind_from_permissions(stat.perm) == RemoteFileKind::Symlink {
+        ensure_remote_file_read_not_cancelled(cancel_flag)?;
+        let target_stat_result = connected.sftp.stat(remote_path);
+        ensure_remote_file_read_not_cancelled(cancel_flag)?;
+        target_stat_result.map_err(|error| RemoteFsError::Other {
+            message: format!("failed to inspect remote file target: {error}"),
+        })?
+    } else {
+        stat.clone()
+    };
     match kind_from_permissions(target_stat.perm) {
         RemoteFileKind::Directory => {
             return Err(RemoteFsError::Other {
@@ -4176,14 +4515,14 @@ fn read_remote_file_inner(
         PREVIEW_TEXT_PREFIX_SIZE_LIMIT
     };
     if requires_complete_file && size > read_limit {
-        return Ok(ReadRemoteFileResponse {
-            path: request.path,
+        return Ok(RawFilePreviewResponse {
+            path: request.path.clone(),
             name: file_name,
-            content: String::new(),
             size,
             is_text: false,
             content_encoding: "none".to_string(),
             truncated: true,
+            payload: Vec::new(),
         });
     }
 
@@ -4210,14 +4549,14 @@ fn read_remote_file_inner(
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
     let mut truncated = size > read_limit;
     if buffer.len() as u64 > read_limit && requires_complete_file {
-        return Ok(ReadRemoteFileResponse {
-            path: request.path,
+        return Ok(RawFilePreviewResponse {
+            path: request.path.clone(),
             name: file_name,
-            content: String::new(),
             size,
             is_text: false,
             content_encoding: "none".to_string(),
             truncated: true,
+            payload: Vec::new(),
         });
     }
     if buffer.len() as u64 > read_limit {
@@ -4226,45 +4565,95 @@ fn read_remote_file_inner(
     }
 
     let decoded_text = decode_file_preview_text(&file_name, &buffer, truncated);
-    let (content, is_text, content_encoding) = match decoded_text {
-        Some(text) => (text, true, "utf8".to_string()),
-        None => (
-            base64::engine::general_purpose::STANDARD.encode(&buffer),
-            false,
-            "base64".to_string(),
-        ),
+    let (payload, is_text, content_encoding) = match decoded_text {
+        Some(text) => (text.into_bytes(), true, "utf8".to_string()),
+        None => (buffer, false, "binary".to_string()),
     };
 
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    Ok(ReadRemoteFileResponse {
-        path: request.path,
+    Ok(RawFilePreviewResponse {
+        path: request.path.clone(),
         name: file_name,
-        content,
         size,
         is_text,
         content_encoding,
         truncated,
+        payload,
     })
 }
 
 pub(crate) fn read_remote_file_for_edit_blocking(
     request: ReadRemoteFileRequest,
-    _pool: Option<&SftpPool>,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<ReadEditableFileResponse, RemoteFsError> {
-    read_remote_file_for_edit_inner(request, known_hosts, &cancel_flag)
+    read_remote_file_for_edit_inner(request, pool, known_hosts, &cancel_flag)
 }
 
 fn read_remote_file_for_edit_inner(
     request: ReadRemoteFileRequest,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: &AtomicBool,
 ) -> Result<ReadEditableFileResponse, RemoteFsError> {
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let connected =
-        connect_sftp_with_abort(&request.connection, None, known_hosts, Some(cancel_flag))?;
-    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let (connected, reused) = checkout_or_connect_interactive_sftp(
+        &request.connection,
+        pool,
+        known_hosts,
+        cancel_flag,
+        REMOTE_FILE_READ_CANCELLED_MESSAGE,
+    )?;
+    let first_attempt =
+        read_remote_file_for_edit_with_connection(&request, &connected, cancel_flag);
+    match first_attempt {
+        Ok(result) => {
+            maybe_return_interactive_sftp(pool, &request.connection, connected, cancel_flag, false);
+            Ok(result)
+        }
+        Err(error)
+            if reused
+                && is_connection_error(&error)
+                && !cancel_flag.load(AtomicOrdering::SeqCst) =>
+        {
+            drop(connected);
+            let fresh = connect_dedicated_sftp_cancellable(
+                &request.connection,
+                known_hosts,
+                cancel_flag,
+                REMOTE_FILE_READ_CANCELLED_MESSAGE,
+            )?;
+            let retry_result =
+                read_remote_file_for_edit_with_connection(&request, &fresh, cancel_flag);
+            let retry_conn_err = retry_result.as_ref().is_err_and(is_connection_error);
+            maybe_return_interactive_sftp(
+                pool,
+                &request.connection,
+                fresh,
+                cancel_flag,
+                retry_conn_err,
+            );
+            retry_result
+        }
+        Err(error) => {
+            maybe_return_interactive_sftp(
+                pool,
+                &request.connection,
+                connected,
+                cancel_flag,
+                is_connection_error(&error),
+            );
+            Err(error)
+        }
+    }
+}
+
+fn read_remote_file_for_edit_with_connection(
+    request: &ReadRemoteFileRequest,
+    connected: &Arc<std::sync::Mutex<crate::models::ConnectedSftp>>,
+    cancel_flag: &AtomicBool,
+) -> Result<ReadEditableFileResponse, RemoteFsError> {
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -4344,7 +4733,7 @@ fn read_remote_file_for_edit_inner(
             ),
         };
         return Ok(ReadEditableFileResponse {
-            path: request.path,
+            path: request.path.clone(),
             name: file_name,
             content,
             size: size.max(EDIT_REMOTE_FILE_SIZE_LIMIT + 1),
@@ -4363,7 +4752,7 @@ fn read_remote_file_for_edit_inner(
 
     match analyze_editable_utf8_bytes(&buffer) {
         Ok(analyzed) => Ok(ReadEditableFileResponse {
-            path: request.path,
+            path: request.path.clone(),
             name: file_name,
             content: analyzed.content,
             size: buffer.len() as u64,
@@ -4395,7 +4784,7 @@ fn read_remote_file_for_edit_inner(
                 ),
             };
             Ok(ReadEditableFileResponse {
-                path: request.path,
+                path: request.path.clone(),
                 name: file_name,
                 content,
                 size: buffer.len() as u64,
@@ -4416,16 +4805,18 @@ fn read_remote_file_for_edit_inner(
 
 pub(crate) fn write_remote_file_blocking(
     request: WriteRemoteFileRequest,
-    _pool: Option<&SftpPool>,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: Arc<AtomicBool>,
     orphans: Option<&SftpOrphanContext>,
 ) -> Result<WriteFileResponse, RemoteFsError> {
-    // Write uses a dedicated connection so saving large files never blocks the
-    // shared browsing pool and errors here never evict healthy pooled sessions.
+    // Write uses a dedicated connection (borrowing an idle interactive session
+    // when available) so saving never blocks the shared browsing pool and
+    // errors never evict healthy pooled browsing sessions.
     let none_orphans = SftpOrphanContext::none();
     write_remote_file_inner(
         request,
+        pool,
         known_hosts,
         &cancel_flag,
         orphans.unwrap_or(&none_orphans),
@@ -4434,6 +4825,7 @@ pub(crate) fn write_remote_file_blocking(
 
 fn write_remote_file_inner(
     request: WriteRemoteFileRequest,
+    pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
     cancel_flag: &AtomicBool,
     orphans: &SftpOrphanContext,
@@ -4448,20 +4840,74 @@ fn write_remote_file_inner(
     }
     let validated_path = validate_remote_path(&request.path, false)?;
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
-    let connected = connect_dedicated_sftp_cancellable(
+    let (mut connected, reused) = checkout_or_connect_interactive_sftp(
         &request.connection,
+        pool,
         known_hosts,
         cancel_flag,
         REMOTE_FILE_READ_CANCELLED_MESSAGE,
     )?;
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
+
+    // Probe the target before mutating anything; if a reused idle connection
+    // went stale silently, reconnect cleanly once before writing.
+    let mut existing_stat_result = {
+        let guard = connected
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _transfer_timeout = TransferTimeoutGuard::new(&guard.session);
+        guard.sftp.stat(Path::new(&validated_path))
+    };
+    if reused && !cancel_flag.load(AtomicOrdering::SeqCst) {
+        if let Err(ref error) = existing_stat_result {
+            let mapped = RemoteFsError::Other {
+                message: format!("failed to inspect remote file before writing: {error}"),
+            };
+            if is_connection_error(&mapped) {
+                drop(connected);
+                connected = connect_dedicated_sftp_cancellable(
+                    &request.connection,
+                    known_hosts,
+                    cancel_flag,
+                    REMOTE_FILE_READ_CANCELLED_MESSAGE,
+                )?;
+                let guard = connected
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let _transfer_timeout = TransferTimeoutGuard::new(&guard.session);
+                existing_stat_result = guard.sftp.stat(Path::new(&validated_path));
+            }
+        }
+    }
+
+    let result = write_remote_file_with_connection(
+        &request,
+        &validated_path,
+        existing_stat_result,
+        &connected,
+        cancel_flag,
+        orphans,
+    );
+    let conn_err = result.as_ref().is_err_and(is_connection_error);
+    maybe_return_interactive_sftp(pool, &request.connection, connected, cancel_flag, conn_err);
+    result
+}
+
+fn write_remote_file_with_connection(
+    request: &WriteRemoteFileRequest,
+    validated_path: &str,
+    existing_stat_result: Result<FileStat, ssh2::Error>,
+    connected: &Arc<std::sync::Mutex<crate::models::ConnectedSftp>>,
+    cancel_flag: &AtomicBool,
+    orphans: &SftpOrphanContext,
+) -> Result<WriteFileResponse, RemoteFsError> {
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let _transfer_timeout = TransferTimeoutGuard::new(&connected.session);
-    let remote_path = Path::new(&validated_path);
+    let remote_path = Path::new(validated_path);
 
-    let existing_stat = match connected.sftp.stat(remote_path) {
+    let existing_stat = match existing_stat_result {
         Ok(stat) => match kind_from_permissions(stat.perm) {
             RemoteFileKind::Directory => {
                 return Err(RemoteFsError::Other {
@@ -4489,7 +4935,7 @@ fn write_remote_file_inner(
                 None => {
                     return Ok(WriteFileResponse {
                         status: "conflict".to_string(),
-                        path: request.path,
+                        path: request.path.clone(),
                         size: 0,
                         sha256: String::new(),
                         modified_ms: None,
@@ -4497,35 +4943,61 @@ fn write_remote_file_inner(
                 }
                 Some(stat) => {
                     ensure_remote_file_read_not_cancelled(cancel_flag)?;
-                    let mut existing_file =
-                        connected
-                            .sftp
-                            .open(remote_path)
-                            .map_err(|error| RemoteFsError::Other {
-                                message: format!(
-                                    "failed to open remote file for conflict check: {error}"
-                                ),
+                    if let (Some(expected_size), Some(actual_size)) =
+                        (request.expected_size, stat.size)
+                    {
+                        if actual_size != expected_size {
+                            return Ok(WriteFileResponse {
+                                status: "conflict".to_string(),
+                                path: request.path.clone(),
+                                size: actual_size,
+                                sha256: String::new(),
+                                modified_ms: stat.mtime.map(|seconds| seconds.saturating_mul(1000)),
+                            });
+                        }
+                    }
+                    let remote_sha256 = if stat
+                        .size
+                        .is_some_and(|size| size >= REMOTE_EDIT_HASH_EXEC_THRESHOLD)
+                    {
+                        try_remote_file_sha256(&connected.session, validated_path, cancel_flag)?
+                    } else {
+                        None
+                    };
+                    let (current_sha256, fallback_size) = match remote_sha256 {
+                        Some(sha256) => (sha256, stat.size.unwrap_or(0)),
+                        None => {
+                            let mut existing_file =
+                                connected.sftp.open(remote_path).map_err(|error| {
+                                    RemoteFsError::Other {
+                                        message: format!(
+                                            "failed to open remote file for conflict check: {error}"
+                                        ),
+                                    }
+                                })?;
+                            let mut existing_bytes = Vec::new();
+                            copy_remote_file_read_with_cancellation(
+                                &mut existing_file,
+                                &mut existing_bytes,
+                                Some(EDIT_REMOTE_FILE_SIZE_LIMIT + 1),
+                                cancel_flag,
+                            )
+                            .map_err(|error| {
+                                map_remote_file_read_io_error(
+                                    error,
+                                    cancel_flag,
+                                    "failed to read remote file for conflict check",
+                                )
                             })?;
-                    let mut existing_bytes = Vec::new();
-                    copy_remote_file_read_with_cancellation(
-                        &mut existing_file,
-                        &mut existing_bytes,
-                        Some(EDIT_REMOTE_FILE_SIZE_LIMIT + 1),
-                        cancel_flag,
-                    )
-                    .map_err(|error| {
-                        map_remote_file_read_io_error(
-                            error,
-                            cancel_flag,
-                            "failed to read remote file for conflict check",
-                        )
-                    })?;
-                    let current_sha256 = compute_sha256_hex(&existing_bytes);
+                            let len = existing_bytes.len() as u64;
+                            (compute_sha256_hex(&existing_bytes), len)
+                        }
+                    };
                     if current_sha256 != expected_sha256 {
                         return Ok(WriteFileResponse {
                             status: "conflict".to_string(),
-                            path: request.path,
-                            size: stat.size.unwrap_or(existing_bytes.len() as u64),
+                            path: request.path.clone(),
+                            size: stat.size.unwrap_or(fallback_size),
                             sha256: current_sha256,
                             modified_ms: stat.mtime.map(|seconds| seconds.saturating_mul(1000)),
                         });
@@ -4635,11 +5107,63 @@ fn write_remote_file_inner(
 
     Ok(WriteFileResponse {
         status: "saved".to_string(),
-        path: request.path,
+        path: request.path.clone(),
         size: encoded.len() as u64,
         sha256: new_sha256,
         modified_ms: updated_modified_ms,
     })
+}
+
+fn shell_single_quote_posix(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn parse_sha256_hex_output(output: &str) -> Option<String> {
+    let token = output.split_whitespace().next()?;
+    if token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Some(token.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Computes SHA-256 on the remote host over the already-open SSH session so
+/// saving multi-megabyte files avoids downloading the entire target just for
+/// conflict detection. Returns `Ok(None)` when the server lacks exec/hash tools
+/// so callers seamlessly fall back to streaming SFTP reads.
+fn try_remote_file_sha256(
+    session: &Session,
+    remote_path: &str,
+    cancel_flag: &AtomicBool,
+) -> Result<Option<String>, RemoteFsError> {
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let quoted = shell_single_quote_posix(remote_path);
+    let command = format!(
+        "if command -v sha256sum >/dev/null 2>&1; then sha256sum -- {quoted}; \
+         elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -- {quoted}; \
+         elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 -r {quoted}; \
+         else exit 127; fi"
+    );
+    match run_remote_exec(session, &command, cancel_flag) {
+        Ok(output) => {
+            ensure_remote_file_read_not_cancelled(cancel_flag)?;
+            Ok(parse_sha256_hex_output(&output))
+        }
+        Err(_) => {
+            ensure_remote_file_read_not_cancelled(cancel_flag)?;
+            Ok(None)
+        }
+    }
 }
 
 pub(crate) fn decode_preview_text(buffer: &[u8], allow_incomplete_tail: bool) -> Option<String> {
@@ -4834,6 +5358,10 @@ pub(crate) fn preview_extension_requires_binary(file_name: &str) -> bool {
 }
 
 fn cleanup_stale_open_temp_files(open_root: &Path) {
+    cleanup_stale_open_temp_files_with_budget(open_root, OPEN_TEMP_MAX_TOTAL_BYTES);
+}
+
+fn cleanup_stale_open_temp_files_with_budget(open_root: &Path, max_total_bytes: u64) {
     let cutoff = SystemTime::now()
         .checked_sub(OPEN_TEMP_RETENTION)
         .unwrap_or(SystemTime::UNIX_EPOCH);
@@ -4842,49 +5370,92 @@ fn cleanup_stale_open_temp_files(open_root: &Path) {
         return;
     };
 
+    let mut retained: Vec<(PathBuf, bool, SystemTime, u64)> = Vec::new();
+    let mut total_bytes = 0_u64;
+
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
 
-        let should_remove = metadata
-            .modified()
-            .map(|modified| modified <= cutoff)
-            .unwrap_or(false);
+        let is_dir = metadata.is_dir();
+        let (latest_modified, entry_bytes) = if is_dir {
+            // Editors can update a file without changing its parent directory's
+            // timestamp. Retention and budget eviction follow the latest edit.
+            let Ok(children) = fs::read_dir(&path) else {
+                continue;
+            };
+            let mut latest = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let mut bytes = 0_u64;
+            for child in children.flatten() {
+                if let Ok(child_meta) = child.metadata() {
+                    if let Ok(modified) = child_meta.modified() {
+                        if modified > latest {
+                            latest = modified;
+                        }
+                    }
+                    if child_meta.is_file() {
+                        bytes = bytes.saturating_add(child_meta.len());
+                    }
+                }
+            }
+            (latest, bytes)
+        } else {
+            (
+                metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                metadata.len(),
+            )
+        };
 
-        if !should_remove {
+        if latest_modified <= cutoff {
+            let removal_result = if is_dir {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            if let Err(error) = removal_result {
+                warn!(
+                    "failed to clean stale temp open file path={}: {error}",
+                    path.display()
+                );
+            }
             continue;
         }
 
-        let removal_result = if metadata.is_dir() {
-            // Editors can update a file without changing its parent directory's
-            // timestamp. Retention still follows the last edit to the copy.
-            let Ok(mut children) = fs::read_dir(&path) else {
-                continue;
-            };
-            if !children.all(|child| {
-                child
-                    .and_then(|entry| entry.metadata())
-                    .and_then(|metadata| metadata.modified())
-                    .is_ok_and(|modified| modified <= cutoff)
-            }) {
-                continue;
-            }
-            drop(children);
+        total_bytes = total_bytes.saturating_add(entry_bytes);
+        retained.push((path, is_dir, latest_modified, entry_bytes));
+    }
+
+    if total_bytes <= max_total_bytes {
+        return;
+    }
+
+    retained.sort_by_key(|(_, _, modified, _)| *modified);
+    for (path, is_dir, _, entry_bytes) in retained {
+        if total_bytes <= max_total_bytes {
+            break;
+        }
+        let removal_result = if is_dir {
             fs::remove_dir_all(&path)
         } else {
             fs::remove_file(&path)
         };
-
-        if let Err(error) = removal_result {
-            warn!(
-                "failed to clean stale temp open file path={}: {error}",
-                path.display()
-            );
+        match removal_result {
+            Ok(()) => {
+                total_bytes = total_bytes.saturating_sub(entry_bytes);
+            }
+            Err(error) => {
+                warn!(
+                    "failed to evict over-budget temp open file path={}: {error}",
+                    path.display()
+                );
+            }
         }
     }
 }
+
+const DIRECTORY_READ_EAGAIN_BACKOFF: Duration = Duration::from_millis(5);
 
 // Phase 1 of directory listing: runs entirely under the caller-held
 // connection lock and performs only SFTP work (readdir, filter, sort). Owner
@@ -4926,7 +5497,10 @@ where
                 entries.push((remote_join(directory, &name), stat));
             }
             RemoteDirectoryRead::End => break,
-            RemoteDirectoryRead::Retry => {}
+            RemoteDirectoryRead::Retry => {
+                thread::sleep(DIRECTORY_READ_EAGAIN_BACKOFF);
+                ensure_directory_request_current(superseded)?;
+            }
         }
     }
     Ok(entries)
@@ -5022,9 +5596,10 @@ fn resolve_missing_identity_names(
     owner_names: &mut HashMap<u32, String>,
     group_names: &mut HashMap<u32, String>,
     superseded: &AtomicBool,
-) -> Result<(), RemoteFsError> {
+    allow_transport_retry: bool,
+) -> Result<bool, RemoteFsError> {
     if missing_owner_ids.is_empty() && missing_group_ids.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
 
     let mut sorted_owner_ids = missing_owner_ids.to_vec();
@@ -5059,12 +5634,16 @@ fn resolve_missing_identity_names(
             }
             owner_names.extend(resolved_owners);
             group_names.extend(resolved_groups);
+            Ok(true)
         }
         Err(error) => {
             // Supersession is an expected control-flow exit, not an identity
             // lookup failure. Never poison the negative cache or emit a warning
             // for a request the pane no longer wants.
             ensure_directory_request_current(superseded)?;
+            if allow_transport_retry && is_connection_error(&error) {
+                return Ok(false);
+            }
             if let Some(cache) = cache {
                 for id in &sorted_owner_ids {
                     cache.insert_unresolved(scope, *id, RemoteIdentityKind::User);
@@ -5074,9 +5653,9 @@ fn resolve_missing_identity_names(
                 }
             }
             warn!("failed to resolve remote identity names: {error:?}");
+            Ok(true)
         }
     }
-    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -5127,10 +5706,10 @@ fn build_remote_identity_lookup_command(owner_ids: &[u32], group_ids: &[u32]) ->
         "lookup_ids() {\n\
          db=\"$1\"; py_module=\"$2\"; py_lookup=\"$3\"; py_field=\"$4\"; tag=\"$5\"; shift 5;\n\
          if command -v getent >/dev/null 2>&1; then\n\
-         for id in \"$@\"; do\n\
-         entry=$(getent \"$db\" \"$id\" 2>/dev/null | cut -d: -f1);\n\
-         if [ -n \"$entry\" ]; then printf \"%s\\t%s\\t%s\\n\" \"$tag\" \"$id\" \"$entry\"; fi;\n\
+         getent \"$db\" \"$@\" 2>/dev/null | while IFS=: read -r name _ id _; do\n\
+         if [ -n \"$name\" ] && [ -n \"$id\" ]; then printf \"%s\\t%s\\t%s\\n\" \"$tag\" \"$id\" \"$name\"; fi;\n\
          done;\n\
+         true;\n\
          elif command -v python3 >/dev/null 2>&1; then\n\
          python3 -c \"import $py_module,sys\ntag=sys.argv[1]\nfor raw in sys.argv[2:]:\n try:\n  sys.stdout.write(tag+chr(9)+raw+chr(9)+str(getattr($py_module.$py_lookup(int(raw)),\\\"$py_field\\\"))+chr(10))\n except Exception:\n  pass\" \"$tag\" \"$@\" 2>/dev/null;\n\
          elif command -v python >/dev/null 2>&1; then\n\
@@ -5701,6 +6280,7 @@ fn copy_remote_entry_to_path(
     scan_stats: &mut RemoteCopyScanStats,
     transfer_buffer: &mut [u8],
     deferred_dir_perms: &mut Vec<(PathBuf, FileStat)>,
+    known_remote_directories: &mut RemoteDirectoryCache,
     orphans: &SftpOrphanContext,
 ) -> Result<(), RemoteFsError> {
     ensure_remote_recursion_depth(depth)?;
@@ -5725,6 +6305,9 @@ fn copy_remote_entry_to_path(
                 .map_err(|error| RemoteFsError::Other {
                     message: format!("failed to create remote copy directory: {error}"),
                 })?;
+            known_remote_directories
+                .known
+                .insert(destination_path.to_path_buf());
             let entries = safe_readdir_entries(sftp, source_path)?;
             for (child_path, child_stat) in entries {
                 if cancel_flag.load(AtomicOrdering::SeqCst) {
@@ -5748,6 +6331,7 @@ fn copy_remote_entry_to_path(
                     scan_stats,
                     transfer_buffer,
                     deferred_dir_perms,
+                    known_remote_directories,
                     orphans,
                 )?;
             }
@@ -5772,11 +6356,13 @@ fn copy_remote_entry_to_path(
             &source_stat,
             cancel_flag,
             transfer_buffer,
+            known_remote_directories,
             orphans,
         ),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_remote_file(
     sftp: &Sftp,
     source_path: &Path,
@@ -5784,10 +6370,11 @@ fn copy_remote_file(
     source_stat: &FileStat,
     cancel_flag: &Arc<AtomicBool>,
     transfer_buffer: &mut [u8],
+    known_remote_directories: &mut RemoteDirectoryCache,
     orphans: &SftpOrphanContext,
 ) -> Result<(), RemoteFsError> {
     if let Some(parent) = destination_path.parent() {
-        ensure_remote_directory(sftp, parent)?;
+        known_remote_directories.ensure(sftp, parent)?;
     }
 
     // Stage through a private hidden temp file next to the destination so
@@ -5961,16 +6548,44 @@ fn unique_remote_destination(
     }
 
     let (stem, extension) = split_name(base_name);
-    for index in 1..1000 {
+    let candidate_name_for = |index: usize| -> String {
         let suffix = if index == 1 {
             " copy".to_string()
         } else {
             format!(" copy {index}")
         };
-        let candidate_name = match extension.as_deref() {
+        match extension.as_deref() {
             Some(extension) => format!("{stem}{suffix}.{extension}"),
             None => format!("{stem}{suffix}"),
-        };
+        }
+    };
+
+    // Fast path for the common case: check `copy` and `copy 2` directly before
+    // paying for a full directory listing.
+    for index in 1..=2 {
+        let candidate_name = candidate_name_for(index);
+        let candidate = remote_join(destination_directory, &candidate_name);
+        if !remote_path_exists(sftp, &candidate) {
+            return Ok(candidate);
+        }
+    }
+
+    // Beyond two collisions, fetch the directory names once instead of issuing
+    // up to 1,000 sequential lstat round-trips.
+    if let Ok(existing_names) = remote_entry_names(sftp, destination_directory) {
+        for index in 3..1000 {
+            let candidate_name = candidate_name_for(index);
+            if !existing_names.contains(&candidate_name) {
+                return Ok(remote_join(destination_directory, &candidate_name));
+            }
+        }
+        return Err(RemoteFsError::Other {
+            message: format!("failed to find an available destination name for {base_name}"),
+        });
+    }
+
+    for index in 3..1000 {
+        let candidate_name = candidate_name_for(index);
         let candidate = remote_join(destination_directory, &candidate_name);
         if !remote_path_exists(sftp, &candidate) {
             return Ok(candidate);
@@ -6104,6 +6719,7 @@ fn upload_local_entry_to_path<E: TransferEventEmitter>(
     known_remote_directories: &mut RemoteDirectoryCache,
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
+    fresh_staging: bool,
     orphans: &SftpOrphanContext,
     warnings: &mut Vec<String>,
 ) -> Result<(), RemoteFsError> {
@@ -6115,6 +6731,7 @@ fn upload_local_entry_to_path<E: TransferEventEmitter>(
         known_remote_directories,
         progress,
         transfer_buffer,
+        fresh_staging,
         true,
         0,
         orphans,
@@ -6131,6 +6748,7 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
     known_remote_directories: &mut RemoteDirectoryCache,
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
+    fresh_staging: bool,
     is_root: bool,
     depth: u32,
     orphans: &SftpOrphanContext,
@@ -6161,7 +6779,22 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
         progress
             .set_current_path(Some(path_to_string(local_path)))
             .map_err(|message| RemoteFsError::Other { message })?;
-        known_remote_directories.ensure_no_symlink(sftp, remote_path)?;
+        if fresh_staging {
+            // Inside a private 0o700 freshly created staging directory there
+            // are no pre-existing entries: create directly to save an lstat RTT.
+            match sftp.mkdir(remote_path, 0o755) {
+                Ok(()) => {
+                    known_remote_directories
+                        .known
+                        .insert(remote_path.to_path_buf());
+                }
+                Err(_) => {
+                    known_remote_directories.ensure_no_symlink(sftp, remote_path)?;
+                }
+            }
+        } else {
+            known_remote_directories.ensure_no_symlink(sftp, remote_path)?;
+        }
         progress
             .finish_step()
             .map_err(|message| RemoteFsError::Other { message })?;
@@ -6180,6 +6813,7 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
                 known_remote_directories,
                 progress,
                 transfer_buffer,
+                fresh_staging,
                 false,
                 depth + 1,
                 orphans,
@@ -6201,7 +6835,19 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
         } else {
             0o644
         };
-        if let Some(warning) = upload_regular_file(
+        if fresh_staging {
+            // The enclosing `.shellspan-tree-*` staging root is already 0o700
+            // and is atomically promoted or recursively removed as a unit, so
+            // individual files do not need per-file temp/lstat/setstat/rename.
+            upload_regular_file_to_temp(
+                sftp,
+                local_path,
+                remote_path,
+                upload_mode,
+                progress,
+                transfer_buffer,
+            )?;
+        } else if let Some(warning) = upload_regular_file(
             sftp,
             local_path,
             remote_path,

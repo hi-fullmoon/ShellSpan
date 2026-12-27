@@ -21,8 +21,129 @@ const LANGUAGES: Readonly<Record<string, string>> = {
 const MAX_CACHE_BYTES = 2 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 8;
 const HIGHLIGHT_TIMEOUT_MS = 10_000;
+const HIGHLIGHT_WORKER_IDLE_TTL_MS = 30_000;
 const cache = new Map<string, { html: string; bytes: number }>();
 let cacheBytes = 0;
+
+interface HighlightJob {
+  key: string;
+  content: string;
+  language: string;
+  signal?: AbortSignal;
+  resolve: (html: string | null) => void;
+}
+
+let sharedHighlightWorker: Worker | null = null;
+let sharedHighlightWorkerCtor: typeof Worker | null = null;
+let highlightIdleTimer: ReturnType<typeof setTimeout> | undefined;
+let activeHighlightJob: HighlightJob | null = null;
+const highlightQueue: HighlightJob[] = [];
+
+function clearHighlightIdleTimer(): void {
+  if (highlightIdleTimer !== undefined) {
+    clearTimeout(highlightIdleTimer);
+    highlightIdleTimer = undefined;
+  }
+}
+
+function disposeHighlightWorker(): void {
+  clearHighlightIdleTimer();
+  if (sharedHighlightWorker) {
+    sharedHighlightWorker.onmessage = null;
+    sharedHighlightWorker.onerror = null;
+    sharedHighlightWorker.onmessageerror = null;
+    sharedHighlightWorker.terminate();
+    sharedHighlightWorker = null;
+    sharedHighlightWorkerCtor = null;
+  }
+}
+
+function scheduleHighlightWorkerIdleDispose(): void {
+  clearHighlightIdleTimer();
+  if (!sharedHighlightWorker || activeHighlightJob || highlightQueue.length > 0) return;
+  highlightIdleTimer = setTimeout(() => {
+    highlightIdleTimer = undefined;
+    if (!activeHighlightJob && highlightQueue.length === 0) {
+      disposeHighlightWorker();
+    }
+  }, HIGHLIGHT_WORKER_IDLE_TTL_MS);
+}
+
+function acquireHighlightWorker(): Worker {
+  clearHighlightIdleTimer();
+  if (sharedHighlightWorker && sharedHighlightWorkerCtor === Worker) {
+    return sharedHighlightWorker;
+  }
+  disposeHighlightWorker();
+  sharedHighlightWorker = new Worker(
+    new URL('./sftp-code-highlight.worker.ts', import.meta.url),
+    { type: 'module' },
+  );
+  sharedHighlightWorkerCtor = Worker;
+  return sharedHighlightWorker;
+}
+
+function pumpHighlightQueue(): void {
+  if (activeHighlightJob) return;
+  while (highlightQueue.length > 0) {
+    const next = highlightQueue.shift()!;
+    if (next.signal?.aborted) {
+      next.resolve(null);
+      continue;
+    }
+    const cached = cache.get(next.key);
+    if (cached) {
+      cache.delete(next.key);
+      cache.set(next.key, cached);
+      next.resolve(cached.html);
+      continue;
+    }
+
+    activeHighlightJob = next;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const finish = (html: string | null, terminateWorker: boolean): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      next.signal?.removeEventListener('abort', onAbort);
+      if (terminateWorker) {
+        disposeHighlightWorker();
+      } else if (sharedHighlightWorker) {
+        sharedHighlightWorker.onmessage = null;
+        sharedHighlightWorker.onerror = null;
+        sharedHighlightWorker.onmessageerror = null;
+      }
+      if (activeHighlightJob === next) {
+        activeHighlightJob = null;
+      }
+      if (html !== null) remember(next.key, html);
+      next.resolve(html);
+      pumpHighlightQueue();
+      scheduleHighlightWorkerIdleDispose();
+    };
+    const onAbort = (): void => finish(null, true);
+
+    try {
+      const worker = acquireHighlightWorker();
+      next.signal?.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(() => finish(null, true), HIGHLIGHT_TIMEOUT_MS);
+      worker.onmessage = (event: MessageEvent<unknown>) =>
+        finish(typeof event.data === 'string' ? event.data : null, false);
+      worker.onerror = (event) => {
+        event.preventDefault();
+        finish(null, true);
+      };
+      worker.onmessageerror = () => finish(null, true);
+      worker.postMessage({ content: next.content, language: next.language });
+      return;
+    } catch {
+      finish(null, true);
+      return;
+    }
+  }
+  scheduleHighlightWorkerIdleDispose();
+}
 
 const LANGUAGE_LABELS: Readonly<Record<string, string>> = {
   ts: 'TypeScript', tsx: 'TSX',
@@ -102,32 +223,7 @@ export function highlightSftpCode(
   if (typeof Worker === 'undefined') return Promise.resolve(null);
 
   return new Promise((resolve) => {
-    let worker: Worker | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let settled = false;
-    const finish = (html: string | null): void => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-      worker?.terminate();
-      if (html !== null) remember(key, html);
-      resolve(html);
-    };
-    const abort = (): void => finish(null);
-    try {
-      worker = new Worker(new URL('./sftp-code-highlight.worker.ts', import.meta.url), { type: 'module' });
-      signal?.addEventListener('abort', abort, { once: true });
-      timer = setTimeout(() => finish(null), HIGHLIGHT_TIMEOUT_MS);
-      worker.onmessage = (event: MessageEvent<unknown>) => finish(typeof event.data === 'string' ? event.data : null);
-      worker.onerror = (event) => {
-        event.preventDefault();
-        finish(null);
-      };
-      worker.onmessageerror = () => finish(null);
-      worker.postMessage({ content, language });
-    } catch {
-      finish(null);
-    }
+    highlightQueue.push({ key, content, language, signal, resolve });
+    pumpHighlightQueue();
   });
 }

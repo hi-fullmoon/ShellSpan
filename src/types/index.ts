@@ -1075,9 +1075,11 @@ export interface ReadRemoteFileResponse {
   path: string;
   name: string;
   content: string;
+  /** Raw binary bytes delivered via Tauri binary IPC (avoids Base64 expansion). */
+  contentBytes?: Uint8Array;
   size: number;
   isText: boolean;
-  contentEncoding: 'utf8' | 'base64' | 'none';
+  contentEncoding: 'utf8' | 'base64' | 'binary' | 'none';
   truncated: boolean;
 }
 
@@ -1112,6 +1114,7 @@ export interface WriteRemoteFileRequest extends RemoteConnectionRequest {
   path: string;
   content: string;
   expectedSha256?: string | null;
+  expectedSize?: number | null;
   force?: boolean;
   lineEnding?: TextLineEnding;
   hasBom?: boolean;

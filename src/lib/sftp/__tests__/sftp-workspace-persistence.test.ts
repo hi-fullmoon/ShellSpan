@@ -32,4 +32,24 @@ describe('SFTP workspace persistence', () => {
     expect(invokeClearSftpWorkspace).toHaveBeenCalledOnce();
     expect(invokeSaveSftpWorkspace).not.toHaveBeenCalled();
   });
+
+  it('skips redundant saves when the serialized snapshot did not change', async () => {
+    expect(stageSftpWorkspace('same')).toBe(true);
+    await flushSftpWorkspace();
+    expect(invokeSaveSftpWorkspace).toHaveBeenCalledTimes(1);
+
+    expect(stageSftpWorkspace('same')).toBe(false);
+    await flushSftpWorkspace();
+    expect(invokeSaveSftpWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries an identical snapshot after a failed save', async () => {
+    vi.mocked(invokeSaveSftpWorkspace).mockRejectedValueOnce(new Error('disk busy'));
+    stageSftpWorkspace('retry-me');
+    await expect(flushSftpWorkspace()).rejects.toThrow('disk busy');
+
+    expect(stageSftpWorkspace('retry-me')).toBe(true);
+    await flushSftpWorkspace();
+    expect(invokeSaveSftpWorkspace).toHaveBeenCalledTimes(2);
+  });
 });

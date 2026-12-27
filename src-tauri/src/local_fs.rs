@@ -1,7 +1,7 @@
 use crate::models::{
     CopyLocalPathsRequest, CreateRemoteEntryKind, FileEditReadOnlyReason, LocalFileStatResponse,
-    ReadEditableFileResponse, ReadRemoteFileResponse, TextLineEnding, UploadConflictPolicy,
-    WriteFileResponse, WriteLocalFileRequest,
+    RawFilePreviewResponse, ReadEditableFileResponse, ReadRemoteFileResponse, TextLineEnding,
+    UploadConflictPolicy, WriteFileResponse, WriteLocalFileRequest,
 };
 use crate::path_utils::portable_local_path;
 use crate::remote_fs::{
@@ -158,7 +158,12 @@ fn ensure_local_recursion_depth(depth: u32) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn read_local_file_blocking(path: String) -> Result<ReadRemoteFileResponse, String> {
+    read_local_file_raw_blocking(path).map(RawFilePreviewResponse::into_json_response)
+}
+
+pub(crate) fn read_local_file_raw_blocking(path: String) -> Result<RawFilePreviewResponse, String> {
     let target = Path::new(&path);
     let metadata =
         fs::metadata(target).map_err(|error| format!("failed to inspect local file: {error}"))?;
@@ -184,14 +189,14 @@ pub(crate) fn read_local_file_blocking(path: String) -> Result<ReadRemoteFileRes
     let response_path = portable_local_path(target);
 
     if requires_complete_file && size > read_limit {
-        return Ok(ReadRemoteFileResponse {
+        return Ok(RawFilePreviewResponse {
             path: response_path,
             name: file_name,
-            content: String::new(),
             size,
             is_text: false,
             content_encoding: "none".to_string(),
             truncated: true,
+            payload: Vec::new(),
         });
     }
 
@@ -204,14 +209,14 @@ pub(crate) fn read_local_file_blocking(path: String) -> Result<ReadRemoteFileRes
 
     let mut truncated = size > read_limit;
     if buffer.len() as u64 > read_limit && requires_complete_file {
-        return Ok(ReadRemoteFileResponse {
+        return Ok(RawFilePreviewResponse {
             path: response_path,
             name: file_name,
-            content: String::new(),
             size,
             is_text: false,
             content_encoding: "none".to_string(),
             truncated: true,
+            payload: Vec::new(),
         });
     }
     if buffer.len() as u64 > read_limit {
@@ -220,23 +225,19 @@ pub(crate) fn read_local_file_blocking(path: String) -> Result<ReadRemoteFileRes
     }
 
     let decoded_text = decode_file_preview_text(&file_name, &buffer, truncated);
-    let (content, is_text, content_encoding) = match decoded_text {
-        Some(text) => (text, true, "utf8".to_string()),
-        None => (
-            base64::engine::general_purpose::STANDARD.encode(&buffer),
-            false,
-            "base64".to_string(),
-        ),
+    let (payload, is_text, content_encoding) = match decoded_text {
+        Some(text) => (text.into_bytes(), true, "utf8".to_string()),
+        None => (buffer, false, "binary".to_string()),
     };
 
-    Ok(ReadRemoteFileResponse {
+    Ok(RawFilePreviewResponse {
         path: response_path,
         name: file_name,
-        content,
         size,
         is_text,
         content_encoding,
         truncated,
+        payload,
     })
 }
 

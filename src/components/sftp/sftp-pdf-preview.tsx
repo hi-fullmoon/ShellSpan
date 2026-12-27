@@ -174,10 +174,11 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
 
 export const SftpPdfPreview: React.FC<{
   content: string;
+  contentBytes?: Uint8Array;
   name: string;
   active?: boolean;
   noticeActions?: React.ReactNode;
-}> = ({ content, name, active = true, noticeActions }) => {
+}> = ({ content, contentBytes, name, active = true, noticeActions }) => {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [fitWidth, setFitWidth] = useState(false);
@@ -207,13 +208,13 @@ export const SftpPdfPreview: React.FC<{
 
   const decoded = useMemo(() => {
     try {
-      const bytes = decodePreviewBase64(content);
+      const bytes = contentBytes ?? decodePreviewBase64(content);
       if (!hasPdfMagicHeader(bytes)) return { ok: false as const };
       return { ok: true as const, bytes };
     } catch {
       return { ok: false as const };
     }
-  }, [content]);
+  }, [content, contentBytes]);
 
   useEffect(() => {
     setZoom(1);
@@ -333,7 +334,9 @@ export const SftpPdfPreview: React.FC<{
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || state.status !== 'ready') return undefined;
-    const handleScroll = () => {
+    let rafId: number | undefined;
+    const updateCurrentPageFromScroll = () => {
+      rafId = undefined;
       const viewportRect = viewport.getBoundingClientRect();
       const targetLine = viewportRect.top + viewportRect.height * 0.3;
       let closestPage = 1;
@@ -355,8 +358,17 @@ export const SftpPdfPreview: React.FC<{
         }
       }
     };
+    const handleScroll = () => {
+      if (rafId !== undefined) return;
+      rafId = requestAnimationFrame(updateCurrentPageFromScroll);
+    };
     viewport.addEventListener('scroll', handleScroll, { passive: true });
-    return () => viewport.removeEventListener('scroll', handleScroll);
+    return () => {
+      viewport.removeEventListener('scroll', handleScroll);
+      if (rafId !== undefined) {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [state.status]);
 
   const renderedCount = state.status === 'ready' ? Math.min(state.pageCount, pageLimit) : 0;

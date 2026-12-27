@@ -7,7 +7,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { RemoteFileKind } from '@/types';
-import type { SftpSide } from '@/stores/sftpStore';
+import type { SftpResolvedOwners, SftpSide } from '@/stores/sftpStore';
 import type { FileEntry } from './utils';
 import {
   formatGroup,
@@ -26,6 +26,10 @@ export interface SftpFileListRowProps {
   selected: boolean;
   batchMode: boolean;
   listWidth?: number;
+  nameMaxWidth?: number;
+  nameFont?: string;
+  fontRevision?: number;
+  resolvedOwners?: SftpResolvedOwners;
   isDropTarget?: boolean;
   selectedEntries: FileEntry[];
   onSelect: (entry: FileEntry, e: React.MouseEvent) => void;
@@ -86,6 +90,10 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
   selected,
   batchMode,
   listWidth,
+  nameMaxWidth,
+  nameFont,
+  fontRevision = 0,
+  resolvedOwners,
   isDropTarget = false,
   selectedEntries,
   onSelect,
@@ -100,8 +108,27 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
   const containerRef = useRef<HTMLSpanElement>(null);
   const fileNameRef = useRef<HTMLSpanElement>(null);
   const fontRef = useRef('');
-  const [displayStem, setDisplayStem] = useState(nameStem);
-  const [isFileNameTruncated, setIsFileNameTruncated] = useState(false);
+  const [measuredDisplayStem, setMeasuredDisplayStem] = useState(nameStem);
+  const [measuredTruncated, setMeasuredTruncated] = useState(false);
+
+  // Fast path: when the parent list supplies the shared column width and font,
+  // compute truncation purely via cached canvas metrics without any per-row
+  // DOM reads (getComputedStyle / clientWidth) or follow-up setState renders.
+  const precomputedElision = useMemo(() => {
+    void fontRevision;
+    if (nameMaxWidth === undefined || !nameFont) return null;
+    const extensionWidth = nameExtension ? measureTextWidth(nameExtension, nameFont) : 0;
+    const fullWidth = measureTextWidth(nameStem, nameFont);
+    if (fullWidth === null || extensionWidth === null) return null;
+    const measure = (s: string): number => measureTextWidth(s, nameFont) ?? 0;
+    const maxStemWidth = nameMaxWidth - extensionWidth - 1;
+    const truncated = fullWidth > maxStemWidth;
+    const stem = truncated ? elideMiddle(nameStem, maxStemWidth, measure) : nameStem;
+    return { stem, truncated };
+  }, [fontRevision, nameExtension, nameFont, nameMaxWidth, nameStem]);
+
+  const displayStem = precomputedElision ? precomputedElision.stem : measuredDisplayStem;
+  const isFileNameTruncated = precomputedElision ? precomputedElision.truncated : measuredTruncated;
 
   const query = filterQuery.trim().toLowerCase();
   const matches: Array<{ start: number; end: number }> = [];
@@ -143,9 +170,10 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
   const updateFileNameDisplay = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
-    // The font string only changes with theme/density switches, so cache it
-    // instead of forcing a style recalculation on every resize callback.
-    let font = fontRef.current;
+    // The font string only changes with theme/density switches, so reuse the
+    // list-provided font or cache the computed style locally instead of
+    // forcing a style recalculation on every resize callback.
+    let font = nameFont || fontRef.current;
     if (!font) {
       const style = window.getComputedStyle(container);
       font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
@@ -155,11 +183,11 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
     const fullWidth = measureTextWidth(nameStem, font);
     if (fullWidth === null || extensionWidth === null) {
       // Canvas measurement unavailable (e.g. jsdom): plain CSS truncation.
-      setDisplayStem(nameStem);
+      setMeasuredDisplayStem(nameStem);
       const element = fileNameRef.current;
       if (element) {
         const nextIsTruncated = element.scrollWidth > element.clientWidth;
-        setIsFileNameTruncated((current) =>
+        setMeasuredTruncated((current) =>
           current === nextIsTruncated ? current : nextIsTruncated,
         );
       }
@@ -174,15 +202,16 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
     const nextDisplayStem = nextIsTruncated
       ? elideMiddle(nameStem, maxStemWidth, measure)
       : nameStem;
-    setDisplayStem((current) =>
+    setMeasuredDisplayStem((current) =>
       current === nextDisplayStem ? current : nextDisplayStem,
     );
-    setIsFileNameTruncated((current) =>
+    setMeasuredTruncated((current) =>
       current === nextIsTruncated ? current : nextIsTruncated,
     );
-  }, [nameStem, nameExtension]);
+  }, [nameFont, nameStem, nameExtension]);
 
   useLayoutEffect(() => {
+    if (precomputedElision !== null) return;
     updateFileNameDisplay();
     if (listWidth !== undefined) return;
     const element = containerRef.current;
@@ -191,13 +220,15 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
     const observer = new ResizeObserver(updateFileNameDisplay);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [batchMode, listWidth, updateFileNameDisplay]);
+  }, [batchMode, listWidth, precomputedElision, updateFileNameDisplay]);
 
   // Web fonts may load after the first measurement; re-measure once they are
-  // ready so elision is computed against the real font metrics.
+  // ready so elision is computed against the real font metrics (only in the
+  // standalone fallback path; list-level elision observes fonts once).
   useEffect(() => {
+    if (precomputedElision !== null) return;
     const fonts = typeof document === 'undefined' ? undefined : document.fonts;
-    if (!fonts) return;
+    if (!fonts || fonts.status === 'loaded') return;
     let cancelled = false;
     void fonts.ready.then(() => {
       if (!cancelled) updateFileNameDisplay();
@@ -205,7 +236,7 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
     return () => {
       cancelled = true;
     };
-  }, [updateFileNameDisplay]);
+  }, [precomputedElision, updateFileNameDisplay]);
 
   const dragPayload: SftpDndPayload = useMemo(() => {
     const entries = selected ? selectedEntries : [entry];
@@ -327,7 +358,7 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
                 <span
                   ref={containerRef}
                   className="flex min-w-0 text-[13px] font-medium"
-                  onMouseEnter={updateFileNameDisplay}
+                  onMouseEnter={precomputedElision === null ? updateFileNameDisplay : undefined}
                 />
               }
             >
@@ -379,10 +410,22 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
       {layout.showOwnerGroup && (
         <>
           <div data-sftp-file-cell className={cn('flex h-full items-center truncate pr-2 font-mono', cellStateClass, mutedTextClass)}>
-            {remote ? formatOwner(entry) : '--'}
+            {remote
+              ? formatOwner(
+                  entry.ownerName === undefined && entry.ownerUid !== undefined && resolvedOwners?.ownerNames[entry.ownerUid]
+                    ? { ...entry, ownerName: resolvedOwners.ownerNames[entry.ownerUid] }
+                    : entry,
+                )
+              : '--'}
           </div>
           <div data-sftp-file-cell className={cn('flex h-full items-center truncate -mr-2 pr-2 font-mono', cellStateClass, mutedTextClass)}>
-            {remote ? formatGroup(entry) : '--'}
+            {remote
+              ? formatGroup(
+                  entry.groupName === undefined && entry.groupGid !== undefined && resolvedOwners?.groupNames[entry.groupGid]
+                    ? { ...entry, groupName: resolvedOwners.groupNames[entry.groupGid] }
+                    : entry,
+                )
+              : '--'}
           </div>
         </>
       )}

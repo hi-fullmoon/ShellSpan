@@ -28,6 +28,9 @@ const SSH_TCP_KEEPALIVE_INTERVAL_SECS: u64 = 10;
 const SSH_SESSION_IO_TIMEOUT_MS: u32 = 15_000;
 const SSH_TRANSFER_IO_TIMEOUT_MS: u32 = 120_000;
 const JUMP_BRIDGE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+const JUMP_BRIDGE_IDLE_POLL_TIMEOUT_MS: i32 = 1_000;
+const JUMP_BRIDGE_CANCEL_POLL_TIMEOUT_MS: i32 = 100;
+const JUMP_BRIDGE_WINDOW_POLL_TIMEOUT_MS: i32 = 20;
 /// Per-address TCP connect budget when no scoped connection deadline applies.
 /// Every resolved address is attempted sequentially, so dual-stack hosts can
 /// spend up to twice this before connect fails.
@@ -521,6 +524,7 @@ fn configure_tcp_stream(tcp: &TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_authenticated_session(
     tcp: TcpStream,
@@ -548,8 +552,8 @@ pub(crate) fn open_authenticated_session(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn open_authenticated_session_with_identity_files(
-    tcp: TcpStream,
+fn open_authenticated_session_shared(
+    tcp: Arc<TcpStream>,
     username: &str,
     auth_method: AuthMethod,
     password: Option<&str>,
@@ -565,7 +569,7 @@ pub(crate) fn open_authenticated_session_with_identity_files(
         username,
         auth_method.as_str()
     );
-    let mut session = open_handshaken_session(tcp, host, port)?;
+    let mut session = open_handshaken_session_shared(tcp, host, port)?;
 
     if let Some(path) = known_hosts_path {
         verify_session_host_key(&session, host, port, path)?;
@@ -592,12 +596,46 @@ pub(crate) fn open_authenticated_session_with_identity_files(
     Ok(session)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_authenticated_session_with_identity_files(
+    tcp: TcpStream,
+    username: &str,
+    auth_method: AuthMethod,
+    password: Option<&str>,
+    private_key_data: Option<&str>,
+    passphrase: Option<&str>,
+    identity_files: Option<&[String]>,
+    host: &str,
+    port: u16,
+    known_hosts_path: Option<&Path>,
+) -> Result<Session, ConnectionError> {
+    open_authenticated_session_shared(
+        Arc::new(tcp),
+        username,
+        auth_method,
+        password,
+        private_key_data,
+        passphrase,
+        identity_files,
+        host,
+        port,
+        known_hosts_path,
+    )
+}
+
 pub(crate) fn open_handshaken_session(
     tcp: TcpStream,
     host: &str,
     port: u16,
 ) -> Result<Session, ConnectionError> {
-    let tcp = Arc::new(tcp);
+    open_handshaken_session_shared(Arc::new(tcp), host, port)
+}
+
+fn open_handshaken_session_shared(
+    tcp: Arc<TcpStream>,
+    host: &str,
+    port: u16,
+) -> Result<Session, ConnectionError> {
     register_scoped_socket(&tcp).map_err(|message| ConnectionError::Other { message })?;
     let mut session = Session::new().map_err(|error| ConnectionError::Other {
         message: format!("session init failed: {error}"),
@@ -735,26 +773,30 @@ pub(crate) fn connect_jump_tcp_stream(
     target_port: u16,
     known_hosts_path: Option<&Path>,
 ) -> Result<(Session, TcpStream), ConnectionError> {
-    let jump_tcp = connect_tcp_stream(&jump.host, jump.port)
-        .map_err(|message| ConnectionError::Other { message })?;
-    let jump_session = open_authenticated_session(
-        jump_tcp,
+    let jump_tcp = Arc::new(
+        connect_tcp_stream(&jump.host, jump.port)
+            .map_err(|message| ConnectionError::Other { message })?,
+    );
+    let jump_session = open_authenticated_session_shared(
+        Arc::clone(&jump_tcp),
         &jump.username,
         jump.auth_method,
         jump.password.as_deref(),
         jump.private_key_data.as_deref(),
         jump.passphrase.as_deref(),
+        None,
         &jump.host,
         jump.port,
         known_hosts_path,
     )?;
 
-    let client_stream = open_jump_bridge(&jump_session, target_host, target_port)?;
+    let client_stream = open_jump_bridge(&jump_session, jump_tcp, target_host, target_port)?;
     Ok((jump_session, client_stream))
 }
 
 fn open_jump_bridge(
     jump_session: &Session,
+    jump_tcp: Arc<TcpStream>,
     target_host: &str,
     target_port: u16,
 ) -> Result<TcpStream, ConnectionError> {
@@ -793,6 +835,7 @@ fn open_jump_bridge(
     let worker_scope = scoped.clone();
     let terminal = terminal_deadline::bridge_context();
     let worker_terminal = terminal.clone();
+    let bridge_session = jump_session.clone();
     let bridge_handle = thread::spawn(move || {
         match accept_bridge_with_timeout(
             &listener,
@@ -802,6 +845,8 @@ fn open_jump_bridge(
         ) {
             Ok(server_stream) => {
                 if let Err(error) = bridge_channel_tcp(
+                    bridge_session,
+                    jump_tcp,
                     channel,
                     server_stream,
                     worker_scope.as_deref(),
@@ -872,6 +917,8 @@ fn accept_bridge_with_timeout(
 }
 
 fn bridge_channel_tcp(
+    jump_session: Session,
+    jump_tcp: Arc<TcpStream>,
     mut channel: ssh2::Channel,
     mut tcp: TcpStream,
     scoped: Option<&ScopedConnectionIo>,
@@ -891,6 +938,7 @@ fn bridge_channel_tcp(
     let mut channel_to_tcp_start = 0;
     let mut channel_to_tcp_end = 0;
     let mut closing = false;
+    let has_cancellation = scoped.is_some() || terminal.is_some();
 
     loop {
         if scoped.is_some_and(ScopedConnectionIo::stopped)
@@ -960,8 +1008,139 @@ fn bridge_channel_tcp(
         }
 
         if !progressed {
+            let want_tcp_read = !closing && tcp_to_channel_start == tcp_to_channel_end;
+            let want_tcp_write = channel_to_tcp_start < channel_to_tcp_end;
+            let want_channel_read = !closing && channel_to_tcp_start == channel_to_tcp_end;
+            let want_channel_write = tcp_to_channel_start < tcp_to_channel_end;
+            wait_bridge_io_ready(
+                &tcp,
+                jump_tcp.as_ref(),
+                &jump_session,
+                want_tcp_read,
+                want_tcp_write,
+                want_channel_read,
+                want_channel_write,
+                has_cancellation,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_bridge_io_ready(
+    local_tcp: &TcpStream,
+    jump_tcp: &TcpStream,
+    jump_session: &Session,
+    want_tcp_read: bool,
+    want_tcp_write: bool,
+    want_channel_read: bool,
+    want_channel_write: bool,
+    has_cancellation: bool,
+) {
+    let directions = jump_session.block_directions();
+    let (want_jump_read, want_jump_write, waiting_ssh_window) = match directions {
+        ssh2::BlockDirections::Inbound => (true, false, false),
+        ssh2::BlockDirections::Outbound => (false, true, false),
+        ssh2::BlockDirections::Both => (true, true, false),
+        ssh2::BlockDirections::None => (
+            want_channel_read || want_channel_write,
+            false,
+            want_channel_write,
+        ),
+    };
+    let timeout_ms = if waiting_ssh_window {
+        JUMP_BRIDGE_WINDOW_POLL_TIMEOUT_MS
+    } else if has_cancellation {
+        JUMP_BRIDGE_CANCEL_POLL_TIMEOUT_MS
+    } else {
+        JUMP_BRIDGE_IDLE_POLL_TIMEOUT_MS
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let mut local_events: i16 = 0;
+        if want_tcp_read {
+            local_events |= libc::POLLIN;
+        }
+        if want_tcp_write {
+            local_events |= libc::POLLOUT;
+        }
+        let mut jump_events: i16 = 0;
+        if want_jump_read {
+            jump_events |= libc::POLLIN;
+        }
+        if want_jump_write {
+            jump_events |= libc::POLLOUT;
+        }
+        let mut fds = [
+            libc::pollfd {
+                fd: local_tcp.as_raw_fd(),
+                events: local_events,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: jump_tcp.as_raw_fd(),
+                events: jump_events,
+                revents: 0,
+            },
+        ];
+        // SAFETY: `fds` is a valid stack array of 2 initialized `pollfd` entries.
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+        if rc < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             thread::sleep(JUMP_BRIDGE_RETRY_INTERVAL);
         }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, WSAPOLLFD};
+        let mut local_events: i16 = 0;
+        if want_tcp_read {
+            local_events |= POLLRDNORM as i16;
+        }
+        if want_tcp_write {
+            local_events |= POLLWRNORM as i16;
+        }
+        let mut jump_events: i16 = 0;
+        if want_jump_read {
+            jump_events |= POLLRDNORM as i16;
+        }
+        if want_jump_write {
+            jump_events |= POLLWRNORM as i16;
+        }
+        let mut fds = [
+            WSAPOLLFD {
+                fd: local_tcp.as_raw_socket() as usize,
+                events: local_events,
+                revents: 0,
+            },
+            WSAPOLLFD {
+                fd: jump_tcp.as_raw_socket() as usize,
+                events: jump_events,
+                revents: 0,
+            },
+        ];
+        // SAFETY: `fds` is a valid stack array of 2 initialized `WSAPOLLFD` entries.
+        let rc = unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, timeout_ms) };
+        if rc < 0 {
+            thread::sleep(JUMP_BRIDGE_RETRY_INTERVAL);
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (
+            local_tcp,
+            jump_tcp,
+            want_tcp_read,
+            want_tcp_write,
+            want_jump_read,
+            want_jump_write,
+            timeout_ms,
+        );
+        thread::sleep(JUMP_BRIDGE_RETRY_INTERVAL);
     }
 }
 
@@ -1508,28 +1687,31 @@ pub(crate) fn preflight_connection(
         return cancelled_preflight(recorder);
     }
 
-    let endpoint_session = match open_handshaken_session(tcp, network_host, network_port) {
-        Ok(session) => session,
-        Err(error) => {
-            let id = if uses_jump_host {
-                ConnectionPreflightStepId::JumpHostKey
-            } else {
-                ConnectionPreflightStepId::HostKey
-            };
-            recorder.push(
-                id,
-                ConnectionPreflightStepStatus::Failed,
-                error.message(),
-                Some((network_host, network_port)),
-                None,
-                false,
-            );
-            return recorder.finish(
-                ConnectionPreflightStatus::Failed,
-                "Not run because the SSH handshake failed.",
-            );
-        }
-    };
+    let endpoint_tcp = Arc::new(tcp);
+    let endpoint_session =
+        match open_handshaken_session_shared(Arc::clone(&endpoint_tcp), network_host, network_port)
+        {
+            Ok(session) => session,
+            Err(error) => {
+                let id = if uses_jump_host {
+                    ConnectionPreflightStepId::JumpHostKey
+                } else {
+                    ConnectionPreflightStepId::HostKey
+                };
+                recorder.push(
+                    id,
+                    ConnectionPreflightStepStatus::Failed,
+                    error.message(),
+                    Some((network_host, network_port)),
+                    None,
+                    false,
+                );
+                return recorder.finish(
+                    ConnectionPreflightStatus::Failed,
+                    "Not run because the SSH handshake failed.",
+                );
+            }
+        };
 
     if let Some(jump) = &request.jump_host {
         if let Some(status) = verify_preflight_host_key(
@@ -1585,23 +1767,24 @@ pub(crate) fn preflight_connection(
         if cancel_flag.load(AtomicOrdering::SeqCst) {
             return cancelled_preflight(recorder);
         }
-        let target_tcp = match open_jump_bridge(&jump_session, &request.host, request.port) {
-            Ok(tcp) => tcp,
-            Err(error) => {
-                recorder.push(
-                    ConnectionPreflightStepId::JumpTunnel,
-                    ConnectionPreflightStepStatus::Failed,
-                    error.message(),
-                    Some((&request.host, request.port)),
-                    None,
-                    false,
-                );
-                return recorder.finish(
-                    ConnectionPreflightStatus::Failed,
-                    "Not run because the jump tunnel failed.",
-                );
-            }
-        };
+        let target_tcp =
+            match open_jump_bridge(&jump_session, endpoint_tcp, &request.host, request.port) {
+                Ok(tcp) => tcp,
+                Err(error) => {
+                    recorder.push(
+                        ConnectionPreflightStepId::JumpTunnel,
+                        ConnectionPreflightStepStatus::Failed,
+                        error.message(),
+                        Some((&request.host, request.port)),
+                        None,
+                        false,
+                    );
+                    return recorder.finish(
+                        ConnectionPreflightStatus::Failed,
+                        "Not run because the jump tunnel failed.",
+                    );
+                }
+            };
         recorder.push(
             ConnectionPreflightStepId::JumpTunnel,
             ConnectionPreflightStepStatus::Passed,
