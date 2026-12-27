@@ -1908,8 +1908,8 @@ describe('Committed queue steering', () => {
           sessionId: 'agent-workspace-project-remote-42',
           target: {
             kind: 'remote',
-            targetId: 'project-remote:prof-175',
-            sessionId: 'project-remote:prof-175',
+            targetId: 'project-remote-prof-175',
+            sessionId: 'direct-prof-175',
             label: 'api-gateway · prod-175',
             profileId: 'prof-175',
             host: '175.178.66.45',

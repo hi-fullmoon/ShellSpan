@@ -1056,7 +1056,8 @@ export function useAiSessionController({
             throw new Error(t('agentWorkspace.remoteProject.profileChanged'));
           }
           const sessionId = `agent-workspace-project-${generateCompactUuid()}`;
-          const targetId = `project-remote:${profile.id}`;
+          const targetId = `project-remote-${profile.id}`;
+          const targetSessionId = `direct-${profile.id}`;
           return {
             kind: 'agent',
             request: {
@@ -1066,7 +1067,7 @@ export function useAiSessionController({
               target: {
                 kind: 'remote',
                 targetId,
-                sessionId: targetId,
+                sessionId: targetSessionId,
                 label: `${resolveProjectDisplayName(wsState.projects, remoteProjectKey(loc.profileId, loc.path))} · ${projectHostLabel(loc)}`,
                 profileId: profile.id,
                 host: profile.host,
@@ -1199,7 +1200,7 @@ export function useAiSessionController({
       };
     }
     if (input.request.permissionMode !== 'operator'
-      || (target.kind === 'remote' && !target.profileId)) return input;
+      || (target.kind === 'remote' && (!target.profileId || target.rootPath))) return input;
     const root = await resolveProjectRoot();
     if (!root) {
       // The directory enables structured file tools; full-access shell execution

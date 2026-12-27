@@ -742,4 +742,68 @@ describe('Workbench local workspace mode (M1)', () => {
       expect(editor?.textContent).toContain('ERROR 502 Bad Gateway');
     });
   });
+
+  it('submits remote Focus Project messages with Rust-valid targetId and direct sessionId without a connected terminal', async () => {
+    const profile = {
+      id: 'prof-175',
+      name: 'prod-175',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      authMethod: 'key' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    useProfileStore.setState({ profiles: [profile] });
+    const projectKey = useWorkbenchWorkspaceStore.getState().addRemoteProject({
+      profileId: profile.id,
+      host: profile.host,
+      port: profile.port,
+      username: profile.username,
+      path: '/srv/for-you',
+      alias: profile.name,
+    });
+    expect(projectKey).not.toBeNull();
+    useWorkbenchWorkspaceStore.getState().setSelectedProject(projectKey!);
+    useWorkbenchWorkspaceStore.getState().setPermissionMode('fullAccess');
+
+    const adapter = createMockAdapter();
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    await userEvent.setup().type(textbox, 'ping');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+      create: expect.objectContaining({
+        request: expect.objectContaining({
+          sessionId: expect.stringMatching(/^agent-workspace-project-/u),
+          target: expect.objectContaining({
+            kind: 'remote',
+            targetId: 'project-remote-prof-175',
+            sessionId: 'direct-prof-175',
+            profileId: 'prof-175',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'root',
+            rootPath: '/srv/for-you',
+          }),
+          permissionMode: 'operator',
+          executionSurface: 'direct',
+        }),
+      }),
+    })));
+
+    const submitted = (adapter.submit as ReturnType<typeof vi.fn>).mock.calls[0][1].create.request;
+    const rustIdentifier = /^[A-Za-z0-9_-]{1,128}$/u;
+    expect(submitted.sessionId).toMatch(rustIdentifier);
+    expect(submitted.taskId).toMatch(rustIdentifier);
+    expect(submitted.target.targetId).toMatch(rustIdentifier);
+    expect(submitted.target.sessionId).toMatch(rustIdentifier);
+    expect(submitted.target.profileId).toMatch(rustIdentifier);
+  });
 });

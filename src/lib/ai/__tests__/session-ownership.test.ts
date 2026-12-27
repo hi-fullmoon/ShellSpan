@@ -79,7 +79,7 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
   it('routes remote project sessions into the project lane instead of terminals', () => {
     const remoteProject = {
       id: 'agent-workspace-project-remote-1',
-      targetId: 'project-remote:prof-175',
+      targetId: 'project-remote-prof-175',
       workspaceRoot: '/srv/api-gateway',
     };
     expect(resolveSessionOwner(remoteProject)).toBe('agentWorkspace');

@@ -3527,6 +3527,49 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
             },
         )
         .is_err());
+
+    // Remote Agent Workspace project sessions use valid ASCII identifiers and reject BoundTerminal.
+    let remote_project_req = CreateAgentSessionRequest {
+        session_id: "agent-workspace-project-remote1".into(),
+        task_id: "task-remote-project".into(),
+        goal: "ping".into(),
+        parent_session_id: None,
+        continued_from_session_id: None,
+        target: Some(AgentSessionTarget {
+            kind: "remote".into(),
+            target_id: "project-remote-prof-175".into(),
+            session_id: "direct-prof-175".into(),
+            label: Some("for-you · 175.178.66.45".into()),
+            profile_id: Some("prof-175".into()),
+            host: Some("175.178.66.45".into()),
+            port: Some(22),
+            username: Some("root".into()),
+            cwd: None,
+            root_path: Some("/srv/for-you".into()),
+            local_root: None,
+            source_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        }),
+        permission_mode: Some(AgentSessionPermissionMode::Operator),
+        execution_surface: AgentExecutionSurface::Direct,
+        success_criteria: Vec::new(),
+        capability_scope: None,
+        subagent: None,
+    };
+    let remote_snapshot = store.create(remote_project_req).unwrap();
+    let remote_target = remote_snapshot.header.target.expect("remote project target");
+    assert_eq!(remote_target.root_path.as_deref(), Some("/srv/for-you"));
+    assert!(store
+        .append(
+            "agent-workspace-project-remote1",
+            None,
+            None,
+            AgentSessionEventPayload::SessionExecutionSurfaceChanged {
+                surface: AgentExecutionSurface::BoundTerminal,
+            },
+        )
+        .is_err());
 }
 
 #[test]
