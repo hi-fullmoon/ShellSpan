@@ -3,6 +3,9 @@ import { Terminal } from '@xterm/xterm';
 import type { TerminalCommandPhase, TerminalInputObservation } from '@/types';
 import { createPartialLinePromptWriter } from '@/lib/terminal/partial-line-prompt';
 import { NATIVE_INPUT_DISPLAY } from '@/lib/terminal/native-input-display';
+import { initI18n } from '@/locales';
+import { createAgentTerminalLeaseCoordinator } from '../agent-terminal-lease-coordinator';
+import { agentTerminalCommandMeta } from '../agent-terminal-command-meta';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from '../agent-terminal-lease-state';
 import { installTerminalCommandDecorations } from '../registry/terminal-command-decorations';
 import terminalCss from '../../../styles/terminal.css?raw';
@@ -68,6 +71,7 @@ describe('installTerminalCommandDecorations', () => {
 
   beforeEach(() => {
     agentTerminalLeaseState.clearAll();
+    agentTerminalCommandMeta.clearAll();
     host = document.createElement('div');
     document.body.appendChild(host);
     resizeCallbacks = [];
@@ -86,6 +90,7 @@ describe('installTerminalCommandDecorations', () => {
 
   afterEach(() => {
     agentTerminalLeaseState.clearAll();
+    agentTerminalCommandMeta.clearAll();
     host.remove();
     if (originalResizeObserver) {
       globalThis.ResizeObserver = originalResizeObserver;
@@ -294,13 +299,164 @@ describe('installTerminalCommandDecorations', () => {
   it('styles the left-gutter command rail with a clear 3px square-edged bar and high-visibility contrast', () => {
     const railBlock = terminalCss.match(/(?:^|\n)\.terminal-agent-command\s*\{[^}]+\}/)?.[0] ?? '';
     const barBlock = terminalCss.match(/(?:^|\n)\.terminal-agent-command::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const tooltipBlock = terminalCss.match(/(?:^|\n)\.terminal-agent-command-tooltip\s*\{[^}]+\}/)?.[0] ?? '';
 
     expect(railBlock).toContain('left: -12px;');
     expect(railBlock).toContain('width: 3px;');
+    expect(railBlock).toContain('pointer-events: none;');
     expect(barBlock).not.toContain('border-radius');
     const mixPercent = Number(
       barBlock.match(/color-mix\(in srgb,\s*var\(--terminal-agent-glow\)\s+([\d.]+)%/)?.[1] ?? 0,
     );
     expect(mixPercent).toBeGreaterThanOrEqual(80);
+    expect(tooltipBlock).toContain('left: 0;');
+    expect(tooltipBlock).toContain('pointer-events: none;');
+  });
+
+  it('shows a detailed right-side tooltip on left-gutter hover, updates live on metadata changes, and dismisses on pointerdown/leave/alternate screen', async () => {
+    await initI18n('zh-CN');
+    const terminal = new Terminal({ cols: 80, rows: 10, allowProposedApi: true });
+    terminal.open(host);
+    const termEl = terminal.element!;
+    const screen = termEl.querySelector<HTMLElement>('.xterm-screen')!;
+    Object.defineProperty(screen, 'clientHeight', { configurable: true, value: 200 });
+    vi.spyOn(termEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 600, 208));
+
+    const startedAt = new Date(2026, 11, 27, 10, 33, 4).getTime();
+    agentTerminalCommandMeta.setSessionTitle('agent-1', 'Check System Status');
+    agentTerminalCommandMeta.recordToolCall(
+      'agent-1',
+      'op-hover',
+      'run_terminal_command',
+      { command: 'du -sh /apps/*', explanation: '统计应用目录的磁盘占用', cwd: '/root' },
+    );
+
+    const decorations = installTerminalCommandDecorations(terminal, 'sess-hover');
+    try {
+      await write(terminal, '\x1b]133;A\x07[root@host ~]# ');
+      agentTerminalLeaseState.set(createLease('sess-hover', 'op-hover', { acquiredAtUnixMs: startedAt }));
+      await write(terminal, '');
+      await write(terminal, 'du -sh /apps/*');
+      await flushFrames();
+
+      const rail = screen.querySelector<HTMLElement>('.terminal-agent-command');
+      expect(rail).not.toBeNull();
+      vi.spyOn(rail!, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 54, 3, 20));
+
+      // Moving inside the text area (> 14px from left edge) must not open the tooltip.
+      termEl.dispatchEvent(new MouseEvent('mousemove', { clientX: 140, clientY: 60, bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 240));
+      expect(screen.querySelector('.terminal-agent-command-tooltip')).toBeNull();
+
+      // Moving into the 12px left gutter opens the right-side detailed tooltip after delay.
+      termEl.dispatchEvent(new MouseEvent('mousemove', { clientX: 104, clientY: 62, bubbles: true }));
+      expect(rail?.dataset.hovered).toBe('true');
+      await new Promise((resolve) => setTimeout(resolve, 240));
+      await flushFrames();
+
+      const tooltip = screen.querySelector<HTMLElement>('.terminal-agent-command-tooltip');
+      expect(tooltip).not.toBeNull();
+      expect(tooltip?.dataset.open).toBe('true');
+      expect(tooltip?.querySelectorAll('.terminal-agent-command-tooltip-label')).toHaveLength(4);
+      expect(tooltip?.textContent).toContain('统计应用目录的磁盘占用');
+      expect(tooltip?.textContent).toContain('来源');
+      expect(tooltip?.textContent).toContain('Agent · Check System Status');
+      expect(tooltip?.textContent).toContain('时间');
+      expect(tooltip?.textContent).toContain('10:33:04');
+      expect(tooltip?.textContent).toContain('状态');
+      expect(tooltip?.textContent).toContain('正在输入…');
+      expect(tooltip?.textContent).toContain('目录');
+      expect(tooltip?.textContent).toContain('/root');
+
+      // Completing the command and recording tool/result live-updates the open tooltip.
+      agentTerminalLeaseState.update('sess-hover', 'op-hover', (current) => ({ ...current, commandPhase: 'running' }));
+      await write(terminal, '\r\n\x1b]133;C\x0712M /apps/for-you\r\n');
+      agentTerminalLeaseState.clear('sess-hover', 'op-hover');
+      agentTerminalCommandMeta.recordToolResult('op-hover', 'run_terminal_command', {
+        status: 'completed',
+        durationMs: 1240,
+        data: { exitCode: 0, cwd: '/apps' },
+      });
+      await flushFrames();
+
+      expect(tooltip?.textContent).toContain('退出码 0');
+      expect(tooltip?.textContent).toContain('1.2s');
+      expect(tooltip?.textContent).toContain('/apps');
+
+      // Pointerdown (e.g., starting selection or right-clicking gutter) dismisses immediately.
+      termEl.dispatchEvent(new MouseEvent('pointerdown', { clientX: 104, clientY: 62, bubbles: true }));
+      expect(screen.querySelector('.terminal-agent-command-tooltip')).toBeNull();
+      expect(rail?.dataset.hovered).toBeUndefined();
+
+      // Re-hover then switch to alternate screen: tooltip must disappear.
+      termEl.dispatchEvent(new MouseEvent('mousemove', { clientX: 105, clientY: 62, bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 240));
+      await flushFrames();
+      expect(screen.querySelector('.terminal-agent-command-tooltip')).not.toBeNull();
+
+      await write(terminal, '\x1b[?1049h');
+      await flushFrames();
+      expect(screen.querySelector('.terminal-agent-command-tooltip')).toBeNull();
+    } finally {
+      decorations.dispose();
+      terminal.dispose();
+    }
+  });
+
+  it('captures session title, tool explanation, exit code, duration, and cwd from AgentSessionEvent updates', () => {
+    const coordinator = createAgentTerminalLeaseCoordinator();
+    try {
+      coordinator.handleSession({
+        version: 5,
+        sessionId: 'agent-meta-1',
+        seq: 1,
+        timeUnixMs: 1700000000000,
+        type: 'session/renamed',
+        data: { title: 'Inspect Disk Space', previousRevision: 0, clientOperationId: 'rename-1' },
+      });
+      coordinator.handleSession({
+        version: 5,
+        sessionId: 'agent-meta-1',
+        seq: 2,
+        timeUnixMs: 1700000001000,
+        type: 'tool/call',
+        data: {
+          call: {
+            callId: 'call-disk-1',
+            name: 'run_terminal_command',
+            arguments: { command: 'df -h', explanation: '检查各挂载点磁盘使用率\n补充说明', cwd: '/var/log' },
+          },
+        },
+      });
+      coordinator.handleSession({
+        version: 5,
+        sessionId: 'agent-meta-1',
+        seq: 3,
+        timeUnixMs: 1700000002500,
+        type: 'tool/result',
+        data: {
+          callId: 'call-disk-1',
+          name: 'run_terminal_command',
+          status: 'completed',
+          summary: 'Visible terminal command reached completed.',
+          durationMs: 1500,
+          data: { exitCode: 0, cwd: '/var/log' },
+        },
+      });
+
+      const meta = agentTerminalCommandMeta.get('call-disk-1');
+      expect(meta).toMatchObject({
+        operationId: 'call-disk-1',
+        agentSessionId: 'agent-meta-1',
+        sessionTitle: 'Inspect Disk Space',
+        explanation: '检查各挂载点磁盘使用率',
+        status: 'completed',
+        exitCode: 0,
+        durationMs: 1500,
+        cwd: '/var/log',
+      });
+    } finally {
+      coordinator.dispose();
+    }
   });
 });

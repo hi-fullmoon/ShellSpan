@@ -1,5 +1,7 @@
 import type { IDisposable, IMarker, Terminal } from '@xterm/xterm';
 import type { NativeInputDisplayBinding } from '@/lib/terminal/native-input-display';
+import { subscribeLocale, t } from '@/locales';
+import { agentTerminalCommandMeta, type AgentTerminalCommandMeta } from '../agent-terminal-command-meta';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 
 interface CommandRange {
@@ -7,6 +9,8 @@ interface CommandRange {
   start: IMarker;
   end?: { marker: IMarker; exclusive: boolean };
   element?: HTMLDivElement;
+  bounds?: { top: number; height: number };
+  state?: 'typing' | 'settled';
   lastStyle?: string;
 }
 
@@ -36,6 +40,70 @@ interface TerminalRenderInternals {
 
 const MAX_PENDING_COMMANDS = 256;
 const NATIVE_CAPTURE_MARKER = /^ShellSpanCapture=[0-9a-f]{64}$/;
+const GUTTER_HIT_WIDTH_PX = 14;
+const HOVER_SHOW_DELAY_MS = 200;
+
+function formatTimeOfDay(unixMs: number): string {
+  const date = new Date(unixMs);
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  const seconds = String(date.getSeconds()).padStart(2, '0');
+  return `${hours}:${minutes}:${seconds}`;
+}
+
+function formatDuration(durationMs: number): string {
+  if (durationMs < 1000) {
+    return t('terminal.agentCommand.durationMs', { ms: Math.round(durationMs) });
+  }
+  return t('terminal.agentCommand.durationSeconds', { seconds: (durationMs / 1000).toFixed(1) });
+}
+
+function resolveStatusDisplay(
+  range: CommandRange,
+  meta: AgentTerminalCommandMeta | undefined,
+  isCurrentLease: boolean,
+): { label: string; tone: 'ok' | 'error' | 'active' | 'neutral' } {
+  if (range.state === 'typing') {
+    return { label: t('terminal.agentCommand.statusTyping'), tone: 'active' };
+  }
+  if (meta?.status === 'completed') {
+    if (meta.handedOffToUser) {
+      return { label: t('terminal.agentCommand.statusRunning'), tone: 'active' };
+    }
+    if (meta.exitCode !== undefined) {
+      return {
+        label: t('terminal.agentCommand.statusExitCode', { code: meta.exitCode }),
+        tone: meta.exitCode === 0 ? 'ok' : 'error',
+      };
+    }
+    return { label: t('terminal.agentCommand.statusExecuted'), tone: 'ok' };
+  }
+  if (meta?.status === 'failed') {
+    if (meta.exitCode !== undefined) {
+      return {
+        label: t('terminal.agentCommand.statusExitCode', { code: meta.exitCode }),
+        tone: 'error',
+      };
+    }
+    return { label: t('terminal.agentCommand.statusFailed'), tone: 'error' };
+  }
+  if (meta?.status === 'timedOut') {
+    return { label: t('terminal.agentCommand.statusTimedOut'), tone: 'error' };
+  }
+  if (meta?.status === 'cancelled') {
+    return { label: t('terminal.agentCommand.statusCancelled'), tone: 'neutral' };
+  }
+  if (meta?.status === 'rejected') {
+    return { label: t('terminal.agentCommand.statusRejected'), tone: 'error' };
+  }
+  if (meta?.status === 'uncertain') {
+    return { label: t('terminal.agentCommand.statusUncertain'), tone: 'neutral' };
+  }
+  if (isCurrentLease) {
+    return { label: t('terminal.agentCommand.statusRunning'), tone: 'active' };
+  }
+  return { label: t('terminal.agentCommand.statusExecuted'), tone: 'neutral' };
+}
 
 /** Presentation only. OSC markers never acknowledge execution or release input. */
 export function installTerminalCommandDecorations(
@@ -55,13 +123,235 @@ export function installTerminalCommandDecorations(
   let frame: number | undefined;
   let cachedScreen: HTMLElement | null = null;
   let cachedRows: HTMLElement | null = null;
+  let cachedTerminalElement: HTMLElement | null = null;
   let layoutVersion = 0;
   let rangesVersion = 0;
   let lastRenderSignature = '';
+  let hoveredRange: CommandRange | undefined;
+  let tooltipElement: HTMLDivElement | undefined;
+  let hoverShowTimer: ReturnType<typeof setTimeout> | undefined;
+  let tooltipOpenFrame: number | undefined;
+  let lastPointerX = Number.NaN;
+  let lastPointerY = Number.NaN;
   const markRangesDirty = () => {
     rangesVersion += 1;
   };
+  const cancelHoverTimers = () => {
+    if (hoverShowTimer !== undefined) {
+      clearTimeout(hoverShowTimer);
+      hoverShowTimer = undefined;
+    }
+    if (tooltipOpenFrame !== undefined) {
+      cancelAnimationFrame(tooltipOpenFrame);
+      tooltipOpenFrame = undefined;
+    }
+  };
+  const positionTooltip = (range: CommandRange) => {
+    if (!tooltipElement || !cachedScreen || !range.bounds) return;
+    const screenHeight = cachedScreen.clientHeight || cachedScreen.getBoundingClientRect().height;
+    const tipHeight = tooltipElement.offsetHeight || 52;
+    const railCenterY = range.bounds.top + range.bounds.height / 2;
+    const minTop = 4;
+    const maxTop = Math.max(minTop, screenHeight - tipHeight - 4);
+    const top = Math.min(maxTop, Math.max(minTop, railCenterY - tipHeight / 2));
+    tooltipElement.style.top = `${Math.round(top)}px`;
+  };
+  const populateTooltip = (range: CommandRange) => {
+    if (!tooltipElement) return;
+    const meta = agentTerminalCommandMeta.get(range.operationId);
+    const currentLease = agentTerminalLeaseState.get(sessionId);
+    const isCurrentLease = currentLease?.operationId === range.operationId;
+    const body = document.createElement('div');
+    body.className = 'terminal-agent-command-tooltip-body';
+
+    if (meta?.explanation) {
+      const summary = document.createElement('div');
+      summary.className = 'terminal-agent-command-tooltip-summary';
+      summary.textContent = meta.explanation;
+      body.appendChild(summary);
+    }
+
+    const rows = document.createElement('div');
+    rows.className = 'terminal-agent-command-tooltip-rows';
+    const appendRow = (labelText: string, valueNode: HTMLElement) => {
+      const label = document.createElement('span');
+      label.className = 'terminal-agent-command-tooltip-label';
+      label.textContent = labelText;
+      const value = document.createElement('span');
+      value.className = 'terminal-agent-command-tooltip-value';
+      value.appendChild(valueNode);
+      rows.appendChild(label);
+      rows.appendChild(value);
+    };
+
+    const source = document.createElement('span');
+    source.className = 'terminal-agent-command-tooltip-source';
+    const dot = document.createElement('span');
+    dot.className = 'terminal-agent-command-tooltip-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    source.appendChild(dot);
+    const sourceLabel = document.createElement('span');
+    sourceLabel.textContent = meta?.sessionTitle
+      ? t('terminal.agentCommand.sourceWithSession', { session: meta.sessionTitle })
+      : t('terminal.agentCommand.source');
+    source.appendChild(sourceLabel);
+    appendRow(t('terminal.agentCommand.fieldSource'), source);
+
+    const status = resolveStatusDisplay(range, meta, isCurrentLease);
+    const outcome = document.createElement('span');
+    outcome.className = 'terminal-agent-command-tooltip-outcome';
+    const statusEl = document.createElement('span');
+    statusEl.className = 'terminal-agent-command-tooltip-status';
+    statusEl.dataset.tone = status.tone;
+    statusEl.textContent = status.label;
+    outcome.appendChild(statusEl);
+
+    if (meta?.durationMs !== undefined && range.state !== 'typing') {
+      const sep = document.createElement('span');
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '·';
+      outcome.appendChild(sep);
+      const durationEl = document.createElement('span');
+      durationEl.className = 'terminal-agent-command-tooltip-time';
+      durationEl.textContent = formatDuration(meta.durationMs);
+      outcome.appendChild(durationEl);
+    }
+    appendRow(t('terminal.agentCommand.fieldStatus'), outcome);
+
+    if (meta?.startedAtUnixMs !== undefined) {
+      const timeEl = document.createElement('span');
+      timeEl.className = 'terminal-agent-command-tooltip-time';
+      timeEl.textContent = formatTimeOfDay(meta.startedAtUnixMs);
+      appendRow(t('terminal.agentCommand.fieldTime'), timeEl);
+    }
+
+    if (meta?.cwd) {
+      const cwdEl = document.createElement('span');
+      cwdEl.className = 'terminal-agent-command-tooltip-cwd';
+      cwdEl.textContent = meta.cwd;
+      appendRow(t('terminal.agentCommand.fieldDirectory'), cwdEl);
+    }
+
+    body.appendChild(rows);
+    tooltipElement.replaceChildren(body);
+  };
+  const showTooltipFor = (range: CommandRange) => {
+    if (disposed || terminal.buffer.active.type !== 'normal' || !cachedScreen || !range.element?.isConnected || !range.bounds) {
+      return;
+    }
+    const alreadyOpen = Boolean(tooltipElement && tooltipElement.isConnected && tooltipElement.dataset.open === 'true');
+    if (!tooltipElement || !tooltipElement.isConnected) {
+      tooltipElement = document.createElement('div');
+      tooltipElement.className = 'terminal-agent-command-tooltip';
+      tooltipElement.setAttribute('role', 'tooltip');
+      tooltipElement.setAttribute('aria-hidden', 'true');
+      tooltipElement.dataset.open = alreadyOpen ? 'true' : 'false';
+      cachedScreen.appendChild(tooltipElement);
+    }
+    tooltipElement.dataset.operationId = range.operationId;
+    populateTooltip(range);
+    positionTooltip(range);
+    if (!alreadyOpen) {
+      tooltipOpenFrame = requestAnimationFrame(() => {
+        tooltipOpenFrame = undefined;
+        if (tooltipElement && hoveredRange === range) {
+          tooltipElement.dataset.open = 'true';
+          positionTooltip(range);
+        }
+      });
+    }
+  };
+  const clearHover = () => {
+    cancelHoverTimers();
+    if (hoveredRange?.element) {
+      delete hoveredRange.element.dataset.hovered;
+    }
+    hoveredRange = undefined;
+    tooltipElement?.remove();
+    tooltipElement = undefined;
+  };
+  const setHoveredRange = (nextRange: CommandRange | undefined) => {
+    if (nextRange === hoveredRange) return;
+    cancelHoverTimers();
+    if (hoveredRange?.element) {
+      delete hoveredRange.element.dataset.hovered;
+    }
+    hoveredRange = nextRange;
+    if (!nextRange || !nextRange.element?.isConnected || !nextRange.bounds) {
+      tooltipElement?.remove();
+      tooltipElement = undefined;
+      return;
+    }
+    nextRange.element.dataset.hovered = 'true';
+    if (tooltipElement?.isConnected) {
+      showTooltipFor(nextRange);
+    } else {
+      hoverShowTimer = setTimeout(() => {
+        hoverShowTimer = undefined;
+        if (hoveredRange === nextRange) showTooltipFor(nextRange);
+      }, HOVER_SHOW_DELAY_MS);
+    }
+  };
+  const handlePointerMove = (event: MouseEvent) => {
+    if (event.clientX === lastPointerX && event.clientY === lastPointerY) return;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    if (disposed || ranges.size === 0 || terminal.buffer.active.type !== 'normal' || event.buttons !== 0) {
+      if (hoveredRange) clearHover();
+      return;
+    }
+    const hostEl = cachedTerminalElement;
+    if (!hostEl) return;
+    const hostRect = hostEl.getBoundingClientRect();
+    const localX = event.clientX - hostRect.left;
+    if (localX < 0 || localX > GUTTER_HIT_WIDTH_PX) {
+      if (hoveredRange) clearHover();
+      return;
+    }
+    let hit: CommandRange | undefined;
+    for (const range of ranges) {
+      if (!range.element?.isConnected || !range.bounds) continue;
+      const rect = range.element.getBoundingClientRect();
+      if (rect.height > 0 && event.clientY >= rect.top - 1 && event.clientY <= rect.bottom + 1) {
+        hit = range;
+        break;
+      }
+    }
+    setHoveredRange(hit);
+  };
+  const handlePointerLeave = () => {
+    lastPointerX = Number.NaN;
+    lastPointerY = Number.NaN;
+    if (hoveredRange) clearHover();
+  };
+  const handlePointerDown = () => {
+    if (hoveredRange) clearHover();
+  };
+  const detachTerminalPointerListeners = () => {
+    if (!cachedTerminalElement) return;
+    cachedTerminalElement.removeEventListener('mousemove', handlePointerMove);
+    cachedTerminalElement.removeEventListener('mouseleave', handlePointerLeave);
+    cachedTerminalElement.removeEventListener('pointerdown', handlePointerDown);
+    cachedTerminalElement = null;
+  };
+  const ensureTerminalPointerListeners = () => {
+    const nextEl = terminal.element ?? null;
+    if (nextEl === cachedTerminalElement) return;
+    detachTerminalPointerListeners();
+    if (!nextEl) return;
+    cachedTerminalElement = nextEl;
+    nextEl.addEventListener('mousemove', handlePointerMove, { passive: true });
+    nextEl.addEventListener('mouseleave', handlePointerLeave);
+    nextEl.addEventListener('pointerdown', handlePointerDown, { passive: true });
+  };
+  const refreshOpenTooltip = () => {
+    if (hoveredRange && tooltipElement?.isConnected) {
+      populateTooltip(hoveredRange);
+      positionTooltip(hoveredRange);
+    }
+  };
   const invalidateLayout = () => {
+    if (hoveredRange) clearHover();
     layoutVersion += 1;
     schedule();
   };
@@ -146,9 +436,12 @@ export function installTerminalCommandDecorations(
   };
 
   const remove = (range: CommandRange) => {
+    if (hoveredRange === range) clearHover();
     if (ranges.delete(range)) markRangesDirty();
     range.element?.remove();
     range.element = undefined;
+    range.bounds = undefined;
+    range.state = undefined;
     range.lastStyle = undefined;
     range.start.dispose();
     range.end?.marker.dispose();
@@ -187,7 +480,9 @@ export function installTerminalCommandDecorations(
   const render = () => {
     frame = undefined;
     if (ranges.size === 0) return;
+    ensureTerminalPointerListeners();
     const buffer = terminal.buffer.active;
+    if (buffer.type !== 'normal' && hoveredRange) clearHover();
     if (!cachedScreen || !cachedScreen.isConnected) {
       cachedScreen = terminal.element?.querySelector<HTMLElement>('.xterm-screen') ?? null;
       cachedRows = cachedScreen?.querySelector<HTMLElement>('.xterm-rows') ?? null;
@@ -258,11 +553,16 @@ export function installTerminalCommandDecorations(
       remove(range);
     }
     for (const range of hiddenRanges) {
+      if (hoveredRange === range) clearHover();
       range.element?.remove();
       range.element = undefined;
+      range.bounds = undefined;
+      range.state = undefined;
       range.lastStyle = undefined;
     }
     for (const { range, bounds, state } of visibleUpdates) {
+      range.bounds = bounds;
+      range.state = state;
       if (!range.element) {
         range.element = document.createElement('div');
         range.element.className = 'terminal-agent-command';
@@ -275,6 +575,7 @@ export function installTerminalCommandDecorations(
         range.element.dataset.state = state;
         range.element.style.top = `${bounds.top}px`;
         range.element.style.height = `${bounds.height}px`;
+        if (hoveredRange === range) refreshOpenTooltip();
       }
     }
   };
@@ -287,6 +588,9 @@ export function installTerminalCommandDecorations(
     const next = lease?.terminalOwned && typeof lease.commandExecution === 'boolean'
       && (!nativeDisplay || lease.commandExecution) ? lease.operationId : undefined;
     const visible = lease?.commandExecution === true;
+    if (next && visible && lease) {
+      agentTerminalCommandMeta.recordLeaseStart(next, lease.agentSessionId, lease.acquiredAtUnixMs);
+    }
     const observedSubmitted = isObservedSubmitted(lease, next);
     let submittedChanged = false;
     if (next && (lease?.commandPhase === 'running' || observedSubmitted)) {
@@ -306,6 +610,7 @@ export function installTerminalCommandDecorations(
     lastScopeKey = currentScopeKey;
     if (submittedChanged || scopeChanged) {
       schedule();
+      refreshOpenTooltip();
     }
     if (next === operationId) return;
     const released = operationId;
@@ -399,20 +704,37 @@ export function installTerminalCommandDecorations(
       schedule();
       return false;
     });
+  const handleScroll = () => {
+    if (hoveredRange) clearHover();
+    schedule();
+  };
+  const handleBufferChange = () => {
+    if (terminal.buffer.active.type !== 'normal' && hoveredRange) clearHover();
+    schedule();
+  };
   const subscriptions = [
     boundaryHandler,
     terminal.onRender(schedule),
-    terminal.onScroll(schedule),
+    terminal.onScroll(handleScroll),
     terminal.onResize(invalidateLayout),
     terminal.onWriteParsed(schedule),
-    terminal.buffer.onBufferChange(schedule),
+    terminal.buffer.onBufferChange(handleBufferChange),
   ];
+  ensureTerminalPointerListeners();
+  window.addEventListener('blur', handlePointerLeave);
   const unsubscribe = agentTerminalLeaseState.subscribe(syncLease);
+  const unsubscribeMeta = agentTerminalCommandMeta.subscribe(refreshOpenTooltip);
+  const unsubscribeLocale = subscribeLocale(refreshOpenTooltip);
   syncLease();
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    clearHover();
+    detachTerminalPointerListeners();
+    window.removeEventListener('blur', handlePointerLeave);
     unsubscribe();
+    unsubscribeMeta();
+    unsubscribeLocale();
     resizeObserver?.disconnect();
     if (frame !== undefined) cancelAnimationFrame(frame);
     subscriptions.forEach(subscription => subscription.dispose());

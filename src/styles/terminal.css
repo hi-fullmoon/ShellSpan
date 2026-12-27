@@ -312,6 +312,12 @@
     opacity: 0;
   }
 
+  .terminal-agent-command,
+  .terminal-agent-command::before,
+  .terminal-agent-command-tooltip {
+    transition: none;
+  }
+
   .terminal-agent-command[data-state='typing']::before {
     animation: none;
     opacity: 1;
@@ -324,6 +330,7 @@
   width: 3px;
   z-index: 7;
   pointer-events: none;
+  transition: width 120ms ease;
 }
 
 .terminal-agent-command::before {
@@ -331,10 +338,131 @@
   position: absolute;
   inset: 1px 0;
   background: color-mix(in srgb, var(--terminal-agent-glow) 85%, transparent);
-  transition: background-color 160ms ease;
+  transition: background-color 140ms ease, opacity 140ms ease;
 }
 
 .terminal-agent-command[data-state='typing']::before {
   background: var(--terminal-agent-glow);
   animation: terminal-agent-glow-breathe 2s ease-in-out infinite;
+}
+
+.terminal-agent-command[data-hovered='true'] {
+  width: 4px;
+}
+
+.terminal-agent-command[data-hovered='true']::before {
+  background: var(--terminal-agent-glow);
+  animation: none;
+  opacity: 1;
+}
+
+.terminal-agent-command-tooltip {
+  position: absolute;
+  left: 0;
+  z-index: 25;
+  pointer-events: none;
+  max-width: min(320px, calc(100% - 16px));
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-text);
+  box-shadow: var(--shadow-toast);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.terminal-agent-command-tooltip[data-open='true'] {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.terminal-agent-command-tooltip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.terminal-agent-command-tooltip-summary {
+  font-weight: 500;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+
+.terminal-agent-command-tooltip-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 3px;
+  align-items: baseline;
+}
+
+.terminal-agent-command-tooltip-label {
+  color: var(--app-text-soft);
+  white-space: nowrap;
+}
+
+.terminal-agent-command-tooltip-value {
+  min-width: 0;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+
+.terminal-agent-command-tooltip-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--app-text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.terminal-agent-command-tooltip-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--terminal-agent-glow);
+}
+
+.terminal-agent-command-tooltip-outcome {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.terminal-agent-command-tooltip-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--app-text-soft);
+}
+
+.terminal-agent-command-tooltip-status {
+  font-weight: 500;
+}
+
+.terminal-agent-command-tooltip-status[data-tone='ok'] {
+  color: var(--app-success);
+}
+
+.terminal-agent-command-tooltip-status[data-tone='error'] {
+  color: var(--app-error);
+}
+
+.terminal-agent-command-tooltip-status[data-tone='active'] {
+  color: var(--terminal-agent-glow);
+}
+
+.terminal-agent-command-tooltip-status[data-tone='neutral'] {
+  color: var(--app-text-soft);
+}
+
+.terminal-agent-command-tooltip-cwd {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  color: var(--app-text-soft);
+  overflow-wrap: anywhere;
 }

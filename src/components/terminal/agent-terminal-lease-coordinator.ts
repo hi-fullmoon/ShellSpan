@@ -13,6 +13,7 @@ import { createLogger } from '@/lib/logger';
 import { findManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { terminalRegistry, type TerminalController } from './registry/terminal-registry';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from './agent-terminal-lease-state';
+import { agentTerminalCommandMeta } from './agent-terminal-command-meta';
 import {
   isAgentWorkspaceProjectSessionId,
   isAgentWorkspaceTerminalSessionId,
@@ -777,6 +778,17 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
           }
         });
       }
+      if (lease.commandExecution === true) {
+        const terminalSession = useTerminalStore.getState().sessions.find(
+          (session) => session.sessionId === lease.sessionId,
+        );
+        agentTerminalCommandMeta.recordLeaseStart(
+          lease.operationId,
+          lease.agentSessionId,
+          acquiredLease.acquiredAtUnixMs,
+          terminalSession?.currentDirectory,
+        );
+      }
       agentTerminalLeaseState.set({
         ...acquiredLease,
         rootAgentSessionId,
@@ -905,6 +917,32 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
 
     handleSession(event) {
       if (disposed) return;
+      if (event.type === 'session/renamed') {
+        agentTerminalCommandMeta.setSessionTitle(event.sessionId, event.data.title);
+        return;
+      }
+      if (event.type === 'tool/call') {
+        agentTerminalCommandMeta.recordToolCall(
+          event.sessionId,
+          event.data.call.callId,
+          event.data.call.nativeName ?? event.data.call.name,
+          event.data.call.arguments,
+          event.data.call.title,
+        );
+        return;
+      }
+      if (event.type === 'tool/result') {
+        agentTerminalCommandMeta.recordToolResult(
+          event.data.callId,
+          event.data.name,
+          {
+            status: event.data.status,
+            durationMs: event.data.durationMs,
+            data: event.data.data,
+          },
+        );
+        return;
+      }
       const manualResponse = (event.type === 'question/answered' || event.type === 'question/action_answered')
         && event.data.submission.action !== undefined;
       const manualStatus = event.type === 'agent/status'
@@ -930,6 +968,9 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         const turnId = event.turnId;
         const binding = invokeGetAgentRuntimeSession({ sessionId: event.sessionId }).then(async (snapshot) => {
           if (disposed || currentTurns.get(event.sessionId) !== turnId) return;
+          if (snapshot.header.title) {
+            agentTerminalCommandMeta.setSessionTitle(event.sessionId, snapshot.header.title);
+          }
           if (snapshot.header.executionSurface !== 'boundTerminal') return;
           let workspace = rootWorkspace(event.sessionId);
           let rootAgentSessionId = event.sessionId;
