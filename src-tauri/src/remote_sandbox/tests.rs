@@ -25,6 +25,8 @@ fn profile(port: u16) -> ProfileRow {
         organization_json: None,
         created_at: 1,
         updated_at: 1,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     }
 }
 
@@ -282,6 +284,8 @@ fn linux_ssh_bubblewrap_acceptance() {
         passphrase: None,
         identity_files: None,
         jump_host: None,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     let (_trust, known_hosts) =
         crate::connection::trusted_known_hosts_fixture(&profile.host, profile.port);

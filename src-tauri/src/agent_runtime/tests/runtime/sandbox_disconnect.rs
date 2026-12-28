@@ -42,6 +42,8 @@ async fn linux_bubblewrap_disconnect_reaches_session_recovery() {
         organization_json: None,
         created_at: 1,
         updated_at: 1,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     database.insert_profile(&profile).unwrap();
     database.set_agent_sandbox_enabled(true).unwrap();
@@ -82,6 +84,8 @@ async fn linux_bubblewrap_disconnect_reaches_session_recovery() {
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         },
         &direct_known_hosts,
     )

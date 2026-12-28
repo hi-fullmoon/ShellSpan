@@ -45,6 +45,13 @@ const logger = createLogger('connect');
 
 const inFlightTerminalConnects = new Set<string>();
 
+function createPersistentSessionName(): string {
+  const bytes = new Uint8Array(8);
+  globalThis.crypto?.getRandomValues?.(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `ss-${hex === '0000000000000000' ? Math.random().toString(16).slice(2, 18).padEnd(16, '0') : hex}`;
+}
+
 export function useConnectSession(): {
   connect: (
     profile: ConnectionProfile,
@@ -125,18 +132,23 @@ export function useConnectSession(): {
 
       while (true) {
         if (attempt?.signal.aborted) return;
-        const profileWithSavedSecrets = await useProfileStore
-          .getState()
-          .ensurePassword(currentProfile);
+        const usesSystemOpenSsh = currentProfile.transportMode === 'systemOpenSsh';
+        const profileWithSavedSecrets = usesSystemOpenSsh
+          ? currentProfile
+          : await useProfileStore.getState().ensurePassword(currentProfile);
         initialProfileWithSavedSecrets ??= profileWithSavedSecrets;
-        const profileWithPassword = await promptForMissingPassword(profileWithSavedSecrets);
+        const profileWithPassword = usesSystemOpenSsh
+          ? profileWithSavedSecrets
+          : await promptForMissingPassword(profileWithSavedSecrets);
         if (!profileWithPassword) {
           cancelled = true;
           logger.info('Connection cancelled by user (password dialog dismissed)');
           return;
         }
 
-        const ensuredProfile = await ensureKeychainKeyForProfile(profileWithPassword);
+        const ensuredProfile = usesSystemOpenSsh
+          ? profileWithPassword
+          : await ensureKeychainKeyForProfile(profileWithPassword);
         if (!ensuredProfile) {
           cancelled = true;
           logger.info('Connection cancelled by user (key prompt dismissed)');
@@ -145,12 +157,16 @@ export function useConnectSession(): {
 
         const preparedProfile = ensuredProfile;
         if (attempt?.signal.aborted) return;
+        const persistentSessionName = preparedProfile.persistentSession
+          ? createPersistentSessionName()
+          : undefined;
         connectionAttemptId = beginConnectionAttempt({
           title: profile.name || profile.host,
           host: profile.host,
           port: profile.port,
           username: profile.username,
           profileId: profile.id,
+          persistentSessionName,
           insertAfterId: options?.insertAfterId,
           pinned: options?.pinned,
           color: options?.color,
@@ -162,7 +178,14 @@ export function useConnectSession(): {
         try {
           const summary = await attempt.connect(
             {
-              ...buildSessionCreateRequest(preparedProfile, 120, 30),
+              ...buildSessionCreateRequest(
+                preparedProfile,
+                120,
+                30,
+                undefined,
+                options?.initialDirectory,
+                persistentSessionName,
+              ),
               initialDirectory: options?.initialDirectory,
             },
           );

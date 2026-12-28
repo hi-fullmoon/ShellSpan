@@ -633,6 +633,12 @@ fn setup(
     known_hosts: &Path,
     control: &Control,
 ) -> Result<SandboxSession, String> {
+    if connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return Err(
+            "SANDBOX_SYSTEM_OPENSSH_UNSUPPORTED: remote Bubblewrap sandbox requires the Built-in SSH engine"
+                .to_string(),
+        );
+    }
     control.check()?;
     let cancelled = control.clone();
     let guard = crate::connection::terminal_deadline::TerminalConnectionGuard::new(

@@ -1543,6 +1543,8 @@
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         }
     }
 
@@ -1771,6 +1773,8 @@
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let (_known_hosts_temp, known_hosts) =
             crate::connection::trusted_known_hosts_fixture(&host, port);
@@ -1913,6 +1917,8 @@
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let alias = RemoteConnectionRequest {
             host: "localhost".into(),
@@ -2218,6 +2224,8 @@
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let (_known_hosts_temp, known_hosts) =
             crate::connection::trusted_known_hosts_fixture(&host, port);
@@ -2472,6 +2480,8 @@
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let other_host_connection = RemoteConnectionRequest {
             jump_host: Some(JumpHostConfig {

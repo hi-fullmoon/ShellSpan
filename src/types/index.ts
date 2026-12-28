@@ -53,6 +53,7 @@ export type SettingsStaticTarget =
   | 'terminal-alt-click-moves-cursor'
   | 'terminal-webgl-renderer'
   | 'terminal-osc52'
+  | 'terminal-predictive-echo'
   | 'terminal-trim-trailing-whitespace'
   | 'terminal-url-detection'
   | 'terminal-bell-style'
@@ -277,6 +278,7 @@ export interface PortForwardRuntime {
   stoppedAt?: number;
   bytesSent: number;
   bytesReceived: number;
+  transportMode?: SshTransportMode;
   lastError?: string;
   errorCategory?: PortForwardErrorCategory;
 }
@@ -285,6 +287,15 @@ export interface ProfileSyncSource {
   kind: 'sshConfig';
   alias: string;
   identityFiles?: string[];
+}
+
+export type SshTransportMode = 'builtin' | 'systemOpenSsh';
+
+export interface SystemOpenSshStatus {
+  available: boolean;
+  binaryPath?: string;
+  version?: string;
+  supportsControlMaster: boolean;
 }
 
 export interface OpenSshConfigJumpHost {
@@ -302,6 +313,8 @@ export interface OpenSshConfigHost {
   identityFiles?: string[];
   jumpHost?: OpenSshConfigJumpHost;
   warnings?: string[];
+  recommendedTransport?: SshTransportMode;
+  compatibilityReasons?: string[];
 }
 
 export interface OpenSshConfigSnapshot {
@@ -322,6 +335,9 @@ export interface ConnectionProfile {
   privateKeyData?: string;
   passphrase?: string;
   jumpHost?: JumpHostConfig;
+  transportMode?: SshTransportMode;
+  opensshAlias?: string;
+  persistentSession?: boolean;
   group?: string;
   tags?: string[];
   favorite?: boolean;
@@ -422,6 +438,10 @@ export interface SessionCreateRequest {
   terminalCols: number;
   terminalRows: number;
   jumpHost?: JumpHostConfig;
+  transportMode?: SshTransportMode;
+  opensshAlias?: string;
+  persistentSession?: boolean;
+  persistentSessionName?: string;
   /** Ephemeral predecessor transport used for broker generation rollover. */
   replacesSessionId?: string;
 }
@@ -684,6 +704,8 @@ export interface RemoteConnectionRequest {
   passphrase?: string;
   identityFiles?: string[];
   jumpHost?: JumpHostConfig;
+  transportMode?: SshTransportMode;
+  opensshAlias?: string;
 }
 
 export interface PortForwardStartRequest {
@@ -1224,6 +1246,8 @@ export interface ProfileRow {
   authMethod: AuthMethod;
   keychainKeyId?: string;
   jumpHostConfig?: string; // JSON serialized JumpHostConfig
+  transportMode?: SshTransportMode;
+  opensshAlias?: string;
   organizationJson?: string; // JSON serialized non-secret organization metadata
   createdAt: number;
   updatedAt: number;

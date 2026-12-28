@@ -398,3 +398,69 @@ describe('ShellSpan connection export', () => {
     }
   });
 });
+
+describe('System OpenSSH transport recommendations', () => {
+  it('recommends systemOpenSsh and binds alias when ProxyCommand or FIDO2 keys are detected', () => {
+    const candidates = parseOpenSshConfig(`
+      Host aws-ssm
+        HostName i-0abcdef1234567890
+        User ec2-user
+        ProxyCommand aws ssm start-session --target %h
+
+      Host yubikey-prod
+        HostName prod.example.test
+        User ops
+        IdentityFile ~/.ssh/id_ed25519_sk
+        GSSAPIAuthentication yes
+    `);
+
+    expect(candidates).toEqual([
+      expect.objectContaining({
+        name: 'aws-ssm',
+        transportMode: 'systemOpenSsh',
+        opensshAlias: 'aws-ssm',
+        authMethod: 'auto',
+        identityFile: undefined,
+        compatibilityReasons: ['proxy-command'],
+      }),
+      expect.objectContaining({
+        name: 'yubikey-prod',
+        transportMode: 'systemOpenSsh',
+        opensshAlias: 'yubikey-prod',
+        authMethod: 'auto',
+        identityFile: undefined,
+        compatibilityReasons: expect.arrayContaining(['gssapi-auth', 'hardware-security-key']),
+      }),
+    ]);
+  });
+
+  it('syncs hosts recommended for systemOpenSsh with bound opensshAlias', async () => {
+    const addProfile = vi.fn(async () => ({ id: 'synced-openssh-1' }));
+    const result = await syncOpenSshConfigProfiles(
+      [
+        {
+          alias: 'corp-tunnel',
+          host: 'internal.corp.test',
+          port: 22,
+          username: 'alice',
+          recommendedTransport: 'systemOpenSsh',
+          compatibilityReasons: ['proxy-command'],
+        },
+      ],
+      {
+        existingProfiles: [],
+        addProfile,
+        updateProfile: vi.fn(async () => {}),
+        removeProfile: vi.fn(async () => {}),
+      },
+    );
+
+    expect(result.addedIds).toEqual(['synced-openssh-1']);
+    expect(addProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'corp-tunnel',
+      transportMode: 'systemOpenSsh',
+      opensshAlias: 'corp-tunnel',
+      authMethod: 'auto',
+    }));
+  });
+});

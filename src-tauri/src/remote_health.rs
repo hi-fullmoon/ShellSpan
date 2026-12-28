@@ -481,6 +481,67 @@ fn collect_blocking(
     if cancelled(&cancel_flag) {
         return CollectionOutcome::Cancelled;
     }
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        let timeout = Duration::from_millis(request.timeout_ms);
+        let run_cmd = |command: &'static str| -> Result<String, String> {
+            let output = crate::system_ssh::exec::exec_system_openssh_command(
+                &request.connection,
+                crate::system_ssh::ControlMasterManager::global(),
+                command,
+                timeout,
+                MAX_REMOTE_OUTPUT_BYTES,
+                MAX_REMOTE_ERROR_BYTES,
+                Some(&cancel_flag),
+            )?;
+            if output.exit_code != 0 {
+                let detail = output.stderr.trim();
+                return Err(if detail.is_empty() {
+                    format!(
+                        "remote read-only command exited with status {}",
+                        output.exit_code
+                    )
+                } else {
+                    format!(
+                        "remote read-only command exited with status {}: {detail}",
+                        output.exit_code
+                    )
+                });
+            }
+            Ok(output.stdout)
+        };
+        let platform = match run_cmd(PLATFORM_PROBE_COMMAND) {
+            Ok(platform) => platform.trim().to_string(),
+            Err(error) => {
+                return if cancelled(&cancel_flag) {
+                    CollectionOutcome::Cancelled
+                } else {
+                    CollectionOutcome::Unsupported(format!(
+                        "remote platform probe is unavailable: {error}"
+                    ))
+                };
+            }
+        };
+        if cancelled(&cancel_flag) {
+            return CollectionOutcome::Cancelled;
+        }
+        let Some(command) = snapshot_command(&platform) else {
+            return CollectionOutcome::Unsupported(format!(
+                "remote health snapshots do not support platform {platform}"
+            ));
+        };
+        let parsed = match run_cmd(command) {
+            Ok(output) if platform == "Linux" => parse_linux_snapshot(&output),
+            Ok(output) => parse_macos_snapshot(&output),
+            Err(error) => Err(error),
+        };
+        if cancelled(&cancel_flag) {
+            return CollectionOutcome::Cancelled;
+        }
+        return match parsed {
+            Ok(snapshot) => CollectionOutcome::Success(Box::new(snapshot)),
+            Err(error) => CollectionOutcome::Failed(error),
+        };
+    }
     let session = match open_health_session(&request.connection, Path::new(&known_hosts_path)) {
         Ok(session) => session,
         Err(error) => return CollectionOutcome::Failed(error),
@@ -651,9 +712,15 @@ pub(crate) async fn collect_remote_health_snapshot(
         ));
     }
 
-    if let Err(error) =
+    let is_system_openssh =
+        request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh;
+    let validation = if is_system_openssh {
+        crate::system_ssh::args::SystemSshTarget::from_remote_request(&request.connection)
+            .map(|_| ())
+    } else {
         crate::validate_connection_fields(&request.connection.host, &request.connection.username)
-    {
+    };
+    if let Err(error) = validation {
         return Ok(result(
             &request,
             RemoteHealthResultStatus::Failed,
@@ -661,15 +728,17 @@ pub(crate) async fn collect_remote_health_snapshot(
             Some(error),
         ));
     }
-    if let Err(error) =
-        crate::commands::resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-    {
-        return Ok(result(
-            &request,
-            RemoteHealthResultStatus::Failed,
-            None,
-            Some(error),
-        ));
+    if !is_system_openssh {
+        if let Err(error) =
+            crate::commands::resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+        {
+            return Ok(result(
+                &request,
+                RemoteHealthResultStatus::Failed,
+                None,
+                Some(error),
+            ));
+        }
     }
     let known_hosts_path = match crate::known_hosts::known_hosts_path(&app) {
         Ok(path) => path.to_string_lossy().to_string(),
@@ -732,6 +801,8 @@ mod tests {
                 passphrase: None,
                 identity_files: None,
                 jump_host: None,
+                transport_mode: crate::models::SshTransportMode::Builtin,
+                openssh_alias: None,
             },
         }
     }
@@ -931,6 +1002,8 @@ TB_DISK=1000000 250000 750000 25% /\n";
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let (_known_hosts_temp, known_hosts_path) =
             crate::connection::trusted_known_hosts_fixture(&connection.host, connection.port);

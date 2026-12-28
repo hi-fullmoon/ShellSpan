@@ -1124,9 +1124,23 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
             );
         }
     }
+    let persistent_command = if request.persistent_session {
+        let name = request.persistent_session_name.clone().unwrap_or_else(|| {
+            crate::persistent_session::fallback_persistent_session_name(session_id)
+        });
+        Some(
+            crate::persistent_session::build_persistent_tmux_command(
+                &name,
+                request.initial_directory.as_deref(),
+            )
+            .map_err(|message| ConnectionError::Other { message })?,
+        )
+    } else {
+        None
+    };
     let native_selected = native_integration.is_some() || native_failure.is_some();
     let (mut remote_integration, remote_integration_error) =
-        if bootstrap_remote_integration && !native_selected {
+        if bootstrap_remote_integration && !native_selected && persistent_command.is_none() {
             match RemoteSshShellIntegration::prepare(&session, &request.username) {
                 Ok(integration) => (Some(integration), None),
                 Err(error) => (None, Some(error)),
@@ -1192,8 +1206,20 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
                             .map_err(|message| ConnectionError::Other { message })?;
                     let mut startup = None;
                     let mut initial_output = Vec::new();
-                    let native_attempted = native_integration.is_some();
-                    if native_attempted {
+                    let native_attempted =
+                        native_integration.is_some() && persistent_command.is_none();
+                    if let Some(ref tmux_cmd) = persistent_command {
+                        if let Some(native) = native_integration.take() {
+                            native.close(&session);
+                        }
+                        channel
+                            .exec(tmux_cmd)
+                            .map_err(|error| ConnectionError::Other {
+                                message: format!(
+                                    "failed to start persistent tmux session: {error}"
+                                ),
+                            })?;
+                    } else if native_attempted {
                         startup = start_ssh_native_or_fallback(
                             &session,
                             channel,
@@ -1238,8 +1264,14 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
                             confirm_plain_ssh_startup(&session, channel, &mut initial_output)
                                 .map_err(|message| ConnectionError::Other { message })?;
                         }
-                        queue_initial_ssh_directory(&session, channel, initial_input.as_deref())
+                        if persistent_command.is_none() {
+                            queue_initial_ssh_directory(
+                                &session,
+                                channel,
+                                initial_input.as_deref(),
+                            )
                             .map_err(|message| ConnectionError::Other { message })?;
+                        }
                     }
 
                     let sessions = app.try_state::<SessionManager>().ok_or_else(|| {

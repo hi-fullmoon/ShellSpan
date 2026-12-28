@@ -63,6 +63,7 @@ pub(crate) struct PortForwardRuntime {
     pub(crate) stopped_at: Option<u64>,
     pub(crate) bytes_sent: u64,
     pub(crate) bytes_received: u64,
+    pub(crate) transport_mode: crate::models::SshTransportMode,
     pub(crate) last_error: Option<String>,
     pub(crate) error_category: Option<PortForwardErrorCategory>,
 }
@@ -119,6 +120,7 @@ impl PortForwardManager {
                     stopped_at: None,
                     bytes_sent: 0,
                     bytes_received: 0,
+                    transport_mode: request.connection.transport_mode,
                     last_error: None,
                     error_category: None,
                 },
@@ -305,44 +307,60 @@ pub(crate) fn start_port_forward(
         })
     };
 
-    let start = || match config.kind {
-        PortForwardKind::Local | PortForwardKind::Dynamic => local_forward_loop(
-            &connection,
-            local_listener.expect("local forward listener was pre-bound"),
-            config.kind,
-            &config.remote_host,
-            config.remote_port,
-            cancel_flag.clone(),
-            sent.clone(),
-            received.clone(),
-            known_hosts,
-            || {
-                update_and_emit(&app, &manager, &operation_id, |runtime| {
-                    runtime.status = PortForwardStatus::Running;
-                    runtime.started_at = Some(now_millis());
-                });
-            },
-            report,
-            Arc::clone(&report_error),
-        ),
-        PortForwardKind::Remote => remote_forward_loop(
-            &connection,
-            config.local_port,
-            &config.remote_host,
-            config.remote_port,
-            cancel_flag.clone(),
-            sent.clone(),
-            received.clone(),
-            known_hosts,
-            || {
-                update_and_emit(&app, &manager, &operation_id, |runtime| {
-                    runtime.status = PortForwardStatus::Running;
-                    runtime.started_at = Some(now_millis());
-                });
-            },
-            report,
-            Arc::clone(&report_error),
-        ),
+    let start = || {
+        if connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+            return crate::system_ssh::port_forward::run_system_openssh_port_forward(
+                &connection,
+                &config,
+                crate::system_ssh::ControlMasterManager::global(),
+                &cancel_flag,
+                || {
+                    update_and_emit(&app, &manager, &operation_id, |runtime| {
+                        runtime.status = PortForwardStatus::Running;
+                        runtime.started_at = Some(now_millis());
+                    });
+                },
+            );
+        }
+        match config.kind {
+            PortForwardKind::Local | PortForwardKind::Dynamic => local_forward_loop(
+                &connection,
+                local_listener.expect("local forward listener was pre-bound"),
+                config.kind,
+                &config.remote_host,
+                config.remote_port,
+                cancel_flag.clone(),
+                sent.clone(),
+                received.clone(),
+                known_hosts,
+                || {
+                    update_and_emit(&app, &manager, &operation_id, |runtime| {
+                        runtime.status = PortForwardStatus::Running;
+                        runtime.started_at = Some(now_millis());
+                    });
+                },
+                report,
+                Arc::clone(&report_error),
+            ),
+            PortForwardKind::Remote => remote_forward_loop(
+                &connection,
+                config.local_port,
+                &config.remote_host,
+                config.remote_port,
+                cancel_flag.clone(),
+                sent.clone(),
+                received.clone(),
+                known_hosts,
+                || {
+                    update_and_emit(&app, &manager, &operation_id, |runtime| {
+                        runtime.status = PortForwardStatus::Running;
+                        runtime.started_at = Some(now_millis());
+                    });
+                },
+                report,
+                Arc::clone(&report_error),
+            ),
+        }
     };
     let result = if interactive {
         let cancellation = cancel_flag.clone();

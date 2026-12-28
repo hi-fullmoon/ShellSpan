@@ -94,6 +94,10 @@ fn real_ssh_bash_startup_fallback_preserves_predecessor_until_attachment() {
             terminal_rows: 30,
             jump_host: None,
             replaces_session_id: predecessor.map(str::to_owned),
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
+            persistent_session: false,
+            persistent_session_name: None,
         };
         let session = connect();
         let (sender, receiver) = std::sync::mpsc::channel();

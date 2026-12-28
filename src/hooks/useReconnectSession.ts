@@ -63,6 +63,7 @@ function isInvalidWorkingDirectoryError(error: unknown): boolean {
 }
 
 function hasSilentReconnectCredentials(profile: ConnectionProfile): boolean {
+  if (profile.transportMode === 'systemOpenSsh') return true;
   if (profile.authMethod === 'password' && !profile.password) return false;
   if (profile.authMethod === 'keyboardInteractive') return false;
   if (profile.jumpHost?.authMethod === 'password' && !profile.jumpHost.password) return false;
@@ -279,11 +280,22 @@ export function useReconnectSession(): (
       const updateReconnectStatus = (status: 'connecting' | 'disconnected', message: string): void => {
         if (!predecessorConnected()) setStatus(sessionId, { sessionId, status, message });
       };
-      const createRequest = (targetProfile: ConnectionProfile) => (
-        initialDirectory
+      const persistentSessionName = session.persistentSessionName;
+      const createRequest = (targetProfile: ConnectionProfile) => {
+        if (persistentSessionName) {
+          return buildSessionCreateRequest(
+            targetProfile,
+            cols,
+            rows,
+            replacesSessionId,
+            initialDirectory,
+            persistentSessionName,
+          );
+        }
+        return initialDirectory
           ? buildSessionCreateRequest(targetProfile, cols, rows, replacesSessionId, initialDirectory)
-          : buildSessionCreateRequest(targetProfile, cols, rows, replacesSessionId)
-      );
+          : buildSessionCreateRequest(targetProfile, cols, rows, replacesSessionId);
+      };
       const replaceSession = async (
         summary: SessionSummary,
       ): Promise<void> => {

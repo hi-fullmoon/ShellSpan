@@ -23,6 +23,7 @@ import { DEFAULT_PETDEX_CATEGORIES, normalizePetdexCategories, resolvePetdexSett
 import type { PetdexConfigurationPatch } from '@/lib/petdex/preferences';
 import type { PetdexCategories } from '@/types';
 import { DEFAULT_TERMINAL_FONT_SIZE, normalizeTerminalFontName, normalizeTerminalFontSize } from '@/lib/terminal/terminal-font';
+import type { PredictiveEchoMode } from '@/lib/terminal/predictive-local-echo';
 
 const logger = createLogger('appStore');
 
@@ -96,6 +97,7 @@ interface AppPreferences extends PetdexMessagePreferences {
   terminalAltClickMovesCursor: boolean;
   terminalWebglRenderer: boolean;
   terminalOsc52Policy: TerminalOsc52Policy;
+  terminalPredictiveEcho: PredictiveEchoMode;
   terminalCommandNotificationThresholdSec: number;
   terminalCursorBlink: boolean;
   terminalCursorStyle: TerminalCursorStyle;
@@ -182,6 +184,7 @@ interface AppState extends AppPreferences {
   setTerminalAltClickMovesCursor: (enabled: boolean) => void;
   setTerminalWebglRenderer: (enabled: boolean) => void;
   setTerminalOsc52Policy: (policy: TerminalOsc52Policy) => void;
+  setTerminalPredictiveEcho: (mode: PredictiveEchoMode) => void;
   setTerminalCommandNotificationThresholdSec: (seconds: number) => void;
   setTerminalCursorBlink: (enabled: boolean) => void;
   setTerminalCursorStyle: (cursorStyle: TerminalCursorStyle) => void;
@@ -233,7 +236,7 @@ const PREFERENCE_KEYS: readonly (keyof PersistedAppPreferences)[] = [
   'terminalTabTitleCustom', 'terminalTabTitleCustomOverrides',
   'theme', 'locale', 'profileName', 'profileAvatar', 'startupUpdateCheck', 'showAgentWorkspace', 'startupSection',
   'terminalFontSize', 'terminalFontFamily', 'terminalCursorBlink',
-  'terminalCustomFontFamily', 'terminalMacOptionIsMeta', 'terminalAltClickMovesCursor', 'terminalWebglRenderer', 'terminalOsc52Policy',
+  'terminalCustomFontFamily', 'terminalMacOptionIsMeta', 'terminalAltClickMovesCursor', 'terminalWebglRenderer', 'terminalOsc52Policy', 'terminalPredictiveEcho',
   'terminalCommandNotificationThresholdSec',
   'terminalCursorStyle', 'terminalCopyOnSelect', 'terminalScrollback',
   'terminalColorScheme', 'terminalColorOverrides', 'terminalMinimumContrastRatio', 'terminalMultiLinePasteWarning',
@@ -284,6 +287,7 @@ function getDefaultPreferences(): AppPreferences {
     terminalAltClickMovesCursor: true,
     terminalWebglRenderer: false,
     terminalOsc52Policy: 'writeOnly',
+    terminalPredictiveEcho: 'auto',
     terminalCommandNotificationThresholdSec: 10,
     terminalCursorBlink: true,
     terminalCursorStyle: 'block',
@@ -441,6 +445,10 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
     terminalAltClickMovesCursor: prefs.terminalAltClickMovesCursor !== false,
     terminalWebglRenderer: prefs.terminalWebglRenderer === true,
     terminalOsc52Policy: prefs.terminalOsc52Policy === 'disabled' ? 'disabled' : 'writeOnly',
+    terminalPredictiveEcho:
+      prefs.terminalPredictiveEcho === 'off' || prefs.terminalPredictiveEcho === 'always'
+        ? prefs.terminalPredictiveEcho
+        : 'auto',
     terminalCommandNotificationThresholdSec: typeof prefs.terminalCommandNotificationThresholdSec === 'number'
       && [0, 5, 10, 30, 60].includes(prefs.terminalCommandNotificationThresholdSec)
       ? prefs.terminalCommandNotificationThresholdSec : defaults.terminalCommandNotificationThresholdSec,
@@ -707,6 +715,7 @@ export const useAppStore = create<AppState>()(
     setTerminalAltClickMovesCursor: (terminalAltClickMovesCursor) => set({ terminalAltClickMovesCursor }),
     setTerminalWebglRenderer: (terminalWebglRenderer) => set({ terminalWebglRenderer }),
     setTerminalOsc52Policy: (terminalOsc52Policy) => set({ terminalOsc52Policy }),
+    setTerminalPredictiveEcho: (terminalPredictiveEcho) => set({ terminalPredictiveEcho }),
     setTerminalCommandNotificationThresholdSec: (terminalCommandNotificationThresholdSec) => set({ terminalCommandNotificationThresholdSec }),
     setTerminalCursorBlink: (terminalCursorBlink) => set({ terminalCursorBlink }),
     setTerminalCursorStyle: (terminalCursorStyle) => set({ terminalCursorStyle }),
@@ -787,6 +796,7 @@ useAppStore.subscribe(
     terminalAltClickMovesCursor: state.terminalAltClickMovesCursor,
     terminalWebglRenderer: state.terminalWebglRenderer,
     terminalOsc52Policy: state.terminalOsc52Policy,
+    terminalPredictiveEcho: state.terminalPredictiveEcho,
     terminalCommandNotificationThresholdSec: state.terminalCommandNotificationThresholdSec,
     terminalCursorBlink: state.terminalCursorBlink,
     terminalCursorStyle: state.terminalCursorStyle,

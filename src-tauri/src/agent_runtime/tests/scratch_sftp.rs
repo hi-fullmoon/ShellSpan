@@ -37,6 +37,8 @@ fn scratch_remote_account_roots_execute_and_collect_without_project_writes() {
             organization_json: None,
             created_at: 1,
             updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         })
         .unwrap();
     let target: AgentSessionTarget = serde_json::from_value(json!({

@@ -2273,6 +2273,8 @@ pub(crate) fn connection_for_saved_profile(
         },
         identity_files,
         jump_host,
+        transport_mode: profile.transport_mode,
+        openssh_alias: profile.openssh_alias,
     };
     if auth_method == AuthMethod::Password && connection.password.is_none() {
         return Err("Remote profile password is unavailable".into());

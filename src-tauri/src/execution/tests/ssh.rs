@@ -16,6 +16,8 @@
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         }
     }
 

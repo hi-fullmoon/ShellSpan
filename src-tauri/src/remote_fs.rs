@@ -653,6 +653,9 @@ pub(crate) fn list_remote_directory_blocking(
     orphans: Option<&SftpOrphanRegistry>,
     superseded: &AtomicBool,
 ) -> Result<RemoteDirectoryListing, RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_list_directory(request, cache, orphans, superseded);
+    }
     let connection = request.connection.clone();
     let mut used_connection = None;
     let result = list_remote_directory_inner(
@@ -680,6 +683,19 @@ pub(crate) fn inspect_path_kind(
     pool: &SftpPool,
     known_hosts: &Path,
 ) -> Option<RemoteFileKind> {
+    if connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        let client = crate::system_ssh::sftp::acquire_pooled_system_sftp(
+            connection,
+            crate::system_ssh::ControlMasterManager::global(),
+            None,
+        )
+        .ok()?;
+        let stat = client.lock().ok()?.stat(Path::new(path), None).ok()?;
+        return match kind_from_permissions(stat.perm) {
+            kind @ (RemoteFileKind::File | RemoteFileKind::Directory) => Some(kind),
+            _ => None,
+        };
+    }
     let connected = connect_sftp(connection, Some(pool), Some(known_hosts)).ok()?;
     let stat = connected.lock().ok()?.sftp.stat(Path::new(path)).ok()?;
     match kind_from_permissions(stat.perm) {
@@ -877,29 +893,46 @@ pub(crate) fn resolve_remote_entry_owners_blocking(
             resolved_via_pool = completed;
         }
         if !resolved_via_pool {
-            let result =
-                connect_ssh_session_with_abort(&request.connection, known_hosts, Some(superseded));
-            ensure_directory_request_current(superseded)?;
-            match result {
-                Ok((session, _jump_session)) => {
-                    resolve_missing_identity_names(
-                        &scope,
-                        &session,
-                        cache,
-                        &missing_owner_ids,
-                        &missing_group_ids,
-                        &mut owner_names,
-                        &mut group_names,
-                        superseded,
-                        false,
-                    )?;
-                    ensure_directory_request_current(superseded)?;
-                }
-                Err(error) => {
-                    ensure_directory_request_current(superseded)?;
-                    // Keep the numeric ids when the lookup connection fails, the
-                    // same fallback as a failed lookup exec.
-                    warn!("failed to reconnect for remote identity lookup: {error:?}");
+            if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+                system_openssh_resolve_missing_identity_names(
+                    &scope,
+                    &request.connection,
+                    cache,
+                    &missing_owner_ids,
+                    &missing_group_ids,
+                    &mut owner_names,
+                    &mut group_names,
+                    superseded,
+                )?;
+                ensure_directory_request_current(superseded)?;
+            } else {
+                let result = connect_ssh_session_with_abort(
+                    &request.connection,
+                    known_hosts,
+                    Some(superseded),
+                );
+                ensure_directory_request_current(superseded)?;
+                match result {
+                    Ok((session, _jump_session)) => {
+                        resolve_missing_identity_names(
+                            &scope,
+                            &session,
+                            cache,
+                            &missing_owner_ids,
+                            &missing_group_ids,
+                            &mut owner_names,
+                            &mut group_names,
+                            superseded,
+                            false,
+                        )?;
+                        ensure_directory_request_current(superseded)?;
+                    }
+                    Err(error) => {
+                        ensure_directory_request_current(superseded)?;
+                        // Keep the numeric ids when the lookup connection fails, the
+                        // same fallback as a failed lookup exec.
+                        warn!("failed to reconnect for remote identity lookup: {error:?}");
+                    }
                 }
             }
         }
@@ -933,6 +966,14 @@ pub(crate) fn warm_remote_connection_blocking(
     pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
 ) -> Result<(), RemoteFsError> {
+    if connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        crate::system_ssh::sftp::acquire_pooled_system_sftp(
+            &connection,
+            crate::system_ssh::ControlMasterManager::global(),
+            None,
+        )?;
+        return Ok(());
+    }
     connect_sftp(&connection, pool, known_hosts)?;
     Ok(())
 }
@@ -942,6 +983,9 @@ pub(crate) fn create_remote_entry_blocking(
     pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
 ) -> Result<(), RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_create_entry(request);
+    }
     let connection = request.connection.clone();
     let mut used_connection = None;
     let result = create_remote_entry_inner(request, pool, known_hosts, &mut used_connection);
@@ -1016,6 +1060,9 @@ pub(crate) fn rename_remote_path_blocking(
     pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
 ) -> Result<(), RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_rename_path(request);
+    }
     let connection = request.connection.clone();
     let mut used_connection = None;
     let result = rename_remote_path_inner(request, pool, known_hosts, &mut used_connection);
@@ -1122,6 +1169,9 @@ pub(crate) fn update_remote_permissions_blocking(
     pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
 ) -> Result<(), RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_update_permissions(request);
+    }
     let connection = request.connection.clone();
     let mut used_connection = None;
     let result = update_remote_permissions_inner(request, pool, known_hosts, &mut used_connection);
@@ -1182,6 +1232,9 @@ pub(crate) fn delete_remote_path_blocking(
     cancel_flag: Arc<AtomicBool>,
     _pool: Option<&SftpPool>,
 ) -> Result<(), RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_delete_paths(request, cancel_flag);
+    }
     let known_hosts = crate::known_hosts::known_hosts_path(&app)
         .map_err(|message| RemoteFsError::Other { message })?;
     // Delete uses a dedicated connection (`pool: None`), so a timeout or error
@@ -1397,6 +1450,9 @@ pub(crate) fn upload_local_paths_blocking_with_orphans(
     _pool: Option<&SftpPool>,
     orphans: &SftpOrphanContext,
 ) -> Result<TransferBatchResult, RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_upload_local_paths(app, request, cancel_flag);
+    }
     let known_hosts = crate::known_hosts::known_hosts_path(&app)
         .map_err(|message| RemoteFsError::Other { message })?;
     // Upload uses a dedicated connection (`pool: None`), so a transfer error or
@@ -1732,6 +1788,9 @@ pub(crate) fn download_remote_paths_blocking(
     cancel_flag: Arc<AtomicBool>,
     _pool: Option<&SftpPool>,
 ) -> Result<TransferBatchResult, RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_download_remote_paths(app, request, cancel_flag);
+    }
     let known_hosts = crate::known_hosts::known_hosts_path(&app)
         .map_err(|message| RemoteFsError::Other { message })?;
     // Download uses a dedicated connection (`pool: None`), so a transfer error
@@ -4182,6 +4241,9 @@ fn download_remote_open_copy(
     cancel_flag: &AtomicBool,
 ) -> Result<(PathBuf, OpenTempDirectory), RemoteFsError> {
     ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_download_open_copy(request, open_root, cancel_flag);
+    }
     // Always uses a dedicated SSH/SFTP session (never the shared browsing
     // pool mutex), opportunistically borrowing an idle interactive session.
     let (connected, reused) = match OPEN_REMOTE_FILE_CONNECTION_MODE {
@@ -4390,6 +4452,9 @@ pub(crate) fn read_remote_file_raw_blocking(
     known_hosts: Option<&Path>,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<RawFilePreviewResponse, RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_read_file_raw(request, &cancel_flag);
+    }
     read_remote_file_raw_inner(request, pool, known_hosts, &cancel_flag)
 }
 
@@ -4588,6 +4653,9 @@ pub(crate) fn read_remote_file_for_edit_blocking(
     known_hosts: Option<&Path>,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<ReadEditableFileResponse, RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_read_file_for_edit(request, &cancel_flag);
+    }
     read_remote_file_for_edit_inner(request, pool, known_hosts, &cancel_flag)
 }
 
@@ -4810,6 +4878,9 @@ pub(crate) fn write_remote_file_blocking(
     cancel_flag: Arc<AtomicBool>,
     orphans: Option<&SftpOrphanContext>,
 ) -> Result<WriteFileResponse, RemoteFsError> {
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return system_openssh_write_file(request, &cancel_flag);
+    }
     // Write uses a dedicated connection (borrowing an idle interactive session
     // when available) so saving never blocks the shared browsing pool and
     // errors never evict healthy pooled browsing sessions.
@@ -7449,6 +7520,986 @@ fn open_path_with_default_app(path: &Path) -> Result<(), RemoteFsError> {
             let _ = child.wait();
         });
     Ok(())
+}
+
+// --- System OpenSSH SFTP transport dispatchers ---
+
+fn with_system_openssh_pooled_sftp<T>(
+    connection: &RemoteConnectionRequest,
+    cancel: Option<&AtomicBool>,
+    op: impl FnOnce(&crate::system_ssh::sftp::SystemOpenSshSftpClient) -> Result<T, RemoteFsError>,
+) -> Result<T, RemoteFsError> {
+    let client = crate::system_ssh::sftp::acquire_pooled_system_sftp(
+        connection,
+        crate::system_ssh::ControlMasterManager::global(),
+        cancel,
+    )?;
+    let guard = client
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let result = op(&guard);
+    if let Err(ref error) = result {
+        if is_connection_error(error) {
+            crate::system_ssh::sftp::invalidate_pooled_system_sftp(connection);
+        }
+    }
+    result
+}
+
+fn system_openssh_list_directory(
+    request: RemoteDirectoryRequest,
+    cache: Option<&RemoteIdentityCache>,
+    orphans: Option<&SftpOrphanRegistry>,
+    superseded: &AtomicBool,
+) -> Result<RemoteDirectoryListing, RemoteFsError> {
+    ensure_directory_request_current(superseded)?;
+    let scope = remote_identity_scope(&request.connection);
+    let requested_path = request.path.as_deref().unwrap_or(".");
+    let (mut listing, active_before) =
+        with_system_openssh_pooled_sftp(&request.connection, Some(superseded), |client| {
+            let active_before = snapshot_active_internal_paths(&request.connection, orphans);
+            let resolved_path = client.realpath(Path::new(requested_path), Some(superseded))?;
+            ensure_directory_request_current(superseded)?;
+            let mut entries = client
+                .readdir(&resolved_path, Some(superseded))?
+                .into_iter()
+                .map(|(path, stat)| map_remote_file(path, stat))
+                .collect::<Vec<_>>();
+            ensure_directory_request_current(superseded)?;
+            entries.sort_by(sort_remote_entries);
+            let current_path = path_to_string(&resolved_path);
+            let parent_path = resolved_path.parent().and_then(|parent| {
+                let next_parent = path_to_string(parent);
+                if next_parent == current_path {
+                    None
+                } else {
+                    Some(next_parent)
+                }
+            });
+            Ok((
+                RemoteDirectoryListing {
+                    path: current_path,
+                    parent_path,
+                    entries,
+                },
+                active_before,
+            ))
+        })?;
+    ensure_directory_request_current(superseded)?;
+    let active_after = snapshot_active_internal_paths(&request.connection, orphans);
+    filter_active_internal_entries(&active_before, &active_after, &mut listing.entries);
+    apply_cached_entry_owner_names(&scope, cache, &mut listing.entries);
+    Ok(listing)
+}
+
+fn system_openssh_resolve_missing_identity_names(
+    scope: &str,
+    connection: &RemoteConnectionRequest,
+    cache: Option<&RemoteIdentityCache>,
+    missing_owner_ids: &[u32],
+    missing_group_ids: &[u32],
+    owner_names: &mut HashMap<u32, String>,
+    group_names: &mut HashMap<u32, String>,
+    superseded: &AtomicBool,
+) -> Result<(), RemoteFsError> {
+    if missing_owner_ids.is_empty() && missing_group_ids.is_empty() {
+        return Ok(());
+    }
+    let command = r#"awk -F: 'NR==FNR{print "U:"$3":"$1;next}{print "G:"$3":"$1}' /etc/passwd /etc/group 2>/dev/null || true"#;
+    let Ok(output) = crate::system_ssh::exec::exec_system_openssh_command(
+        connection,
+        crate::system_ssh::ControlMasterManager::global(),
+        command,
+        Duration::from_secs(6),
+        256 * 1024,
+        16 * 1024,
+        Some(superseded),
+    ) else {
+        return Ok(());
+    };
+    let mut parsed_users = HashMap::new();
+    let mut parsed_groups = HashMap::new();
+    for line in output.stdout.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (Some(kind), Some(id_str), Some(name)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let Ok(id) = id_str.parse::<u32>() else {
+            continue;
+        };
+        if name.trim().is_empty() {
+            continue;
+        }
+        match kind {
+            "U" => {
+                parsed_users.insert(id, name.to_string());
+            }
+            "G" => {
+                parsed_groups.insert(id, name.to_string());
+            }
+            _ => {}
+        }
+    }
+    for &uid in missing_owner_ids {
+        if let Some(name) = parsed_users.get(&uid) {
+            owner_names.insert(uid, name.clone());
+            if let Some(cache) = cache {
+                cache.insert(scope, uid, RemoteIdentityKind::User, name.clone());
+            }
+        }
+    }
+    for &gid in missing_group_ids {
+        if let Some(name) = parsed_groups.get(&gid) {
+            group_names.insert(gid, name.clone());
+            if let Some(cache) = cache {
+                cache.insert(scope, gid, RemoteIdentityKind::Group, name.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn system_openssh_create_entry(request: CreateRemoteEntryRequest) -> Result<(), RemoteFsError> {
+    validate_remote_name(&request.name)?;
+    with_system_openssh_pooled_sftp(&request.connection, None, |client| {
+        let parent_path = Path::new(&request.parent_path);
+        let parent_stat = client.stat(parent_path, None)?;
+        if kind_from_permissions(parent_stat.perm) != RemoteFileKind::Directory {
+            return Err(RemoteFsError::Other {
+                message: format!("remote parent is not a directory: {}", request.parent_path),
+            });
+        }
+        let target_path = remote_join(parent_path, request.name.trim());
+        if client.lstat(&target_path, None).is_ok() {
+            return Err(RemoteFsError::Other {
+                message: format!(
+                    "remote path already exists: {}",
+                    path_to_string(&target_path)
+                ),
+            });
+        }
+        match request.kind {
+            CreateRemoteEntryKind::Directory => client.mkdir(&target_path, 0o755),
+            CreateRemoteEntryKind::File => client.create_empty_file(&target_path),
+        }
+    })
+}
+
+fn system_openssh_rename_path(request: RenameRemotePathRequest) -> Result<(), RemoteFsError> {
+    validate_remote_name(&request.new_name)?;
+    let validated_source = validate_remote_path(&request.path, false)?;
+    with_system_openssh_pooled_sftp(&request.connection, None, |client| {
+        let source_path = Path::new(&validated_source);
+        let parent_path = source_path.parent().ok_or_else(|| RemoteFsError::Other {
+            message: "unable to resolve parent path for rename".to_string(),
+        })?;
+        let target_path = remote_join(parent_path, request.new_name.trim());
+        if source_path == target_path {
+            return Ok(());
+        }
+        if client.lstat(&target_path, None).is_ok() {
+            return Err(RemoteFsError::Other {
+                message: format!(
+                    "remote path already exists: {}",
+                    path_to_string(&target_path)
+                ),
+            });
+        }
+        client.rename(source_path, &target_path)
+    })
+}
+
+fn system_openssh_update_permissions(
+    request: UpdateRemotePermissionsRequest,
+) -> Result<(), RemoteFsError> {
+    if request.permissions > 0o7777 {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "invalid remote permissions mode: {:o} (must be within 0000..=7777)",
+                request.permissions
+            ),
+        });
+    }
+    with_system_openssh_pooled_sftp(&request.connection, None, |client| {
+        client.setstat_permissions(Path::new(&request.path), request.permissions)
+    })
+}
+
+fn system_openssh_delete_paths(
+    request: DeleteRemotePathRequest,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<(), RemoteFsError> {
+    let validated_paths = request
+        .paths
+        .iter()
+        .map(|path| validate_remote_path(path, false))
+        .collect::<Result<Vec<_>, _>>()?;
+    let client = crate::system_ssh::sftp::SystemOpenSshSftpClient::connect(
+        &request.connection,
+        crate::system_ssh::ControlMasterManager::global(),
+        Some(&cancel_flag),
+    )?;
+    for path in validated_paths {
+        client.delete_recursive(Path::new(&path), Some(&cancel_flag))?;
+    }
+    Ok(())
+}
+
+fn system_openssh_download_open_copy(
+    request: &OpenRemoteFileRequest,
+    open_root: &Path,
+    cancel_flag: &AtomicBool,
+) -> Result<(PathBuf, OpenTempDirectory), RemoteFsError> {
+    let client = crate::system_ssh::sftp::SystemOpenSshSftpClient::connect(
+        &request.connection,
+        crate::system_ssh::ControlMasterManager::global(),
+        Some(cancel_flag),
+    )?;
+    let remote_path = Path::new(&request.path);
+    let stat = client.lstat(remote_path, Some(cancel_flag))?;
+    let target_stat = if kind_from_permissions(stat.perm) == RemoteFileKind::Symlink {
+        client.stat(remote_path, Some(cancel_flag))?
+    } else {
+        stat
+    };
+    match kind_from_permissions(target_stat.perm) {
+        RemoteFileKind::File => {}
+        RemoteFileKind::Directory => {
+            return Err(RemoteFsError::Other {
+                message: "cannot open a directory with an external application".to_string(),
+            });
+        }
+        _ => {
+            return Err(RemoteFsError::Other {
+                message: "cannot open a special remote file".to_string(),
+            });
+        }
+    }
+    let target_size = target_stat.size.unwrap_or(0);
+    if target_size > OPEN_FILE_SIZE_LIMIT {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "file too large to open: {} bytes (limit: {} bytes)",
+                target_size, OPEN_FILE_SIZE_LIMIT
+            ),
+        });
+    }
+    prepare_private_open_root(open_root)?;
+    cleanup_stale_open_temp_files(open_root);
+    let temp_directory = OpenTempDirectory::create(open_root)?;
+    let local_path = temp_directory.path.join(open_temp_file_name(&request.path));
+    let mut local_file = create_private_open_temp_file(&local_path)?;
+    let mut written = 0_u64;
+    client.download_to_writer(
+        remote_path,
+        &mut local_file,
+        Some(cancel_flag),
+        &mut |chunk| {
+            written = written.saturating_add(chunk);
+        },
+    )?;
+    if written > OPEN_FILE_SIZE_LIMIT {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "file too large to open: {} bytes (limit: {} bytes)",
+                written, OPEN_FILE_SIZE_LIMIT
+            ),
+        });
+    }
+    drop(local_file);
+    mark_remote_open_quarantine(&local_path);
+    Ok((local_path, temp_directory))
+}
+
+fn system_openssh_read_file_raw(
+    request: ReadRemoteFileRequest,
+    cancel_flag: &AtomicBool,
+) -> Result<RawFilePreviewResponse, RemoteFsError> {
+    let remote_path = Path::new(&request.path);
+    let file_name = remote_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| request.path.clone());
+    with_system_openssh_pooled_sftp(&request.connection, Some(cancel_flag), |client| {
+        let stat = client.stat(remote_path, Some(cancel_flag))?;
+        if kind_from_permissions(stat.perm) == RemoteFileKind::Directory {
+            return Err(RemoteFsError::Other {
+                message: "cannot preview a directory".to_string(),
+            });
+        }
+        let size = stat.size.unwrap_or(0);
+        let requires_complete_file = preview_extension_requires_complete_file(&file_name);
+        let read_limit = if requires_complete_file {
+            PREVIEW_COMPLETE_FILE_SIZE_LIMIT
+        } else {
+            PREVIEW_TEXT_PREFIX_SIZE_LIMIT
+        };
+        if requires_complete_file && size > read_limit {
+            return Ok(RawFilePreviewResponse {
+                path: request.path.clone(),
+                name: file_name,
+                size,
+                is_text: false,
+                content_encoding: "none".to_string(),
+                truncated: true,
+                payload: Vec::new(),
+            });
+        }
+        let (buffer, truncated, _) =
+            client.read_file_bounded(remote_path, read_limit as usize, Some(cancel_flag))?;
+        if truncated && requires_complete_file {
+            return Ok(RawFilePreviewResponse {
+                path: request.path.clone(),
+                name: file_name,
+                size,
+                is_text: false,
+                content_encoding: "none".to_string(),
+                truncated: true,
+                payload: Vec::new(),
+            });
+        }
+        let decoded_text = decode_file_preview_text(&file_name, &buffer, truncated);
+        let (payload, is_text, content_encoding) = match decoded_text {
+            Some(text) => (text.into_bytes(), true, "utf8".to_string()),
+            None => (buffer, false, "binary".to_string()),
+        };
+        Ok(RawFilePreviewResponse {
+            path: request.path.clone(),
+            name: file_name,
+            size,
+            is_text,
+            content_encoding,
+            truncated,
+            payload,
+        })
+    })
+}
+
+fn system_openssh_read_file_for_edit(
+    request: ReadRemoteFileRequest,
+    cancel_flag: &AtomicBool,
+) -> Result<ReadEditableFileResponse, RemoteFsError> {
+    let remote_path = Path::new(&request.path);
+    let file_name = remote_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| request.path.clone());
+    with_system_openssh_pooled_sftp(&request.connection, Some(cancel_flag), |client| {
+        let stat = client.stat(remote_path, Some(cancel_flag))?;
+        if kind_from_permissions(stat.perm) == RemoteFileKind::Directory {
+            return Err(RemoteFsError::Other {
+                message: "cannot open a directory for editing".to_string(),
+            });
+        }
+        let size = stat.size.unwrap_or(0);
+        let modified_ms = stat.mtime.map(|seconds| seconds.saturating_mul(1000));
+        let (mut buffer, truncated_at_limit, _) = client.read_file_bounded(
+            remote_path,
+            EDIT_REMOTE_FILE_SIZE_LIMIT as usize,
+            Some(cancel_flag),
+        )?;
+        if size > EDIT_REMOTE_FILE_SIZE_LIMIT || truncated_at_limit {
+            if buffer.len() as u64 > PREVIEW_TEXT_PREFIX_SIZE_LIMIT {
+                buffer.truncate(PREVIEW_TEXT_PREFIX_SIZE_LIMIT as usize);
+            }
+            let decoded_text = decode_file_preview_text(&file_name, &buffer, true);
+            let (content, is_text, content_encoding) = match decoded_text {
+                Some(text) => (text, true, "utf8".to_string()),
+                None => (
+                    base64::engine::general_purpose::STANDARD.encode(&buffer),
+                    false,
+                    "base64".to_string(),
+                ),
+            };
+            return Ok(ReadEditableFileResponse {
+                path: request.path.clone(),
+                name: file_name,
+                content,
+                size: size.max(EDIT_REMOTE_FILE_SIZE_LIMIT + 1),
+                is_text,
+                content_encoding,
+                truncated: true,
+                editable: false,
+                large_file_mode: true,
+                read_only_reason: Some(FileEditReadOnlyReason::TooLarge),
+                line_ending: TextLineEnding::Lf,
+                has_bom: false,
+                sha256: None,
+                modified_ms,
+            });
+        }
+        match analyze_editable_utf8_bytes(&buffer) {
+            Ok(analyzed) => Ok(ReadEditableFileResponse {
+                path: request.path.clone(),
+                name: file_name,
+                content: analyzed.content,
+                size: buffer.len() as u64,
+                is_text: true,
+                content_encoding: "utf8".to_string(),
+                truncated: false,
+                editable: true,
+                large_file_mode: analyzed.large_file_mode,
+                read_only_reason: None,
+                line_ending: analyzed.line_ending,
+                has_bom: analyzed.has_bom,
+                sha256: Some(analyzed.sha256),
+                modified_ms,
+            }),
+            Err(reason) => {
+                let preview_slice = if buffer.len() as u64 > PREVIEW_TEXT_PREFIX_SIZE_LIMIT {
+                    &buffer[..PREVIEW_TEXT_PREFIX_SIZE_LIMIT as usize]
+                } else {
+                    &buffer[..]
+                };
+                let truncated = buffer.len() as u64 > PREVIEW_TEXT_PREFIX_SIZE_LIMIT;
+                let decoded_text = decode_file_preview_text(&file_name, preview_slice, truncated);
+                let (content, is_text, content_encoding) = match decoded_text {
+                    Some(text) => (text, true, "utf8".to_string()),
+                    None => (
+                        base64::engine::general_purpose::STANDARD.encode(preview_slice),
+                        false,
+                        "base64".to_string(),
+                    ),
+                };
+                Ok(ReadEditableFileResponse {
+                    path: request.path.clone(),
+                    name: file_name,
+                    content,
+                    size: buffer.len() as u64,
+                    is_text,
+                    content_encoding,
+                    truncated,
+                    editable: false,
+                    large_file_mode: false,
+                    read_only_reason: Some(reason),
+                    line_ending: TextLineEnding::Lf,
+                    has_bom: false,
+                    sha256: None,
+                    modified_ms,
+                })
+            }
+        }
+    })
+}
+
+fn system_openssh_write_file(
+    request: WriteRemoteFileRequest,
+    cancel_flag: &AtomicBool,
+) -> Result<WriteFileResponse, RemoteFsError> {
+    if request.content.len() as u64 > EDIT_REMOTE_FILE_SIZE_LIMIT {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote file content exceeds editable size limit ({} bytes)",
+                EDIT_REMOTE_FILE_SIZE_LIMIT
+            ),
+        });
+    }
+    let validated_path = validate_remote_path(&request.path, false)?;
+    let encoded =
+        encode_editable_text_bytes(&request.content, request.line_ending, request.has_bom);
+    if encoded.len() as u64 > EDIT_REMOTE_FILE_SIZE_LIMIT {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote file content exceeds editable size limit ({} bytes)",
+                EDIT_REMOTE_FILE_SIZE_LIMIT
+            ),
+        });
+    }
+
+    with_system_openssh_pooled_sftp(&request.connection, Some(cancel_flag), |client| {
+        let remote_path = Path::new(&validated_path);
+        let existing_stat = client.stat(remote_path, Some(cancel_flag)).ok();
+        if !request.force {
+            if let Some(expected_sha) = request.expected_sha256.as_deref() {
+                match existing_stat {
+                    None => {
+                        return Ok(WriteFileResponse {
+                            status: "conflict".to_string(),
+                            path: request.path.clone(),
+                            size: 0,
+                            sha256: String::new(),
+                            modified_ms: None,
+                        });
+                    }
+                    Some(ref stat) => {
+                        if let (Some(expected_size), Some(actual_size)) =
+                            (request.expected_size, stat.size)
+                        {
+                            if actual_size != expected_size {
+                                return Ok(WriteFileResponse {
+                                    status: "conflict".to_string(),
+                                    path: request.path.clone(),
+                                    size: actual_size,
+                                    sha256: String::new(),
+                                    modified_ms: stat
+                                        .mtime
+                                        .map(|seconds| seconds.saturating_mul(1000)),
+                                });
+                            }
+                        }
+                        let (existing_bytes, _, _) = client.read_file_bounded(
+                            remote_path,
+                            EDIT_REMOTE_FILE_SIZE_LIMIT as usize,
+                            Some(cancel_flag),
+                        )?;
+                        let current_sha = compute_sha256_hex(&existing_bytes);
+                        if current_sha != expected_sha {
+                            return Ok(WriteFileResponse {
+                                status: "conflict".to_string(),
+                                path: request.path.clone(),
+                                size: stat.size.unwrap_or(existing_bytes.len() as u64),
+                                sha256: current_sha,
+                                modified_ms: stat.mtime.map(|seconds| seconds.saturating_mul(1000)),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let existing_mode = existing_stat
+            .and_then(|stat| stat.perm)
+            .map(|perm| perm & 0o7777);
+        let updated_stat = client.write_file_bytes(remote_path, &encoded, existing_mode)?;
+        let new_sha256 = compute_sha256_hex(&encoded);
+        Ok(WriteFileResponse {
+            status: "saved".to_string(),
+            path: request.path.clone(),
+            size: encoded.len() as u64,
+            sha256: new_sha256,
+            modified_ms: updated_stat
+                .mtime
+                .map(|seconds| seconds.saturating_mul(1000)),
+        })
+    })
+}
+
+fn system_openssh_upload_local_paths<E: TransferEventEmitter>(
+    emitter: E,
+    request: UploadLocalPathsRequest,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<TransferBatchResult, RemoteFsError> {
+    if request.local_paths.is_empty() {
+        return Err(RemoteFsError::Other {
+            message: "no local files were provided for upload".to_string(),
+        });
+    }
+    let client = crate::system_ssh::sftp::SystemOpenSshSftpClient::connect(
+        &request.connection,
+        crate::system_ssh::ControlMasterManager::global(),
+        Some(&cancel_flag),
+    )?;
+    let destination_directory = Path::new(&request.destination_directory);
+    let dest_stat = client.stat(destination_directory, Some(&cancel_flag))?;
+    if kind_from_permissions(dest_stat.perm) != RemoteFileKind::Directory {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote destination is not a directory: {}",
+                request.destination_directory
+            ),
+        });
+    }
+    let mut items = Vec::with_capacity(request.local_paths.len());
+    let mut progress = UploadProgressTracker::new(
+        emitter,
+        request.operation_id.clone(),
+        cancel_flag.clone(),
+        UploadScanStats {
+            total_bytes: 0,
+            total_files: request.local_paths.len() as u64,
+            total_steps: request.local_paths.len() as u64,
+        },
+    );
+    for (index, local_path_str) in request.local_paths.iter().enumerate() {
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            return Err(RemoteFsError::Other {
+                message: "upload cancelled".to_string(),
+            });
+        }
+        let _ = progress.set_current_path(Some(local_path_str.clone()));
+        let local_path = Path::new(local_path_str);
+        let file_name = match local_path.file_name().and_then(|n| n.to_str()) {
+            Some(name) if !name.is_empty() => name,
+            _ => {
+                items.push(TransferItemResult {
+                    source_path: local_path_str.clone(),
+                    destination_path: None,
+                    status: TransferItemStatus::Failed,
+                    error: Some("invalid local source path".to_string()),
+                    warnings: Vec::new(),
+                });
+                let _ = progress.finish_step();
+                continue;
+            }
+        };
+        let policy = request
+            .conflict_policies
+            .get(index)
+            .copied()
+            .unwrap_or(UploadConflictPolicy::Overwrite);
+        let target_path = remote_join(destination_directory, file_name);
+        if client.lstat(&target_path, Some(&cancel_flag)).is_ok() {
+            match policy {
+                UploadConflictPolicy::Skip => {
+                    items.push(TransferItemResult {
+                        source_path: local_path_str.clone(),
+                        destination_path: Some(path_to_string(&target_path)),
+                        status: TransferItemStatus::Skipped,
+                        error: None,
+                        warnings: Vec::new(),
+                    });
+                    let _ = progress.finish_step();
+                    continue;
+                }
+                UploadConflictPolicy::Fail => {
+                    items.push(TransferItemResult {
+                        source_path: local_path_str.clone(),
+                        destination_path: Some(path_to_string(&target_path)),
+                        status: TransferItemStatus::Failed,
+                        error: Some(format!(
+                            "remote path already exists: {}",
+                            path_to_string(&target_path)
+                        )),
+                        warnings: Vec::new(),
+                    });
+                    let _ = progress.finish_step();
+                    continue;
+                }
+                UploadConflictPolicy::Replace => {
+                    client.delete_recursive(&target_path, Some(&cancel_flag))?;
+                }
+                UploadConflictPolicy::Overwrite => {}
+            }
+        }
+        let upload_res = system_openssh_upload_entry(
+            &client,
+            local_path,
+            &target_path,
+            &cancel_flag,
+            &mut |chunk| {
+                let _ = progress.advance_bytes(chunk);
+            },
+        );
+        let _ = progress.finish_step();
+        match upload_res {
+            Ok(()) => items.push(TransferItemResult {
+                source_path: local_path_str.clone(),
+                destination_path: Some(path_to_string(&target_path)),
+                status: TransferItemStatus::Completed,
+                error: None,
+                warnings: Vec::new(),
+            }),
+            Err(error) => items.push(TransferItemResult {
+                source_path: local_path_str.clone(),
+                destination_path: Some(path_to_string(&target_path)),
+                status: TransferItemStatus::Failed,
+                error: Some(remote_fs_error_message(&error)),
+                warnings: Vec::new(),
+            }),
+        }
+    }
+    let _ = progress.set_current_path(None);
+    Ok(TransferBatchResult { items })
+}
+
+fn system_openssh_upload_entry(
+    client: &crate::system_ssh::sftp::SystemOpenSshSftpClient,
+    local_path: &Path,
+    remote_path: &Path,
+    cancel_flag: &AtomicBool,
+    on_chunk: &mut dyn FnMut(u64),
+) -> Result<(), RemoteFsError> {
+    let meta = fs::metadata(local_path).map_err(|error| RemoteFsError::Other {
+        message: format!("failed to inspect local path: {error}"),
+    })?;
+    if meta.is_dir() {
+        if client.stat(remote_path, Some(cancel_flag)).is_err() {
+            client.mkdir(remote_path, 0o755)?;
+        }
+        for entry in fs::read_dir(local_path).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to read local directory: {error}"),
+        })? {
+            let entry = entry.map_err(|error| RemoteFsError::Other {
+                message: format!("failed to read local directory entry: {error}"),
+            })?;
+            let child_name = entry.file_name().to_string_lossy().into_owned();
+            let child_remote = remote_join(remote_path, &child_name);
+            system_openssh_upload_entry(
+                client,
+                &entry.path(),
+                &child_remote,
+                cancel_flag,
+                on_chunk,
+            )?;
+        }
+        Ok(())
+    } else {
+        let mut file = fs::File::open(local_path).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to open local file for upload: {error}"),
+        })?;
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            Some(meta.permissions().mode() & 0o777)
+        };
+        #[cfg(not(unix))]
+        let mode = Some(0o644);
+        client.upload_from_reader(remote_path, &mut file, mode, Some(cancel_flag), on_chunk)?;
+        Ok(())
+    }
+}
+
+fn system_openssh_download_remote_paths<E: TransferEventEmitter>(
+    emitter: E,
+    request: DownloadRemotePathsRequest,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<TransferBatchResult, RemoteFsError> {
+    if request.remote_paths.is_empty() {
+        return Err(RemoteFsError::Other {
+            message: "no remote paths were provided for download".to_string(),
+        });
+    }
+    if !request.conflict_policies.is_empty()
+        && request.conflict_policies.len() != request.remote_paths.len()
+    {
+        return Err(RemoteFsError::Other {
+            message: "download conflict policy count does not match remote paths".to_string(),
+        });
+    }
+    if request.save_destination.is_some()
+        && (request.remote_paths.len() != 1
+            || !request.remote_paths[0].starts_with('/')
+            || !request.conflict_policies.is_empty())
+    {
+        return Err(RemoteFsError::Other {
+            message: "save as requires one absolute remote file path".into(),
+        });
+    }
+    let client = crate::system_ssh::sftp::SystemOpenSshSftpClient::connect(
+        &request.connection,
+        crate::system_ssh::ControlMasterManager::global(),
+        Some(&cancel_flag),
+    )?;
+    let destination_directory = Path::new(&request.destination_directory);
+    if request.save_destination.is_none() {
+        fs::create_dir_all(destination_directory).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to create destination directory: {error}"),
+        })?;
+    }
+    let mut items = Vec::with_capacity(request.remote_paths.len());
+    let mut progress = DownloadProgressTracker::new(
+        emitter,
+        request.operation_id.clone(),
+        cancel_flag.clone(),
+        DownloadScanStats {
+            total_bytes: 0,
+            total_files: request.remote_paths.len() as u64,
+            total_steps: request.remote_paths.len() as u64,
+        },
+    );
+    if let Some(approved) = request.save_destination.as_ref() {
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            return Err(RemoteFsError::Other {
+                message: "download cancelled".to_string(),
+            });
+        }
+        let remote_path_str = &request.remote_paths[0];
+        let remote_path = Path::new(remote_path_str);
+        let _ = progress.set_current_path(Some(remote_path_str.clone()));
+        let download_res = (|| -> Result<(), RemoteFsError> {
+            let stat = client.stat(remote_path, Some(&cancel_flag))?;
+            if kind_from_permissions(stat.perm) != RemoteFileKind::File {
+                return Err(RemoteFsError::Other {
+                    message: "save as only supports downloading a single regular file".to_string(),
+                });
+            }
+            let mut staging = approved
+                .create_staging_file()
+                .map_err(|message| RemoteFsError::Other { message })?;
+            client.download_to_writer(
+                remote_path,
+                staging.as_file_mut(),
+                Some(&cancel_flag),
+                &mut |chunk| {
+                    let _ = progress.advance_bytes(chunk);
+                },
+            )?;
+            if cancel_flag.load(AtomicOrdering::SeqCst) {
+                return Err(RemoteFsError::Other {
+                    message: "download cancelled".to_string(),
+                });
+            }
+            staging
+                .persist()
+                .map_err(|message| RemoteFsError::Other { message })
+        })();
+        let _ = progress.finish_step();
+        let _ = progress.set_current_path(None);
+        let dest_str = path_to_string(Path::new(&approved.path));
+        match download_res {
+            Ok(()) => items.push(TransferItemResult {
+                source_path: remote_path_str.clone(),
+                destination_path: Some(dest_str),
+                status: TransferItemStatus::Completed,
+                error: None,
+                warnings: Vec::new(),
+            }),
+            Err(error) => items.push(TransferItemResult {
+                source_path: remote_path_str.clone(),
+                destination_path: Some(dest_str),
+                status: TransferItemStatus::Failed,
+                error: Some(remote_fs_error_message(&error)),
+                warnings: Vec::new(),
+            }),
+        }
+        return Ok(TransferBatchResult { items });
+    }
+    for (index, remote_path_str) in request.remote_paths.iter().enumerate() {
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            return Err(RemoteFsError::Other {
+                message: "download cancelled".to_string(),
+            });
+        }
+        let _ = progress.set_current_path(Some(remote_path_str.clone()));
+        let remote_path = Path::new(remote_path_str);
+        let file_name = match remote_path.file_name().and_then(|n| n.to_str()) {
+            Some(name) if crate::system_ssh::sftp::is_safe_sftp_entry_name(name) => name,
+            _ => {
+                items.push(TransferItemResult {
+                    source_path: remote_path_str.clone(),
+                    destination_path: None,
+                    status: TransferItemStatus::Failed,
+                    error: Some("invalid remote source path".to_string()),
+                    warnings: Vec::new(),
+                });
+                let _ = progress.finish_step();
+                continue;
+            }
+        };
+        let local_target = destination_directory.join(file_name);
+        let policy = request
+            .conflict_policies
+            .get(index)
+            .copied()
+            .unwrap_or(UploadConflictPolicy::Overwrite);
+        if local_target.exists() {
+            match policy {
+                UploadConflictPolicy::Skip => {
+                    items.push(TransferItemResult {
+                        source_path: remote_path_str.clone(),
+                        destination_path: Some(path_to_string(&local_target)),
+                        status: TransferItemStatus::Skipped,
+                        error: None,
+                        warnings: Vec::new(),
+                    });
+                    let _ = progress.finish_step();
+                    continue;
+                }
+                UploadConflictPolicy::Fail => {
+                    items.push(TransferItemResult {
+                        source_path: remote_path_str.clone(),
+                        destination_path: Some(path_to_string(&local_target)),
+                        status: TransferItemStatus::Failed,
+                        error: Some(format!(
+                            "local path already exists: {}",
+                            path_to_string(&local_target)
+                        )),
+                        warnings: Vec::new(),
+                    });
+                    let _ = progress.finish_step();
+                    continue;
+                }
+                UploadConflictPolicy::Replace | UploadConflictPolicy::Overwrite => {}
+            }
+        }
+        let download_res = system_openssh_download_entry(
+            &client,
+            remote_path,
+            &local_target,
+            &cancel_flag,
+            &mut |chunk| {
+                let _ = progress.advance_bytes(chunk);
+            },
+        );
+        let _ = progress.finish_step();
+        match download_res {
+            Ok(()) => items.push(TransferItemResult {
+                source_path: remote_path_str.clone(),
+                destination_path: Some(path_to_string(&local_target)),
+                status: TransferItemStatus::Completed,
+                error: None,
+                warnings: Vec::new(),
+            }),
+            Err(error) => items.push(TransferItemResult {
+                source_path: remote_path_str.clone(),
+                destination_path: Some(path_to_string(&local_target)),
+                status: TransferItemStatus::Failed,
+                error: Some(remote_fs_error_message(&error)),
+                warnings: Vec::new(),
+            }),
+        }
+    }
+    let _ = progress.set_current_path(None);
+    Ok(TransferBatchResult { items })
+}
+
+fn system_openssh_download_entry(
+    client: &crate::system_ssh::sftp::SystemOpenSshSftpClient,
+    remote_path: &Path,
+    local_path: &Path,
+    cancel_flag: &AtomicBool,
+    on_chunk: &mut dyn FnMut(u64),
+) -> Result<(), RemoteFsError> {
+    let stat = client.lstat(remote_path, Some(cancel_flag))?;
+    match kind_from_permissions(stat.perm) {
+        RemoteFileKind::Directory => {
+            fs::create_dir_all(local_path).map_err(|error| RemoteFsError::Other {
+                message: format!("failed to create local directory: {error}"),
+            })?;
+            for (child_remote, _) in client.readdir(remote_path, Some(cancel_flag))? {
+                let child_name = child_remote
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                if !crate::system_ssh::sftp::is_safe_sftp_entry_name(child_name) {
+                    continue;
+                }
+                system_openssh_download_entry(
+                    client,
+                    &child_remote,
+                    &local_path.join(child_name),
+                    cancel_flag,
+                    on_chunk,
+                )?;
+            }
+            Ok(())
+        }
+        RemoteFileKind::File => {
+            if let Some(parent) = local_path.parent() {
+                fs::create_dir_all(parent).map_err(|error| RemoteFsError::Other {
+                    message: format!("failed to create local parent directory: {error}"),
+                })?;
+            }
+            let mut local_file =
+                fs::File::create(local_path).map_err(|error| RemoteFsError::Other {
+                    message: format!("failed to create local file for download: {error}"),
+                })?;
+            client.download_to_writer(remote_path, &mut local_file, Some(cancel_flag), on_chunk)?;
+            Ok(())
+        }
+        RemoteFileKind::Symlink => Err(RemoteFsError::Other {
+            message: format!(
+                "refusing to download symbolic link: {}",
+                path_to_string(remote_path)
+            ),
+        }),
+        RemoteFileKind::Other => Err(RemoteFsError::Other {
+            message: format!(
+                "unsupported remote file type for download: {}",
+                path_to_string(remote_path)
+            ),
+        }),
+    }
 }
 
 #[cfg(test)]

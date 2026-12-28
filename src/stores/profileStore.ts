@@ -295,6 +295,8 @@ function profileToRow(profile: ConnectionProfile): ProfileRow {
     authMethod: profile.authMethod,
     keychainKeyId: profile.keychainKeyId,
     jumpHostConfig: scrubbedJumpHost ? JSON.stringify(scrubbedJumpHost) : undefined,
+    transportMode: profile.transportMode ?? 'builtin',
+    opensshAlias: profile.opensshAlias?.trim() || undefined,
     organizationJson: JSON.stringify({
       group: profile.group?.trim() || undefined,
       tags: [...new Set((profile.tags ?? []).map((tag) => tag.trim()).filter(Boolean))],
@@ -303,6 +305,7 @@ function profileToRow(profile: ConnectionProfile): ProfileRow {
       agentNotes: sanitizeAgentNotes(profile.agentNotes),
       portForwards: sanitizePortForwardRules(profile.portForwards),
       syncSource: sanitizeSyncSource(profile.syncSource),
+      persistentSession: profile.persistentSession === true ? true : undefined,
     }),
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,
@@ -332,9 +335,9 @@ function sanitizeSyncSource(value: unknown): ProfileSyncSource | undefined {
 
 function parseOrganizationMetadata(value: string | undefined): Pick<
   ConnectionProfile,
-  'group' | 'tags' | 'favorite' | 'notes' | 'agentNotes' | 'portForwards' | 'syncSource'
+  'group' | 'tags' | 'favorite' | 'notes' | 'agentNotes' | 'portForwards' | 'syncSource' | 'persistentSession'
 > {
-  if (!value) return { tags: [], favorite: false, portForwards: [] };
+  if (!value) return { tags: [], favorite: false, portForwards: [], persistentSession: false };
   try {
     const parsed = JSON.parse(value) as Record<string, unknown>;
     return {
@@ -352,10 +355,11 @@ function parseOrganizationMetadata(value: string | undefined): Pick<
       agentNotes: sanitizeAgentNotes(parsed.agentNotes),
       portForwards: sanitizePortForwardRules(parsed.portForwards),
       syncSource: sanitizeSyncSource(parsed.syncSource),
+      persistentSession: parsed.persistentSession === true,
     };
   } catch (error) {
     logger.error('ignored invalid profile organization metadata', error);
-    return { tags: [], favorite: false, portForwards: [] };
+    return { tags: [], favorite: false, portForwards: [], persistentSession: false };
   }
 }
 
@@ -446,6 +450,8 @@ function rowToProfile(row: ProfileRow): ConnectionProfile {
     authMethod: row.authMethod,
     keychainKeyId: row.keychainKeyId,
     jumpHost,
+    transportMode: row.transportMode ?? 'builtin',
+    opensshAlias: row.opensshAlias?.trim() || undefined,
     password: undefined,
     ...parseOrganizationMetadata(row.organizationJson),
     createdAt: row.createdAt,

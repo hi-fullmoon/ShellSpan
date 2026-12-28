@@ -12,7 +12,7 @@ import {
   invokeProfileMemorySummary,
 } from '@/lib/ipc/tauri';
 import { AGENT_MEMORY_UPDATED_EVENT } from '@/components/ai/workspace/ai-memory-tool-card';
-import type { SandboxMode, SandboxPolicy } from '@/types';
+import type { SandboxMode, SandboxPolicy, SshTransportMode } from '@/types';
 import type { ProfileApprovalRuleSummary, ProfileMemorySummary } from '@/types/agent-memory';
 import {
   AGENT_APPROVAL_RULES_UPDATED_EVENT,
@@ -25,6 +25,7 @@ import { ConnectionSudoPolicyDialog, type SudoPolicySummary } from './connection
 export interface ConnectionAgentSecurityPanelProps {
   profileId: string;
   username: string;
+  transportMode?: SshTransportMode;
   initialSandboxMode?: SandboxMode;
   hasUnsavedConnectionChanges: boolean;
   savingConnection: boolean;
@@ -54,6 +55,7 @@ type ApprovalRulesLoadState =
 export function ConnectionAgentSecurityPanel({
   profileId,
   username,
+  transportMode = 'builtin',
   initialSandboxMode,
   hasUnsavedConnectionChanges,
   savingConnection,
@@ -158,6 +160,7 @@ export function ConnectionAgentSecurityPanel({
   }, [initialSandboxMode, profileId, reloadVersion]);
 
   const isRootUser = username.trim().toLowerCase() === 'root';
+  const isSystemOpenSsh = transportMode === 'systemOpenSsh';
   const activeSandboxPolicy = sandboxState.policy;
   const activeSudoSummary = sudoState.summary;
   const isSudoDraftLock = Boolean(
@@ -227,7 +230,7 @@ export function ConnectionAgentSecurityPanel({
             <ConnectionSandboxDialog
               key={profileId}
               profileId={profileId}
-              disabled={hasUnsavedConnectionChanges}
+              disabled={hasUnsavedConnectionChanges || isSystemOpenSsh}
               triggerLabel={t('connection.security.configure')}
               triggerAriaLabel={t('connection.sandbox.manage')}
               triggerClassName="shrink-0"
@@ -237,6 +240,12 @@ export function ConnectionAgentSecurityPanel({
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
           <p>{t('connection.security.sandboxSummary')}</p>
+          {isSystemOpenSsh && (
+            <Alert surface="soft" size="sm" data-testid="connection-security-sandbox-openssh-alert">
+              <InfoIcon aria-hidden="true" />
+              <AlertDescription>{t('connection.security.sandboxSystemOpenSshHint')}</AlertDescription>
+            </Alert>
+          )}
           {activeSandboxPolicy?.workspace && (
             <div className="flex min-w-0 items-center gap-1 rounded-md border border-app-border bg-muted/40 px-2 py-1.5">
               <span className="shrink-0 text-muted-foreground">{t('connection.security.workspaceLabel')}</span>

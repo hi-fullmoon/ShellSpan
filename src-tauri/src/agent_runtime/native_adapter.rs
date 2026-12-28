@@ -3674,6 +3674,8 @@ mod host_memory_tests {
             ),
             created_at: 1,
             updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         })
         .unwrap();
 
@@ -3748,6 +3750,8 @@ mod file_reference_precache_tests {
                 organization_json: None,
                 created_at: 1,
                 updated_at: 1,
+                transport_mode: crate::models::SshTransportMode::Builtin,
+                openssh_alias: None,
             })
             .unwrap();
         let known_hosts = dir.path().join("known_hosts");

@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS profiles (
     auth_method TEXT NOT NULL CHECK(auth_method IN ('auto', 'password', 'key', 'agent', 'keyboardInteractive')),
     keychain_key_id TEXT,
     jump_host_config TEXT,
+    transport_mode TEXT NOT NULL DEFAULT 'builtin' CHECK(transport_mode IN ('builtin', 'systemOpenSsh')),
+    openssh_alias TEXT,
     organization_json TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -112,32 +114,12 @@ CREATE TABLE IF NOT EXISTS profile_sudo_policy (
     runner_json TEXT
 );
 
-CREATE TRIGGER IF NOT EXISTS revoke_sudo_policy_on_profile_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
-  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
-  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    DELETE FROM profile_sudo_policy WHERE profile_id = NEW.id;
-END;
-
 CREATE TABLE IF NOT EXISTS profile_sandbox (
     profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
     revision TEXT NOT NULL,
     policy_json TEXT NOT NULL,
     was_configured INTEGER NOT NULL DEFAULT 0
 );
-
-CREATE TRIGGER IF NOT EXISTS revise_sandbox_on_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
-  OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
-  OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    INSERT INTO profile_sandbox (profile_id, revision, policy_json)
-    VALUES (NEW.id, lower(hex(randomblob(16))), 'null')
-    ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
-END;
 
 CREATE TABLE IF NOT EXISTS sftp_remote_orphans (
     id INTEGER PRIMARY KEY,
@@ -181,20 +163,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_memory_profile_fact_key
 CREATE INDEX IF NOT EXISTS idx_agent_memory_scope_profile_status
     ON agent_memory_entries(scope, profile_id, status);
 
-CREATE TRIGGER IF NOT EXISTS invalidate_agent_memory_on_profile_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
-  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
-  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    DELETE FROM agent_memory_entries
-    WHERE profile_id = NEW.id AND (source = 'auto' OR status = 'proposed');
-
-    UPDATE agent_memory_entries
-    SET status = 'stale'
-    WHERE profile_id = NEW.id AND source != 'auto' AND status = 'active';
-END;
-
 CREATE TABLE IF NOT EXISTS profile_approval_rules (
     id TEXT PRIMARY KEY,
     profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -214,15 +182,6 @@ CREATE TABLE IF NOT EXISTS profile_approval_rules (
 
 CREATE INDEX IF NOT EXISTS idx_profile_approval_rules_profile_status
     ON profile_approval_rules(profile_id, status);
-
-CREATE TRIGGER IF NOT EXISTS revoke_approval_rules_on_profile_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
-  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
-  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    DELETE FROM profile_approval_rules WHERE profile_id = NEW.id;
-END;
 
 CREATE TABLE IF NOT EXISTS agent_session_digests (
     id TEXT PRIMARY KEY,
@@ -272,15 +231,6 @@ CREATE TRIGGER IF NOT EXISTS agent_session_digests_au AFTER UPDATE ON agent_sess
     VALUES (NEW.rowid, COALESCE(NEW.session_title, ''), NEW.user_request, NEW.outcome_summary, NEW.commands_summary);
 END;
 
-CREATE TRIGGER IF NOT EXISTS clear_digests_on_profile_identity_change
-AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
-WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
-  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
-  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
-BEGIN
-    DELETE FROM agent_session_digests WHERE profile_id = NEW.id;
-END;
-
 CREATE TABLE IF NOT EXISTS llm_usage_daily (
     day_local TEXT NOT NULL,
     provider_preset TEXT NOT NULL,
@@ -315,6 +265,70 @@ CREATE TABLE IF NOT EXISTS llm_usage_recorded_requests (
 
 CREATE INDEX IF NOT EXISTS idx_llm_usage_recorded_requests_time
     ON llm_usage_recorded_requests(recorded_at);
+";
+
+const PROFILE_IDENTITY_TRIGGERS: &str = "
+DROP TRIGGER IF EXISTS revoke_sudo_policy_on_profile_identity_change;
+CREATE TRIGGER revoke_sudo_policy_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config, transport_mode, openssh_alias ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+  OR OLD.transport_mode IS NOT NEW.transport_mode OR OLD.openssh_alias IS NOT NEW.openssh_alias
+BEGIN
+    DELETE FROM profile_sudo_policy WHERE profile_id = NEW.id;
+END;
+
+DROP TRIGGER IF EXISTS revise_sandbox_on_identity_change;
+CREATE TRIGGER revise_sandbox_on_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config, transport_mode, openssh_alias ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
+  OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
+  OR OLD.jump_host_config IS NOT NEW.jump_host_config
+  OR OLD.transport_mode IS NOT NEW.transport_mode OR OLD.openssh_alias IS NOT NEW.openssh_alias
+BEGIN
+    INSERT INTO profile_sandbox (profile_id, revision, policy_json)
+    VALUES (NEW.id, lower(hex(randomblob(16))), 'null')
+    ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
+END;
+
+DROP TRIGGER IF EXISTS invalidate_agent_memory_on_profile_identity_change;
+CREATE TRIGGER invalidate_agent_memory_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config, transport_mode, openssh_alias ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+  OR OLD.transport_mode IS NOT NEW.transport_mode OR OLD.openssh_alias IS NOT NEW.openssh_alias
+BEGIN
+    DELETE FROM agent_memory_entries
+    WHERE profile_id = NEW.id AND (source = 'auto' OR status = 'proposed');
+
+    UPDATE agent_memory_entries
+    SET status = 'stale'
+    WHERE profile_id = NEW.id AND source != 'auto' AND status = 'active';
+END;
+
+DROP TRIGGER IF EXISTS revoke_approval_rules_on_profile_identity_change;
+CREATE TRIGGER revoke_approval_rules_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config, transport_mode, openssh_alias ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+  OR OLD.transport_mode IS NOT NEW.transport_mode OR OLD.openssh_alias IS NOT NEW.openssh_alias
+BEGIN
+    DELETE FROM profile_approval_rules WHERE profile_id = NEW.id;
+END;
+
+DROP TRIGGER IF EXISTS clear_digests_on_profile_identity_change;
+CREATE TRIGGER clear_digests_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config, transport_mode, openssh_alias ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+  OR OLD.transport_mode IS NOT NEW.transport_mode OR OLD.openssh_alias IS NOT NEW.openssh_alias
+BEGIN
+    DELETE FROM agent_session_digests WHERE profile_id = NEW.id;
+END;
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -516,8 +530,37 @@ impl Database {
             .map_err(|e| format!("failed to start database initialization: {e}"))?;
         tx.execute_batch(SCHEMA)
             .map_err(|e| format!("failed to initialize database schema: {e}"))?;
+        Self::migrate_profiles_transport_columns(&tx)?;
+        tx.execute_batch(PROFILE_IDENTITY_TRIGGERS)
+            .map_err(|e| format!("failed to initialize profile identity triggers: {e}"))?;
         tx.commit()
             .map_err(|e| format!("failed to commit database initialization: {e}"))
+    }
+
+    fn migrate_profiles_transport_columns(conn: &Connection) -> Result<(), String> {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(profiles)")
+            .map_err(|e| format!("failed to inspect profiles schema: {e}"))?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| format!("failed to read profiles columns: {e}"))?
+            .collect::<Result<std::collections::HashSet<_>, _>>()
+            .map_err(|e| format!("failed to collect profiles columns: {e}"))?;
+        drop(stmt);
+
+        if !columns.contains("transport_mode") {
+            conn.execute(
+                "ALTER TABLE profiles ADD COLUMN transport_mode TEXT NOT NULL DEFAULT 'builtin' \
+                 CHECK(transport_mode IN ('builtin', 'systemOpenSsh'))",
+                [],
+            )
+            .map_err(|e| format!("failed to add transport_mode column: {e}"))?;
+        }
+        if !columns.contains("openssh_alias") {
+            conn.execute("ALTER TABLE profiles ADD COLUMN openssh_alias TEXT", [])
+                .map_err(|e| format!("failed to add openssh_alias column: {e}"))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn with_connection<T>(
@@ -882,50 +925,64 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, name, host, port, username, auth_method, \
-                 keychain_key_id, jump_host_config, organization_json, created_at, updated_at \
+                 keychain_key_id, jump_host_config, transport_mode, openssh_alias, \
+                 organization_json, created_at, updated_at \
                  FROM profiles ORDER BY name",
             )
             .map_err(|e| format!("failed to prepare list_profiles: {e}"))?;
         let rows = stmt
-            .query_map([], |row| {
-                Ok(crate::models::ProfileRow {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    host: row.get(2)?,
-                    port: row.get(3)?,
-                    username: row.get(4)?,
-                    auth_method: {
-                        let s: String = row.get(5)?;
-                        match s.as_str() {
-                            "auto" => crate::models::ProfileAuthMethod::Auto,
-                            "password" => crate::models::ProfileAuthMethod::Password,
-                            "key" => crate::models::ProfileAuthMethod::Key,
-                            "agent" => crate::models::ProfileAuthMethod::Agent,
-                            "keyboardInteractive" => {
-                                crate::models::ProfileAuthMethod::KeyboardInteractive
-                            }
-                            other => {
-                                return Err(rusqlite::Error::FromSqlConversionFailure(
-                                    5,
-                                    rusqlite::types::Type::Text,
-                                    Box::new(std::io::Error::new(
-                                        std::io::ErrorKind::InvalidData,
-                                        format!("unknown auth_method: {other}"),
-                                    )),
-                                ))
-                            }
-                        }
-                    },
-                    keychain_key_id: row.get(6)?,
-                    jump_host_config: row.get(7)?,
-                    organization_json: row.get(8)?,
-                    created_at: row.get(9)?,
-                    updated_at: row.get(10)?,
-                })
-            })
+            .query_map([], Self::map_profile_row)
             .map_err(|e| format!("failed to query profiles: {e}"))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("failed to collect profiles: {e}"))
+    }
+
+    fn map_profile_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::models::ProfileRow> {
+        let auth_str: String = row.get(5)?;
+        let auth_method = match auth_str.as_str() {
+            "auto" => crate::models::ProfileAuthMethod::Auto,
+            "password" => crate::models::ProfileAuthMethod::Password,
+            "key" => crate::models::ProfileAuthMethod::Key,
+            "agent" => crate::models::ProfileAuthMethod::Agent,
+            "keyboardInteractive" => crate::models::ProfileAuthMethod::KeyboardInteractive,
+            other => {
+                return Err(rusqlite::Error::FromSqlConversionFailure(
+                    5,
+                    rusqlite::types::Type::Text,
+                    Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("unknown auth_method: {other}"),
+                    )),
+                ))
+            }
+        };
+        let transport_str: String = row.get(8)?;
+        let transport_mode = crate::models::SshTransportMode::from_db_str(&transport_str)
+            .ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    8,
+                    rusqlite::types::Type::Text,
+                    Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("unknown transport_mode: {transport_str}"),
+                    )),
+                )
+            })?;
+        Ok(crate::models::ProfileRow {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            host: row.get(2)?,
+            port: row.get(3)?,
+            username: row.get(4)?,
+            auth_method,
+            keychain_key_id: row.get(6)?,
+            jump_host_config: row.get(7)?,
+            transport_mode,
+            openssh_alias: row.get(9)?,
+            organization_json: row.get(10)?,
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+        })
     }
 
     pub(crate) fn get_profile(
@@ -939,43 +996,11 @@ impl Database {
         let row = conn
             .query_row(
                 "SELECT id, name, host, port, username, auth_method, \
-                 keychain_key_id, jump_host_config, organization_json, created_at, updated_at \
+                 keychain_key_id, jump_host_config, transport_mode, openssh_alias, \
+                 organization_json, created_at, updated_at \
                  FROM profiles WHERE id = ?1",
                 params![id],
-                |row| {
-                    Ok(crate::models::ProfileRow {
-                        id: row.get(0)?,
-                        name: row.get(1)?,
-                        host: row.get(2)?,
-                        port: row.get(3)?,
-                        username: row.get(4)?,
-                        auth_method: {
-                            let s: String = row.get(5)?;
-                            match s.as_str() {
-                                "auto" => crate::models::ProfileAuthMethod::Auto,
-                                "password" => crate::models::ProfileAuthMethod::Password,
-                                "key" => crate::models::ProfileAuthMethod::Key,
-                                "agent" => crate::models::ProfileAuthMethod::Agent,
-                                "keyboardInteractive" => {
-                                    crate::models::ProfileAuthMethod::KeyboardInteractive
-                                }
-                                other => Err(rusqlite::Error::FromSqlConversionFailure(
-                                    5,
-                                    rusqlite::types::Type::Text,
-                                    Box::new(std::io::Error::new(
-                                        std::io::ErrorKind::InvalidData,
-                                        format!("unknown auth_method: {other}"),
-                                    )),
-                                ))?,
-                            }
-                        },
-                        keychain_key_id: row.get(6)?,
-                        jump_host_config: row.get(7)?,
-                        organization_json: row.get(8)?,
-                        created_at: row.get(9)?,
-                        updated_at: row.get(10)?,
-                    })
-                },
+                Self::map_profile_row,
             )
             .optional()
             .map_err(|e| format!("failed to get profile: {e}"))?;
@@ -989,8 +1014,9 @@ impl Database {
             .map_err(|e| format!("database lock poisoned: {e}"))?;
         conn.execute(
             "INSERT INTO profiles (id, name, host, port, username, auth_method, \
-             keychain_key_id, jump_host_config, organization_json, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             keychain_key_id, jump_host_config, transport_mode, openssh_alias, \
+             organization_json, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 profile.id,
                 profile.name,
@@ -1000,6 +1026,8 @@ impl Database {
                 profile.auth_method.as_str(),
                 profile.keychain_key_id,
                 profile.jump_host_config,
+                profile.transport_mode.as_str(),
+                profile.openssh_alias,
                 profile.organization_json,
                 profile.created_at,
                 profile.updated_at,
@@ -1021,8 +1049,8 @@ impl Database {
         let rows = conn
             .execute(
                 "UPDATE profiles SET name=?2, host=?3, port=?4, username=?5, auth_method=?6, \
-                 keychain_key_id=?7, jump_host_config=?8, \
-                 organization_json=?9, created_at=?10, updated_at=?11 WHERE id=?1",
+                 keychain_key_id=?7, jump_host_config=?8, transport_mode=?9, openssh_alias=?10, \
+                 organization_json=?11, created_at=?12, updated_at=?13 WHERE id=?1",
                 params![
                     id,
                     profile.name,
@@ -1032,6 +1060,8 @@ impl Database {
                     profile.auth_method.as_str(),
                     profile.keychain_key_id,
                     profile.jump_host_config,
+                    profile.transport_mode.as_str(),
+                    profile.openssh_alias,
                     profile.organization_json,
                     profile.created_at,
                     profile.updated_at,

@@ -28,6 +28,8 @@ fn isolated_ssh_preflight_authenticates_with_the_local_agent() {
             passphrase: None,
             identity_files: None,
             jump_host: None,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         },
         "ssh-agent-preflight".into(),
         &path,
@@ -56,6 +58,10 @@ fn session_request_summary_redacts_secret_values() {
         terminal_rows: 32,
         jump_host: None,
         replaces_session_id: None,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
+        persistent_session: false,
+        persistent_session_name: None,
     };
 
     let summary = summarize_session_request(&request);
@@ -231,6 +237,8 @@ fn cancelled_preflight_marks_every_unstarted_step_blocked() {
         passphrase: None,
         identity_files: None,
         jump_host: None,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     let cancelled = AtomicBool::new(true);
     let result = preflight_connection(
@@ -297,6 +305,8 @@ fn isolated_ssh_sftp_end_to_end() {
         passphrase: None,
         identity_files: None,
         jump_host: None,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
 
     let unknown_preflight = preflight_connection(

@@ -25,6 +25,8 @@ fn test_profile(id: &str, name: &str) -> ProfileRow {
         organization_json: None,
         created_at: 1000,
         updated_at: 2000,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     }
 }
 
@@ -583,6 +585,8 @@ fn auth_method_serialization_roundtrip() {
         organization_json: None,
         created_at: 1000,
         updated_at: 2000,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     db.insert_profile(&profile).unwrap();
 
@@ -612,6 +616,8 @@ fn jump_host_config_stored_as_json() {
         ),
         created_at: 1000,
         updated_at: 2000,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     db.insert_profile(&profile).unwrap();
 
@@ -716,6 +722,8 @@ fn profile_password_is_listed_with_password_kind_and_profile_key_type() {
         organization_json: None,
         created_at: 1,
         updated_at: 1,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     db.insert_profile(&profile).unwrap();
     db.upsert_key_credential(
@@ -757,6 +765,8 @@ fn clear_keychain_key_id_references_updates_matching_profiles() {
         organization_json: None,
         created_at: 1,
         updated_at: 1,
+        transport_mode: crate::models::SshTransportMode::Builtin,
+        openssh_alias: None,
     };
     db.insert_profile(&profile).unwrap();
 
@@ -795,6 +805,8 @@ fn key_reference_cleanup_includes_jump_hosts() {
             organization_json: None,
             created_at: 1,
             updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
     db.insert_profile(&profile).unwrap();
 
@@ -903,4 +915,89 @@ fn stores_and_reads_auto_auth_method_profile() {
 
     let listed = db.list_profiles().unwrap();
     assert_eq!(listed[0].auth_method, ProfileAuthMethod::Auto);
+}
+
+#[test]
+fn migrates_legacy_profiles_table_and_revokes_identity_policies_on_transport_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE profiles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                host TEXT NOT NULL,
+                port INTEGER NOT NULL DEFAULT 22,
+                username TEXT NOT NULL,
+                auth_method TEXT NOT NULL,
+                keychain_key_id TEXT,
+                jump_host_config TEXT,
+                organization_json TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT INTO profiles (id, name, host, port, username, auth_method, created_at, updated_at)
+            VALUES ('legacy-1', 'Legacy', '10.0.0.1', 22, 'ops', 'auto', 1, 1);",
+        )
+        .unwrap();
+    }
+
+    let db = Database::open(&db_path).unwrap();
+    let migrated = db.get_profile("legacy-1").unwrap().unwrap();
+    assert_eq!(
+        migrated.transport_mode,
+        crate::models::SshTransportMode::Builtin
+    );
+    assert_eq!(migrated.openssh_alias, None);
+
+    // Seed a sudo policy and sandbox row, then verify changing transport_mode invalidates both.
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT INTO profile_sudo_policy (profile_id, revision, operations_json) VALUES ('legacy-1', 'rev-1', '[]')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO profile_sandbox (profile_id, revision, policy_json) VALUES ('legacy-1', 'rev-1', 'null')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .unwrap();
+
+    let mut updated = migrated;
+    updated.transport_mode = crate::models::SshTransportMode::SystemOpenSsh;
+    updated.openssh_alias = Some("corp-bastion".to_string());
+    db.update_profile("legacy-1", &updated).unwrap();
+
+    let reloaded = db.get_profile("legacy-1").unwrap().unwrap();
+    assert_eq!(
+        reloaded.transport_mode,
+        crate::models::SshTransportMode::SystemOpenSsh
+    );
+    assert_eq!(reloaded.openssh_alias.as_deref(), Some("corp-bastion"));
+
+    let (sudo_count, sandbox_revision): (i64, String) = db
+        .with_connection(|conn| {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM profile_sudo_policy WHERE profile_id = 'legacy-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let rev: String = conn
+                .query_row(
+                    "SELECT revision FROM profile_sandbox WHERE profile_id = 'legacy-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            Ok((count, rev))
+        })
+        .unwrap();
+    assert_eq!(sudo_count, 0);
+    assert_ne!(sandbox_revision, "rev-1");
 }

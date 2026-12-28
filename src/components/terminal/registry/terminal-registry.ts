@@ -5,6 +5,11 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
 import { terminalFontStack } from '@/lib/terminal/terminal-font';
 import { decodeTerminalClipboardWrite } from '@/lib/terminal/terminal-osc52';
+import {
+  PredictiveLocalEchoEngine,
+  type PredictiveEchoContext,
+} from '@/lib/terminal/predictive-local-echo';
+import { RemotePortStreamScanner } from '@/lib/terminal/detected-remote-ports';
 import { findFileLinksInLine, findHttpLinksInLine, findLinksInTerminalBuffer, openTerminalFileLink, shouldActivateTerminalLink, terminalHttpUrl } from '@/lib/terminal/terminal-links';
 import { writeClipboardText } from '@/lib/clipboard';
 import { useAppStore } from '@/stores/appStore';
@@ -340,6 +345,9 @@ class TerminalControllerImpl implements TerminalController {
   private listenerGeneration = 0;
   private restoringDisplay = false;
   private readonly osc52WriteTimestamps: number[] = [];
+  private readonly predictiveEcho = new PredictiveLocalEchoEngine();
+  private predictiveEchoTimer: number | null = null;
+  private readonly remotePortScanner = new RemotePortStreamScanner();
   private preferences: TerminalDisplayPreferences;
   private linkProviderDisposable?: IDisposable;
   private resizeHandler?: ReturnType<typeof createTerminalResizeHandler>;
@@ -572,10 +580,60 @@ class TerminalControllerImpl implements TerminalController {
     return next;
   }
 
+  private cancelPredictiveEchoTimer(): void {
+    if (this.predictiveEchoTimer !== null) {
+      window.clearTimeout(this.predictiveEchoTimer);
+      this.predictiveEchoTimer = null;
+    }
+  }
+
+  private schedulePredictiveEchoFlush(): void {
+    this.cancelPredictiveEchoTimer();
+    if (this.predictiveEcho.pendingCount === 0) return;
+    this.predictiveEchoTimer = window.setTimeout(() => {
+      this.predictiveEchoTimer = null;
+      if (this.disposed) return;
+      const erase = this.predictiveEcho.flushStalePredictions();
+      if (erase) {
+        this.terminalWriter.write(erase);
+      }
+    }, 1_550);
+  }
+
+  private getPredictiveEchoContext(): PredictiveEchoContext {
+    const session = useTerminalStore.getState().sessions.find((item) => item.sessionId === this.sessionId);
+    const isRemoteSsh = Boolean(
+      session?.profileId
+      || session?.ptyInfo?.transportKind === 'sshPty'
+      || (session && !(session.host === 'local' && session.port === 0)),
+    );
+    return {
+      mode: useAppStore.getState().terminalPredictiveEcho,
+      isRemoteSsh,
+      isAlternateScreen: this.terminal.buffer.active.type === 'alternate',
+      isNativeInputOwned: this.inputMode === 'native-inline',
+      isReadOnly: this.isReadOnly(),
+    };
+  }
+
   private handleInput(data: string, broadcast = false): void {
     const status = this.getStatus(this.sessionId);
 
     if (status === 'connected') {
+      const inputSuppressed = [...this.userInputSuppressions].some((entry) => (
+        entry.shouldBlock ? entry.shouldBlock() : true
+      ));
+      if (!broadcast && !this.isReadOnly() && !inputSuppressed) {
+        const predicted = this.predictiveEcho.onUserInput(data, this.getPredictiveEchoContext());
+        if (predicted) {
+          this.terminalWriter.write(predicted);
+        }
+        if (this.predictiveEcho.pendingCount > 0) {
+          this.schedulePredictiveEchoFlush();
+        } else {
+          this.cancelPredictiveEchoTimer();
+        }
+      }
       void this.writeUserInput(data, broadcast).catch((error) => {
         logger.error(`Failed to write input to session ${this.sessionId}`, error);
         this.showWriteFailure(error);
@@ -827,7 +885,27 @@ class TerminalControllerImpl implements TerminalController {
           ? text.slice(-4096)
           : `${this.recentOutputTail}${text}`.slice(-4096);
       }
-      const displayPayload = this.filterSessionOutput(text);
+      const filteredPayload = this.filterSessionOutput(text);
+      const echoContext = this.getPredictiveEchoContext();
+      const displayPayload = echoContext.isRemoteSsh
+        ? this.predictiveEcho.onRemoteOutput(filteredPayload, echoContext)
+        : filteredPayload;
+      if (echoContext.isRemoteSsh) {
+        if (this.predictiveEcho.pendingCount > 0) {
+          this.schedulePredictiveEchoFlush();
+        } else {
+          this.cancelPredictiveEchoTimer();
+        }
+      }
+      if (text && echoContext.isRemoteSsh) {
+        const newlyDetected = this.remotePortScanner.push(text);
+        if (newlyDetected.length > 0) {
+          const store = useTerminalStore.getState();
+          for (const port of newlyDetected) {
+            store.addDetectedRemotePort(sessionId, port);
+          }
+        }
+      }
       for (const listener of this.outputListeners) {
         try {
           listener(text);
@@ -835,7 +913,12 @@ class TerminalControllerImpl implements TerminalController {
           logger.warn(`Terminal output subscriber failed for session ${sessionId}`, error);
         }
       }
-      this.writeVisibleSessionOutput(displayPayload);
+      if (filteredPayload) {
+        appendTerminalOutput(this.sessionId, filteredPayload);
+      }
+      if (displayPayload) {
+        this.writeSessionOutput(displayPayload);
+      }
     };
     let snapshotNeeded = false;
     let recovery: Promise<void> | undefined;
@@ -2070,6 +2153,9 @@ class TerminalControllerImpl implements TerminalController {
   rebindSession(sessionId: string, ptyInfo?: SessionPtyInfo, options?: RebindSessionOptions): void {
     if (this.disposed || sessionId === this.sessionId) return;
     this.cancelAutoReconnectTimer();
+    this.cancelPredictiveEchoTimer();
+    this.predictiveEcho.reset();
+    this.remotePortScanner.reset();
     this.restoringDisplay = false;
     this.failureMessage = undefined;
     this.disconnectedHintShown = false;
@@ -2298,6 +2384,9 @@ class TerminalControllerImpl implements TerminalController {
     logger.debug(`Terminal disposed for session ${this.sessionId}`);
     this.emitLifecycle({ type: 'disposed', sessionId: this.sessionId });
     this.cancelAutoReconnectTimer();
+    this.cancelPredictiveEchoTimer();
+    this.predictiveEcho.reset();
+    this.remotePortScanner.reset();
     this.cancelOutputResumeRetry();
     this.cancelResizeRetry();
     this.queuedResizeDimensions = null;

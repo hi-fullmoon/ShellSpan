@@ -17,6 +17,12 @@ vi.mock('@/hooks/useI18n', () => ({
 
 const tauriMocks = vi.hoisted(() => ({
   cancelPreflight: vi.fn(() => Promise.resolve()),
+  getSystemOpenSshStatus: vi.fn(() => Promise.resolve({
+    available: true,
+    binaryPath: '/usr/bin/ssh',
+    version: 'OpenSSH_9.9p1',
+    supportsControlMaster: true,
+  })),
   pickPrivateKey: vi.fn<() => Promise<string | null>>(() => Promise.resolve(null)),
   preflight: vi.fn(() => Promise.resolve({
     operationId: 'connection-preflight-test',
@@ -52,6 +58,7 @@ const tauriMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/ipc/tauri', () => ({
   invokeCancelConnectionPreflight: tauriMocks.cancelPreflight,
+  invokeGetSystemOpenSshStatus: tauriMocks.getSystemOpenSshStatus,
   invokePickPrivateKeyFile: tauriMocks.pickPrivateKey,
   invokePreflightConnection: tauriMocks.preflight,
   invokeReadTextFile: tauriMocks.readTextFile,
@@ -152,10 +159,10 @@ describe('ConnectionFormDrawer', () => {
     expect(authGroup).toHaveAttribute('data-variant', 'surface');
     expect(authGroup).toHaveClass('grid', 'h-8', 'w-full', 'grid-cols-3', 'rounded-lg');
 
-    const unpressedItem = document.body.querySelector(
+    const unpressedItem = authGroup.querySelector(
       '[data-slot="toggle-group-item"][aria-pressed="false"]',
     );
-    const pressedItem = document.body.querySelector(
+    const pressedItem = authGroup.querySelector(
       '[data-slot="toggle-group-item"][aria-pressed="true"]',
     );
     expect(unpressedItem).toHaveClass('h-7', 'rounded-md', 'text-xs', 'bg-transparent');
@@ -171,7 +178,7 @@ describe('ConnectionFormDrawer', () => {
     });
     fireEvent.click(jumpHostSwitch);
 
-    const authGroups = document.body.querySelectorAll('[data-slot="toggle-group"]');
+    const authGroups = screen.getAllByRole('group', { name: 'common.authMethod' });
     expect(authGroups).toHaveLength(2);
     const pressedItem = authGroups[1].querySelector(
       '[data-slot="toggle-group-item"][aria-pressed="true"]',
@@ -504,11 +511,11 @@ describe('ConnectionFormDrawer', () => {
   it('renders auto, password, and key options in the auth method toggle', () => {
     render(<ConnectionFormDrawer open={true} onClose={noop} onSubmit={noop} onConnect={noop} />);
 
-    const authGroup = document.body.querySelector('[data-slot="toggle-group"]');
+    const authGroup = screen.getByRole('group', { name: 'common.authMethod' });
     expect(authGroup).toHaveClass('grid', 'grid-cols-3');
 
     const labels = Array.from(
-      document.body.querySelectorAll('[data-slot="toggle-group-item"]'),
+      authGroup.querySelectorAll('[data-slot="toggle-group-item"]'),
     ).map((item) => item.textContent);
     expect(labels).toEqual([
       'connection.form.auth.auto',
@@ -517,7 +524,7 @@ describe('ConnectionFormDrawer', () => {
     ]);
 
     const autoButton = Array.from(
-      document.body.querySelectorAll('[data-slot="toggle-group-item"]'),
+      authGroup.querySelectorAll('[data-slot="toggle-group-item"]'),
     ).find((item) => item.textContent === 'connection.form.auth.auto') as HTMLElement;
     fireEvent.click(autoButton);
     expect(screen.getByText('connection.form.auth.autoHint')).toBeInTheDocument();
@@ -623,5 +630,115 @@ describe('ConnectionFormDrawer', () => {
     expect(keySelect).toHaveClass('rounded-md', 'bg-muted/50');
     expect(keySelect).not.toHaveClass('border-dashed');
     expect(keySelect).toHaveTextContent('connection.form.noKeychainKeys');
+  });
+
+  it('supports switching to System OpenSSH transport, validates alias safety, and submits without password', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(<ConnectionFormDrawer open={true} onClose={noop} onSubmit={onSubmit} onConnect={noop} />);
+
+    fireEvent.change(screen.getByLabelText('common.name'), { target: { value: 'Corp Bastion' } });
+    fireEvent.click(screen.getByRole('button', { name: 'connection.form.transport.systemOpenSsh' }));
+
+    expect(await screen.findByText('connection.form.transport.statusAvailable')).toBeInTheDocument();
+    expect(screen.getByText('connection.form.transport.authDelegatedHint')).toBeInTheDocument();
+
+    const aliasInput = screen.getByLabelText('connection.form.transport.opensshAlias');
+    fireEvent.change(aliasInput, { target: { value: '-oProxyCommand=evil' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+    expect(await screen.findByText('connection.form.validation.opensshAliasInvalid')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(aliasInput, { target: { value: 'corp-bastion' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'Corp Bastion',
+        host: 'corp-bastion',
+        transportMode: 'systemOpenSsh',
+        opensshAlias: 'corp-bastion',
+        authMethod: 'auto',
+      }));
+    });
+  });
+
+  it('disables Bubblewrap sandbox configuration with an explicit notice when editing a System OpenSSH profile', async () => {
+    render(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={noop}
+        onSubmit={noop}
+        onConnect={noop}
+        initial={{ ...profile, transportMode: 'systemOpenSsh', opensshAlias: 'corp-bastion' }}
+        initialTab="agentSecurity"
+      />,
+    );
+
+    expect(await screen.findByTestId('connection-security-sandbox-openssh-alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'connection.sandbox.manage' })).toBeDisabled();
+  });
+
+  it('persists the managed tmux persistent session toggle when enabled', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={noop}
+        onSubmit={onSubmit}
+        onConnect={noop}
+        initial={profile}
+      />,
+    );
+
+    const persistentSwitch = screen.getByRole('switch', {
+      name: 'connection.form.transport.persistentSession',
+    });
+    expect(persistentSwitch).not.toBeChecked();
+    fireEvent.click(persistentSwitch);
+    expect(persistentSwitch).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        persistentSession: true,
+      }));
+    });
+  });
+
+  it('hides jump host controls and omits jumpHost when System OpenSSH uses an OpenSSH alias', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={noop}
+        onSubmit={onSubmit}
+        onConnect={noop}
+        initial={{
+          ...profile,
+          transportMode: 'systemOpenSsh',
+          opensshAlias: 'corp-bastion',
+          jumpHost: {
+            host: 'old-bastion.internal',
+            port: 22,
+            username: 'ops',
+            authMethod: 'auto',
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('connection.form.transport.jumpHostDelegatedHint')).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'connection.form.useJumpHost' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const submitted = onSubmit.mock.calls[0]?.[0];
+    expect(submitted?.jumpHost).toBeUndefined();
+    expect(submitted?.opensshAlias).toBe('corp-bastion');
   });
 });

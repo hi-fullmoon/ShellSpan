@@ -364,6 +364,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const setTerminalCopyOnSelect = useAppStore((state) => state.setTerminalCopyOnSelect);
   const terminalScrollback = useAppStore((state) => state.terminalScrollback);
   const setTerminalScrollback = useAppStore((state) => state.setTerminalScrollback);
+  const terminalPredictiveEcho = useAppStore((state) => state.terminalPredictiveEcho);
+  const setTerminalPredictiveEcho = useAppStore((state) => state.setTerminalPredictiveEcho);
   const terminalMultiLinePasteWarning = useAppStore((state) => state.terminalMultiLinePasteWarning);
   const setTerminalMultiLinePasteWarning = useAppStore((state) => state.setTerminalMultiLinePasteWarning);
   const terminalLargePasteWarning = useAppStore((state) => state.terminalLargePasteWarning);
@@ -1402,6 +1404,36 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.terminal.osc52')} checked={terminalOsc52Policy === 'writeOnly'}
                       onCheckedChange={(enabled) => setTerminalOsc52Policy(enabled ? 'writeOnly' : 'disabled')} />
+                  </div>
+                </SettingRow>
+                <SettingRow
+                  targetId="terminal-predictive-echo"
+                  label={t('settings.terminal.predictiveEcho')}
+                  description={t('settings.terminal.predictiveEchoDescription')}
+                >
+                  <div className="flex justify-end">
+                    <ToggleGroup
+                      value={[terminalPredictiveEcho]}
+                      onValueChange={(next) => {
+                        const selected = next[0];
+                        if (selected === 'off' || selected === 'auto' || selected === 'always') {
+                          setTerminalPredictiveEcho(selected);
+                        }
+                      }}
+                      variant="surface"
+                      spacing={0.5}
+                      aria-label={t('settings.terminal.predictiveEcho')}
+                    >
+                      <ToggleGroupItem value="off" className="h-7 px-2.5 text-xs">
+                        {t('settings.terminal.predictiveEcho.off')}
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="auto" className="h-7 px-2.5 text-xs">
+                        {t('settings.terminal.predictiveEcho.auto')}
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="always" className="h-7 px-2.5 text-xs">
+                        {t('settings.terminal.predictiveEcho.always')}
+                      </ToggleGroupItem>
+                    </ToggleGroup>
                   </div>
                 </SettingRow>
                 <SettingRow

@@ -785,6 +785,11 @@ export const PortForwardPanel: React.FC = () => {
                                 <TableCell key="traffic" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[62rem]:table-cell')}>
                                   {runtime && (runtime.startedAt || runtime.bytesSent > 0 || runtime.bytesReceived > 0) ? (
                                     <div data-slot="port-forward-metrics" className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+                                      {runtime.transportMode === 'systemOpenSsh' ? (
+                                        <span className="truncate text-[11px] text-muted-foreground">
+                                          {t('portForward.systemOpenSshManaged')}
+                                        </span>
+                                      ) : (
                                       <div className="flex min-w-0 items-center gap-2 font-mono tabular-nums">
                                         <Tooltip>
                                           <TooltipTrigger
@@ -825,6 +830,7 @@ export const PortForwardPanel: React.FC = () => {
                                           </TooltipContent>
                                         </Tooltip>
                                       </div>
+                                      )}
                                       {runtime.startedAt ? (
                                         <span className="inline-flex items-center gap-1 truncate font-mono text-[11px] tabular-nums text-muted-foreground/75">
                                           <Clock3Icon className="size-3 shrink-0 opacity-70" aria-hidden />
@@ -944,6 +950,11 @@ export const PortForwardPanel: React.FC = () => {
                         data-slot="port-forward-metrics"
                         className="flex h-4 min-w-0 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground"
                       >
+                        {runtime.transportMode === 'systemOpenSsh' ? (
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {t('portForward.systemOpenSshManaged')}
+                          </span>
+                        ) : (
                         <div className="flex min-w-0 items-center gap-2 font-mono tabular-nums">
                           <Tooltip>
                             <TooltipTrigger
@@ -985,6 +996,7 @@ export const PortForwardPanel: React.FC = () => {
                             </TooltipContent>
                           </Tooltip>
                         </div>
+                        )}
                         {runtime.startedAt ? (
                           <Tooltip>
                             <TooltipTrigger

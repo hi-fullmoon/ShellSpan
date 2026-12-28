@@ -5,6 +5,7 @@ import type {
   OpenSshConfigHost,
   PortForwardRule,
   ProfileSyncSource,
+  SshTransportMode,
 } from '@/types';
 import { redactTerminalSecrets } from '@/lib/terminal/terminal-output-buffer';
 
@@ -18,6 +19,9 @@ export interface ConnectionImportCandidate {
   authMethod: AuthMethod;
   identityFile?: string;
   jumpHost?: Omit<JumpHostConfig, 'password' | 'keychainKeyId' | 'privateKeyData' | 'passphrase'>;
+  transportMode?: SshTransportMode;
+  opensshAlias?: string;
+  compatibilityReasons?: string[];
   group?: string;
   tags?: string[];
   favorite?: boolean;
@@ -176,6 +180,7 @@ export function parseOpenSshConfig(content: string): ConnectionImportCandidate[]
   const blocks: SshBlock[] = [];
   let current: SshBlock | undefined;
   let inUnsupportedMatch = false;
+  let sawMatchBlock = false;
 
   for (const rawLine of content.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
     const tokens = tokenize(rawLine.trim());
@@ -190,6 +195,7 @@ export function parseOpenSshConfig(content: string): ConnectionImportCandidate[]
     }
     if (key === 'match') {
       inUnsupportedMatch = true;
+      sawMatchBlock = true;
       current = undefined;
       continue;
     }
@@ -228,9 +234,45 @@ export function parseOpenSshConfig(content: string): ConnectionImportCandidate[]
     const proxyJumpValue = options.get('proxyjump');
     const jumpHost = parseProxyJump(proxyJumpValue);
     const warnings: string[] = [];
+    const compatibilityReasons: string[] = [];
     if (proxyJumpValue && !jumpHost && proxyJumpValue.toLowerCase() !== 'none') {
       warnings.push('unsupported-proxy-jump');
+      compatibilityReasons.push('multi-hop-proxy-jump');
     }
+    const proxyCommandValue = options.get('proxycommand');
+    if (proxyCommandValue && proxyCommandValue.toLowerCase() !== 'none') {
+      compatibilityReasons.push('proxy-command');
+    }
+    if (options.get('gssapiauthentication')?.toLowerCase() === 'yes') {
+      compatibilityReasons.push('gssapi-auth');
+    }
+    const lowerIdentity = identityFile?.toLowerCase() ?? '';
+    const securityKeyProvider = options.get('securitykeyprovider');
+    if (
+      lowerIdentity.includes('_sk')
+      || lowerIdentity.includes('-sk')
+      || (securityKeyProvider && securityKeyProvider.toLowerCase() !== 'none')
+    ) {
+      compatibilityReasons.push('hardware-security-key');
+    }
+    const identityAgent = options.get('identityagent');
+    if (identityAgent && identityAgent.toLowerCase() !== 'none') {
+      compatibilityReasons.push('identity-agent');
+    }
+    const controlMaster = options.get('controlmaster');
+    if (controlMaster && controlMaster.toLowerCase() !== 'no') {
+      compatibilityReasons.push('control-master');
+    }
+    if (sawMatchBlock) {
+      compatibilityReasons.push('match-block');
+    }
+    const recommendsSystemOpenSsh = compatibilityReasons.some((reason) => (
+      reason === 'proxy-command'
+      || reason === 'multi-hop-proxy-jump'
+      || reason === 'gssapi-auth'
+      || reason === 'hardware-security-key'
+      || reason === 'identity-agent'
+    ));
     candidates.push({
       id: `openssh:${alias}`,
       source: 'openssh',
@@ -238,9 +280,13 @@ export function parseOpenSshConfig(content: string): ConnectionImportCandidate[]
       host,
       port: parsePort(options.get('port')),
       username,
-      authMethod: identityFile ? 'key' : 'password',
-      identityFile,
+      authMethod: recommendsSystemOpenSsh ? 'auto' : (identityFile ? 'key' : 'password'),
+      identityFile: recommendsSystemOpenSsh ? undefined : identityFile,
       jumpHost,
+      ...(recommendsSystemOpenSsh
+        ? { transportMode: 'systemOpenSsh' as const, opensshAlias: alias }
+        : {}),
+      ...(compatibilityReasons.length > 0 ? { compatibilityReasons } : {}),
       warnings,
     });
   }
@@ -491,6 +537,8 @@ export async function importConnectionsTransactionally(
         authMethod: candidate.authMethod,
         keychainKeyId,
         jumpHost: candidate.jumpHost,
+        ...(candidate.transportMode ? { transportMode: candidate.transportMode } : {}),
+        ...(candidate.opensshAlias ? { opensshAlias: candidate.opensshAlias } : {}),
         group: candidate.group,
         tags: candidate.tags,
         favorite: candidate.favorite,
@@ -654,6 +702,9 @@ export async function syncOpenSshConfigProfiles(
           username: candidate.username,
           authMethod: 'auto',
           jumpHost: candidate.jumpHost,
+          ...(candidate.recommendedTransport === 'systemOpenSsh'
+            ? { transportMode: 'systemOpenSsh' as const, opensshAlias: candidate.alias }
+            : {}),
           group: OPENSSH_SYNC_GROUP,
           syncSource: nextSyncSource,
         });

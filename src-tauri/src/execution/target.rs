@@ -87,7 +87,10 @@ pub(crate) fn revalidate_frozen_target_identity(
         message: error.message.to_string(),
     })?;
 
-    if &current != target {
+    if &current != target
+        || profile.transport_mode != connection.transport_mode
+        || profile.openssh_alias != connection.openssh_alias
+    {
         return Err(TargetRevalidationError {
             category: ExecutionErrorCategory::TargetMismatch,
             message: "stored profile identity does not match the frozen target".to_string(),
@@ -113,6 +116,8 @@ mod tests {
             auth_method: ProfileAuthMethod::Password,
             keychain_key_id: None,
             jump_host_config,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
             organization_json: None,
             created_at: 1,
             updated_at: 1,
@@ -131,6 +136,8 @@ mod tests {
             passphrase: None,
             identity_files: None,
             jump_host,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         }
     }
 

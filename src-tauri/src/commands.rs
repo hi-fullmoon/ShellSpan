@@ -499,12 +499,21 @@ pub(crate) struct KeyCredentialResponse {
 }
 
 #[tauri::command]
+pub(crate) async fn get_system_openssh_status() -> Result<crate::models::SystemOpenSshStatus, String>
+{
+    tauri::async_runtime::spawn_blocking(crate::system_ssh::system_openssh_status)
+        .await
+        .map_err(|error| format!("failed to probe system OpenSSH: {error}"))
+}
+
+#[tauri::command]
 pub(crate) async fn create_session(
     app: AppHandle,
     webview: tauri::Webview,
     state: State<'_, SessionManager>,
     pool: State<'_, SftpPool>,
     credentials: State<'_, crate::keychain::CredentialManager>,
+    control_masters: State<'_, crate::system_ssh::ControlMasterManager>,
     request: SessionCreateRequest,
     connection_started: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<SessionSummary, CreateSessionError> {
@@ -513,6 +522,7 @@ pub(crate) async fn create_session(
         state.inner(),
         pool.inner(),
         credentials.inner(),
+        control_masters.inner(),
         request,
         connection_started.map(|id| id.channel_on(webview)),
     )
@@ -524,9 +534,28 @@ async fn create_remote_terminal_session(
     state: &SessionManager,
     pool: &SftpPool,
     credentials: &crate::keychain::CredentialManager,
+    control_masters: &crate::system_ssh::ControlMasterManager,
     mut request: SessionCreateRequest,
     connection_started: Option<tauri::ipc::Channel<String>>,
 ) -> Result<SessionSummary, CreateSessionError> {
+    if request.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        let state = state.clone();
+        let control_masters = control_masters.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            create_system_openssh_session_blocking(
+                app,
+                &state,
+                &control_masters,
+                request,
+                connection_started,
+            )
+        })
+        .await
+        .map_err(|_| CreateSessionError::Other {
+            message: "system OpenSSH terminal worker failed".to_string(),
+        })?;
+    }
+
     validate_connection_fields(&request.host, &request.username).map_err(|message| {
         error!("SSH session validation failed: {message}");
         CreateSessionError::Other { message }
@@ -746,6 +775,529 @@ async fn create_remote_terminal_session(
             Err(create_error)
         }
     }
+}
+
+fn create_system_openssh_session_blocking(
+    app: AppHandle,
+    state: &SessionManager,
+    control_masters: &crate::system_ssh::ControlMasterManager,
+    request: SessionCreateRequest,
+    connection_started: Option<tauri::ipc::Channel<String>>,
+) -> Result<SessionSummary, CreateSessionError> {
+    let target = crate::system_ssh::args::SystemSshTarget::from_session_request(&request)
+        .map_err(|message| CreateSessionError::Other { message })?;
+    let binary = crate::system_ssh::binary::discover_system_ssh().ok_or_else(|| {
+        CreateSessionError::Other {
+            message: "System OpenSSH client (`ssh`) was not found on this machine".to_string(),
+        }
+    })?;
+    let control_socket = control_masters.socket_path_for(&binary.path, &target);
+    let persistent_command = if request.persistent_session {
+        let name = request
+            .persistent_session_name
+            .clone()
+            .unwrap_or_else(|| format!("ss-{}", &Uuid::new_v4().simple().to_string()[..16]));
+        Some(
+            crate::persistent_session::build_persistent_tmux_command(
+                &name,
+                request.initial_directory.as_deref(),
+            )
+            .map_err(|message| CreateSessionError::Other { message })?,
+        )
+    } else {
+        None
+    };
+    let mut args = crate::system_ssh::args::build_ssh_args(
+        &target,
+        crate::system_ssh::args::SystemSshCommandKind::InteractiveTerminal,
+        control_socket.as_deref(),
+        if persistent_command.is_some() {
+            None
+        } else {
+            request.initial_directory.as_deref()
+        },
+    )
+    .map_err(|message| CreateSessionError::Other { message })?;
+    if let Some(cmd) = persistent_command {
+        args.push(std::ffi::OsString::from(cmd));
+    }
+
+    let terminal_broker_enabled = app
+        .try_state::<crate::agent_runtime::AgentRuntime>()
+        .ok_or_else(|| CreateSessionError::Other {
+            message: "terminal broker runtime is unavailable".into(),
+        })?
+        .terminal_broker_snapshot(None)
+        .map_err(|message| CreateSessionError::Other { message })?
+        .rollout
+        .enabled;
+
+    let session_id = Uuid::new_v4().to_string();
+    let display_host = request
+        .openssh_alias
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&request.host)
+        .to_string();
+    let mut summary = SessionSummary {
+        session_id: session_id.clone(),
+        title: request.name.clone(),
+        host: display_host,
+        port: request.port,
+        username: request.username.clone(),
+        terminal_session_id: None,
+        terminal_generation: None,
+        pty_info: crate::models::SessionPtyInfo::ssh(),
+    };
+
+    let cols = u16::try_from(request.terminal_cols.clamp(1, u32::from(u16::MAX))).unwrap_or(80);
+    let rows = u16::try_from(request.terminal_rows.clamp(1, u32::from(u16::MAX))).unwrap_or(24);
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| CreateSessionError::Other {
+            message: format!("failed to allocate PTY for system OpenSSH: {error}"),
+        })?;
+
+    let mut command = CommandBuilder::new(&binary.path);
+    configure_local_terminal_environment(&mut command);
+    for arg in &args {
+        command.arg(arg);
+    }
+
+    let writer = crate::local_terminal_input::take_writer(
+        pair.master.as_ref(),
+        TerminalShellKind::Unsupported,
+    )
+    .map_err(|error| CreateSessionError::Other {
+        message: format!("failed to open system OpenSSH PTY writer: {error}"),
+    })?;
+    let mut child =
+        pair.slave
+            .spawn_command(command)
+            .map_err(|error| CreateSessionError::Other {
+                message: format!("failed to start system OpenSSH process: {error}"),
+            })?;
+    drop(pair.slave);
+    let mut reader = match pair.master.try_clone_reader() {
+        Ok(reader) => reader,
+        Err(error) => {
+            let master = pair.master;
+            let cleanup_errors = terminate_failed_local_child(child.as_mut(), move || {
+                drop(writer);
+                drop(master);
+            });
+            return Err(CreateSessionError::Other {
+                message: attachment_failure_message(
+                    &format!("failed to read system OpenSSH PTY: {error}"),
+                    cleanup_errors,
+                ),
+            });
+        }
+    };
+    let master = pair.master;
+    let (tx, rx) = unbounded::<SessionCommand>();
+    let (output_state_tx, output_state_rx) = bounded::<()>(1);
+    let output_ready = Arc::new(AtomicBool::new(false));
+    let output_paused = Arc::new(AtomicBool::new(false));
+    let worker_shutdown = match state.insert_with_shutdown(
+        session_id.clone(),
+        ManagedSession {
+            sender: SessionCommandSender::Event(tx),
+            waker: None,
+            output_state_sender: Some(output_state_tx),
+            status: StatusEvent {
+                session_id: session_id.clone(),
+                status: SessionStatus::Connected,
+                message: Some("system OpenSSH connected".to_string()),
+            },
+            output_ready: output_ready.clone(),
+            output_paused: output_paused.clone(),
+            terminal_kind: SessionTerminalKind::Remote,
+            identity: SessionIdentity {
+                title: summary.title.clone(),
+                host: summary.host.clone(),
+                port: summary.port,
+                username: summary.username.clone(),
+            },
+        },
+    ) {
+        Ok(sender) => sender,
+        Err(message) => {
+            let cleanup_errors = terminate_failed_local_child(child.as_mut(), move || {
+                drop(writer);
+                drop(master);
+                drop(reader);
+            });
+            return Err(CreateSessionError::Other {
+                message: attachment_failure_message(&message, cleanup_errors),
+            });
+        }
+    };
+
+    if let Some(started) = connection_started {
+        if let Err(error) = started.send(session_id.clone()) {
+            let cleanup_errors = terminate_failed_local_child(child.as_mut(), move || {
+                drop(writer);
+                drop(master);
+                drop(reader);
+            });
+            let _ = remove_failed_session_registration(state, &session_id);
+            return Err(CreateSessionError::Other {
+                message: attachment_failure_message(
+                    &format!("failed to publish system OpenSSH handle: {error}"),
+                    cleanup_errors,
+                ),
+            });
+        }
+    }
+
+    let broker_attachment = app
+        .try_state::<crate::agent_runtime::AgentRuntime>()
+        .ok_or_else(|| "terminal broker runtime is unavailable".to_string())
+        .and_then(|runtime| {
+            runtime.attach_native_terminal_transport(
+                &session_id,
+                request.replaces_session_id.as_deref(),
+                summary.pty_info.transport_kind,
+                crate::terminal_broker::TerminalGeometry::new(u32::from(cols), u32::from(rows)),
+                crate::terminal_command::protocol::InputMode::Raw,
+            )
+        });
+    match broker_attachment {
+        Ok(Some(attachment)) => {
+            summary.terminal_session_id = Some(attachment.terminal_session_id);
+            summary.terminal_generation = Some(attachment.terminal_generation);
+            summary.pty_info.input_mode = Some(crate::terminal_command::protocol::InputMode::Raw);
+        }
+        Ok(None) if !terminal_broker_enabled => {}
+        Ok(None) => {
+            return Err(CreateSessionError::Other {
+                message: rollback_local_broker_attachment_failure(
+                    state,
+                    &session_id,
+                    child.as_mut(),
+                    move || {
+                        drop(writer);
+                        drop(master);
+                        drop(reader);
+                    },
+                    "system OpenSSH transport connected without a required broker attachment",
+                ),
+            });
+        }
+        Err(error) => {
+            return Err(CreateSessionError::Other {
+                message: rollback_local_broker_attachment_failure(
+                    state,
+                    &session_id,
+                    child.as_mut(),
+                    move || {
+                        drop(writer);
+                        drop(master);
+                        drop(reader);
+                    },
+                    &error,
+                ),
+            });
+        }
+    }
+
+    let worker_id = session_id.clone();
+    let worker_output_ready = output_ready;
+    let worker_output_paused = output_paused;
+    let worker_identity = SessionIdentity {
+        title: summary.title.clone(),
+        host: summary.host.clone(),
+        port: summary.port,
+        username: summary.username.clone(),
+    };
+    let control_masters_for_exit = control_masters.clone();
+    let binary_for_exit = binary.path.clone();
+    let target_for_exit = target.clone();
+    let socket_for_exit = control_socket.clone();
+
+    thread::spawn(move || {
+        let mut input_pump = {
+            let event_app = app.clone();
+            let event_id = worker_id.clone();
+            crate::local_terminal_input::LocalInputPump::spawn(
+                writer,
+                master,
+                #[cfg(any(unix, windows))]
+                None,
+                worker_id.clone(),
+                move || {
+                    if let Some(runtime) =
+                        event_app.try_state::<crate::agent_runtime::AgentRuntime>()
+                    {
+                        let _ = runtime.native_terminal_control_closed(&event_id);
+                    }
+                    emit_terminal_integration_state(&event_app, &event_id);
+                },
+            )
+        };
+        let (output_tx, output_rx) = bounded::<Vec<u8>>(LOCAL_OUTPUT_QUEUE_CAPACITY);
+        let (child_exit_tx, child_exit_rx) = bounded::<Option<u32>>(1);
+        #[cfg(unix)]
+        let child_pid = child.process_id();
+        let mut child_killer = child.clone_killer();
+        let child_handle = thread::spawn(move || {
+            let exit_code = child.wait().ok().map(|status| status.exit_code());
+            let _ = child_exit_tx.send(exit_code);
+        });
+        let reader_id = worker_id.clone();
+        let reader_handle = thread::spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Err(error) => {
+                        warn!("System OpenSSH reader failed session_id={reader_id}: {error}");
+                        break;
+                    }
+                    Ok(count) => {
+                        if output_tx.send(buffer[..count].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        let _ = emit_status(
+            &app,
+            &worker_id,
+            SessionStatus::Connected,
+            Some("system OpenSSH connected".to_string()),
+        );
+        let mut buffered_output: Vec<String> = Vec::new();
+        let mut buffered_bytes = 0_usize;
+        let output_wait_started = Instant::now();
+        let mut output_live = false;
+        let mut closed_by_user = false;
+        let mut controller_dropped = false;
+        let mut child_exit_code: Option<Option<u32>> = None;
+        let mut reader_closed = false;
+        let mut pending_bytes: Vec<u8> = Vec::new();
+        let mut pending_output = String::new();
+        let never_output: Receiver<Vec<u8>> = never();
+        let never_timeout: Receiver<Instant> = never();
+        let startup_timeout = after(LOCAL_OUTPUT_READY_TIMEOUT);
+
+        loop {
+            let output_paused = worker_output_paused.load(AtomicOrdering::Relaxed);
+            if should_release_local_startup_output(
+                output_live,
+                output_paused,
+                worker_output_ready.load(AtomicOrdering::Relaxed),
+                output_wait_started.elapsed(),
+                buffered_bytes,
+            ) {
+                output_live = true;
+                for chunk in buffered_output.drain(..) {
+                    let _ = emit_data(&app, &worker_id, chunk);
+                }
+            }
+
+            let selectable_output = if output_paused || reader_closed {
+                &never_output
+            } else {
+                &output_rx
+            };
+            let selectable_startup_timeout = if !output_live && !output_paused {
+                &startup_timeout
+            } else {
+                &never_timeout
+            };
+            crossbeam_channel::select_biased! {
+                recv(rx) -> command => match command {
+                    Ok(cmd @ (SessionCommand::Write(_)
+                        | SessionCommand::WriteBytes(_)
+                        | SessionCommand::NativeControl(_)
+                        | SessionCommand::Resize { .. })) => {
+                        if let Err(error) = input_pump.send(cmd) {
+                            warn!("System OpenSSH input unavailable session_id={worker_id}: {error}");
+                        }
+                    }
+                    #[cfg(any(windows, test))]
+                    Ok(SessionCommand::StartupReady) => {}
+                    Ok(SessionCommand::Close) => {
+                        closed_by_user = true;
+                        worker_output_paused.store(false, AtomicOrdering::Relaxed);
+                        let _ = child_killer.kill();
+                        break;
+                    }
+                    Err(_) => {
+                        controller_dropped = true;
+                        worker_output_paused.store(false, AtomicOrdering::Relaxed);
+                        let _ = child_killer.kill();
+                        break;
+                    }
+                },
+                recv(child_exit_rx) -> exit => {
+                    child_exit_code = Some(exit.ok().flatten());
+                    break;
+                },
+                recv(output_state_rx) -> _ => {},
+                recv(selectable_output) -> output => match output {
+                    Ok(bytes) => {
+                        observe_terminal_raw_output(&app, &worker_id, &bytes);
+                        pending_bytes.extend_from_slice(&bytes);
+                        for extra in output_rx
+                            .try_iter()
+                            .take(LOCAL_OUTPUT_DRAIN_BUDGET.saturating_sub(1))
+                        {
+                            observe_terminal_raw_output(&app, &worker_id, &extra);
+                            pending_bytes.extend_from_slice(&extra);
+                        }
+                        drain_decoded_output(&mut pending_bytes, &mut pending_output);
+                        if !pending_output.is_empty() {
+                            if output_live {
+                                let _ = emit_data(&app, &worker_id, std::mem::take(&mut pending_output));
+                            } else {
+                                buffered_bytes += pending_output.len();
+                                buffered_output.push(std::mem::take(&mut pending_output));
+                            }
+                        }
+                    }
+                    Err(_) => reader_closed = true,
+                },
+                recv(selectable_startup_timeout) -> _ => {},
+            }
+        }
+
+        worker_output_paused.store(false, AtomicOrdering::Relaxed);
+        input_pump.stop();
+        let mut input_closed = false;
+        let shutdown_timeout = after(LOCAL_READER_SHUTDOWN_TIMEOUT);
+        while !reader_closed || child_exit_code.is_none() || !input_closed {
+            let selectable_output = if reader_closed {
+                &never_output
+            } else {
+                &output_rx
+            };
+            let never_child: Receiver<Option<u32>> = never();
+            let selectable_child = if child_exit_code.is_some() {
+                &never_child
+            } else {
+                &child_exit_rx
+            };
+            let never_input: Receiver<()> = never();
+            let selectable_input = if input_closed {
+                &never_input
+            } else {
+                input_pump.finished()
+            };
+            crossbeam_channel::select_biased! {
+                recv(shutdown_timeout) -> _ => {
+                    #[cfg(unix)]
+                    if child_exit_code.is_none() || !reader_closed {
+                        if let Some(pid) = child_pid {
+                            let pgid = pid as libc::pid_t;
+                            if pgid > 0 {
+                                let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+                            }
+                        }
+                    }
+                    break;
+                },
+                recv(selectable_output) -> output => match output {
+                    Ok(bytes) => {
+                        observe_terminal_raw_output(&app, &worker_id, &bytes);
+                        pending_bytes.extend_from_slice(&bytes);
+                    }
+                    Err(_) => reader_closed = true,
+                },
+                recv(selectable_child) -> exit => {
+                    child_exit_code = Some(exit.ok().flatten());
+                },
+                recv(selectable_input) -> _ => input_closed = true,
+            }
+        }
+        if input_closed {
+            let _ = input_pump.join_finished();
+        }
+        if reader_closed {
+            let _ = reader_handle.join();
+        }
+        if child_exit_code.is_some() {
+            let _ = child_handle.join();
+        }
+        while let Ok(bytes) = output_rx.try_recv() {
+            observe_terminal_raw_output(&app, &worker_id, &bytes);
+            pending_bytes.extend_from_slice(&bytes);
+        }
+        drain_decoded_output(&mut pending_bytes, &mut pending_output);
+        if !pending_output.is_empty() {
+            buffered_output.push(std::mem::take(&mut pending_output));
+        }
+        if output_live || worker_output_ready.load(AtomicOrdering::Relaxed) {
+            for chunk in buffered_output.drain(..) {
+                let _ = emit_data(&app, &worker_id, chunk);
+            }
+            flush_pending_output(&app, &worker_id, &mut pending_bytes, &mut pending_output);
+        }
+
+        let raw_exit_code = child_exit_code.flatten();
+        // OpenSSH exits 255 on transport errors (dropped TCP / broken pipe).
+        let retryable = !closed_by_user && !controller_dropped && raw_exit_code == Some(255);
+        if retryable {
+            if let Some(socket_path) = socket_for_exit.as_deref() {
+                if !control_masters_for_exit.is_master_alive(
+                    &binary_for_exit,
+                    &target_for_exit,
+                    socket_path,
+                ) {
+                    control_masters_for_exit.close_master(
+                        &binary_for_exit,
+                        &target_for_exit,
+                        socket_path,
+                    );
+                }
+            }
+        }
+        let reason = if closed_by_user {
+            "system OpenSSH session closed"
+        } else if retryable {
+            "ssh transport disconnected (system OpenSSH exited with status 255)"
+        } else {
+            "system OpenSSH session exited"
+        };
+        let _ = emit_status(
+            &app,
+            &worker_id,
+            SessionStatus::Disconnected,
+            Some(reason.to_string()),
+        );
+        let _ = emit_closed(
+            &app,
+            &worker_id,
+            Some(worker_identity),
+            Some(reason.to_string()),
+            if closed_by_user {
+                ClosedReasonKind::LocalClose
+            } else {
+                ClosedReasonKind::RemoteExit
+            },
+            retryable,
+        );
+        let _ = worker_shutdown.send(());
+    });
+
+    info!(
+        "Created system OpenSSH session session_id={} host={} binary={}",
+        session_id,
+        summary.host,
+        binary.path.display()
+    );
+    Ok(summary)
 }
 
 #[derive(Serialize)]
@@ -3506,6 +4058,10 @@ pub(crate) async fn disconnect_sftp(
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if request.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+            crate::system_ssh::sftp::invalidate_pooled_system_sftp(&request);
+            return Ok(());
+        }
         // The pool key hashes the resolved credentials, so keychain references
         // must be resolved here exactly as the connecting commands do.
         resolve_keychain_key_for_remote(&credentials, &mut request)
@@ -4609,6 +5165,9 @@ pub(crate) fn resolve_keychain_key_for_remote(
     credentials: &crate::keychain::CredentialManager,
     request: &mut RemoteConnectionRequest,
 ) -> Result<(), String> {
+    if request.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        return Ok(());
+    }
     if let Some(key_id) = request.keychain_key_id.as_deref() {
         if request.private_key_data.is_none() {
             request.private_key_data = Some(load_keychain_private_key(credentials, key_id)?);
@@ -4666,16 +5225,25 @@ pub(crate) fn start_port_forward(
         "Starting port forward operation_id={} profile_id={} config_id={}",
         request.operation_id, request.profile_id, request.forward.id
     );
-    validate_connection_fields(&request.connection.host, &request.connection.username)?;
+    let is_system_openssh =
+        request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh;
+    if is_system_openssh {
+        crate::system_ssh::args::SystemSshTarget::from_remote_request(&request.connection)?;
+    } else {
+        validate_connection_fields(&request.connection.host, &request.connection.username)?;
+    }
     crate::port_forward::validate_start_request(&request)?;
     let known_hosts = crate::known_hosts::known_hosts_path(&app)?;
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)?;
+    if !is_system_openssh {
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)?;
+    }
 
-    let local_listener = if request.forward.kind != crate::models::PortForwardKind::Remote {
-        Some(crate::port_forward::bind_local_listener(&request.forward)?)
-    } else {
-        None
-    };
+    let local_listener =
+        if !is_system_openssh && request.forward.kind != crate::models::PortForwardKind::Remote {
+            Some(crate::port_forward::bind_local_listener(&request.forward)?)
+        } else {
+            None
+        };
     let cancel_flag = forwards_state.register(&request)?;
     let runtime = forwards_state
         .list()?
@@ -4761,6 +5329,7 @@ pub(crate) async fn preflight_connection(
     app: AppHandle,
     credentials: State<'_, crate::keychain::CredentialManager>,
     preflights: State<'_, PreflightCancellationRegistry>,
+    control_masters: State<'_, crate::system_ssh::ControlMasterManager>,
     mut request: ConnectionPreflightRequest,
 ) -> Result<ConnectionPreflightResult, String> {
     if request.operation_id.is_empty()
@@ -4780,8 +5349,31 @@ pub(crate) async fn preflight_connection(
         return Err("invalid connection preflight operation id".to_string());
     }
 
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)?;
     let operation_id = request.operation_id.clone();
+    if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
+        let cancel_flag = preflights.register(operation_id.clone())?;
+        let control_masters = control_masters.inner().clone();
+        let task_operation_id = operation_id.clone();
+        info!("Starting system OpenSSH preflight operation_id={operation_id}");
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            crate::system_ssh::preflight::preflight_system_openssh(
+                request.connection,
+                task_operation_id,
+                &control_masters,
+                &cancel_flag,
+            )
+        })
+        .await;
+        let _ = preflights.remove(&operation_id);
+        let result = result.map_err(|error| format!("failed to join preflight task: {error}"))?;
+        info!(
+            "Finished system OpenSSH preflight operation_id={} status={:?}",
+            operation_id, result.status
+        );
+        return Ok(result);
+    }
+
+    resolve_keychain_key_for_remote(&credentials, &mut request.connection)?;
     let endpoint = summarize_remote_connection_request(&request.connection);
     let known_hosts_path = crate::known_hosts::known_hosts_path(&app)?;
     let cancel_flag = preflights.register(operation_id.clone())?;
@@ -5261,6 +5853,8 @@ fn remote_connection_request_from_session(
         passphrase: request.passphrase.clone(),
         identity_files: request.identity_files.clone(),
         jump_host: request.jump_host.clone(),
+        transport_mode: request.transport_mode,
+        openssh_alias: request.openssh_alias.clone(),
     }
 }
 

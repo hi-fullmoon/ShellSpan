@@ -410,6 +410,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     aliases: ['osc52', 'osc 52', 'clipboard', 'remote copy', 'tmux', 'vim', '剪贴板'],
   },
   {
+    id: 'terminal-predictive-echo',
+    section: 'terminal',
+    sectionTitleKey: 'settings.terminal.title',
+    groupTitleKey: 'settings.terminal.groupInteraction',
+    titleKey: 'settings.terminal.predictiveEcho',
+    descriptionKey: 'settings.terminal.predictiveEchoDescription',
+    aliases: ['predictive', 'local echo', 'mosh', 'latency', 'lag', '弱网', '预测', '回显', '延迟'],
+  },
+  {
     id: 'terminal-trim-trailing-whitespace',
     section: 'terminal',
     sectionTitleKey: 'settings.terminal.title',

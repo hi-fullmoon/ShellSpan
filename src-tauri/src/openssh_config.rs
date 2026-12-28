@@ -4,7 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::models::{AuthMethod, OpenSshConfigHost, OpenSshConfigJumpHost, OpenSshConfigSnapshot};
+use crate::models::{
+    AuthMethod, OpenSshConfigHost, OpenSshConfigJumpHost, OpenSshConfigSnapshot, SshTransportMode,
+};
 
 const MAX_INCLUDE_DEPTH: usize = 8;
 const MAX_CONFIG_FILE_BYTES: u64 = 1_048_576;
@@ -172,6 +174,7 @@ struct ParserState {
     blocks: Vec<SshBlock>,
     active_block_index: Option<usize>,
     in_unsupported_match: bool,
+    saw_match_block: bool,
 }
 
 fn tokenize(line: &str) -> Vec<String> {
@@ -285,6 +288,7 @@ fn parse_config_lines(
         }
         if key == "match" {
             state.in_unsupported_match = true;
+            state.saw_match_block = true;
             state.active_block_index = None;
             continue;
         }
@@ -514,11 +518,67 @@ fn materialize_hosts(
         let proxy_jump_raw = options.scalars.get("proxyjump").map(String::as_str);
         let jump_host = parse_proxy_jump(proxy_jump_raw, default_username);
         let mut warnings = Vec::new();
+        let mut compatibility_reasons = Vec::new();
         if let Some(raw) = proxy_jump_raw {
             if jump_host.is_none() && !raw.eq_ignore_ascii_case("none") {
                 warnings.push("unsupported-proxy-jump".to_string());
+                compatibility_reasons.push("multi-hop-proxy-jump".to_string());
             }
         }
+        if options
+            .scalars
+            .get("proxycommand")
+            .is_some_and(|v| !v.trim().is_empty() && !v.eq_ignore_ascii_case("none"))
+        {
+            compatibility_reasons.push("proxy-command".to_string());
+        }
+        if options
+            .scalars
+            .get("gssapiauthentication")
+            .is_some_and(|v| v.eq_ignore_ascii_case("yes"))
+        {
+            compatibility_reasons.push("gssapi-auth".to_string());
+        }
+        let has_sk_identity = options.identity_files.iter().any(|path| {
+            let lower = path.to_ascii_lowercase();
+            lower.contains("_sk") || lower.contains("-sk")
+        });
+        let has_sk_provider = options
+            .scalars
+            .get("securitykeyprovider")
+            .is_some_and(|v| !v.trim().is_empty() && !v.eq_ignore_ascii_case("none"));
+        if has_sk_identity || has_sk_provider {
+            compatibility_reasons.push("hardware-security-key".to_string());
+        }
+        if options
+            .scalars
+            .get("identityagent")
+            .is_some_and(|v| !v.trim().is_empty() && !v.eq_ignore_ascii_case("none"))
+        {
+            compatibility_reasons.push("identity-agent".to_string());
+        }
+        if options
+            .scalars
+            .get("controlmaster")
+            .is_some_and(|v| !v.trim().is_empty() && !v.eq_ignore_ascii_case("no"))
+        {
+            compatibility_reasons.push("control-master".to_string());
+        }
+        if state.saw_match_block {
+            compatibility_reasons.push("match-block".to_string());
+        }
+        let recommends_system_openssh = compatibility_reasons.iter().any(|reason| {
+            matches!(
+                reason.as_str(),
+                "proxy-command"
+                    | "multi-hop-proxy-jump"
+                    | "gssapi-auth"
+                    | "hardware-security-key"
+                    | "identity-agent"
+            )
+        });
+        let recommended_transport =
+            recommends_system_openssh.then_some(SshTransportMode::SystemOpenSsh);
         hosts.push(OpenSshConfigHost {
             alias: alias.clone(),
             host,
@@ -527,6 +587,8 @@ fn materialize_hosts(
             identity_files: options.identity_files,
             jump_host,
             warnings,
+            recommended_transport,
+            compatibility_reasons,
         });
     }
     hosts
@@ -662,5 +724,78 @@ Host *
                 .unwrap();
         assert!(!snapshot.found);
         assert!(snapshot.hosts.is_empty());
+    }
+
+    #[test]
+    fn recommends_system_openssh_for_proxy_command_gssapi_and_fido2_keys() {
+        let temp = tempdir().unwrap();
+        let ssh_dir = temp.path().join(".ssh");
+        fs::create_dir_all(&ssh_dir).unwrap();
+        fs::write(
+            ssh_dir.join("config"),
+            r#"
+Host corp-ssm
+  HostName i-0123456789abcdef
+  User ec2-user
+  ProxyCommand aws ssm start-session --target %h
+  ControlMaster auto
+
+Host corp-fido
+  HostName prod.example.com
+  User deploy
+  IdentityFile ~/.ssh/id_ed25519_sk
+  GSSAPIAuthentication yes
+
+Host plain-box
+  HostName 10.0.0.8
+  User root
+"#,
+        )
+        .unwrap();
+
+        let snapshot =
+            read_openssh_config_snapshot_with_default_user(temp.path(), Some("alice".into()))
+                .unwrap();
+        assert_eq!(snapshot.hosts.len(), 3);
+
+        let ssm = snapshot
+            .hosts
+            .iter()
+            .find(|h| h.alias == "corp-ssm")
+            .unwrap();
+        assert_eq!(
+            ssm.recommended_transport,
+            Some(SshTransportMode::SystemOpenSsh)
+        );
+        assert!(ssm
+            .compatibility_reasons
+            .contains(&"proxy-command".to_string()));
+        assert!(ssm
+            .compatibility_reasons
+            .contains(&"control-master".to_string()));
+
+        let fido = snapshot
+            .hosts
+            .iter()
+            .find(|h| h.alias == "corp-fido")
+            .unwrap();
+        assert_eq!(
+            fido.recommended_transport,
+            Some(SshTransportMode::SystemOpenSsh)
+        );
+        assert!(fido
+            .compatibility_reasons
+            .contains(&"hardware-security-key".to_string()));
+        assert!(fido
+            .compatibility_reasons
+            .contains(&"gssapi-auth".to_string()));
+
+        let plain = snapshot
+            .hosts
+            .iter()
+            .find(|h| h.alias == "plain-box")
+            .unwrap();
+        assert_eq!(plain.recommended_transport, None);
+        assert!(plain.compatibility_reasons.is_empty());
     }
 }

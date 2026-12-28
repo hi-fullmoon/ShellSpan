@@ -118,6 +118,8 @@
             organization_json: None,
             created_at: 1,
             updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         database.insert_profile(&profile).unwrap();
         let other = ProfileRow {
@@ -210,6 +212,8 @@
             organization_json: None,
             created_at: 1,
             updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let sibling = ProfileRow {
             id: "profile-sibling".into(),

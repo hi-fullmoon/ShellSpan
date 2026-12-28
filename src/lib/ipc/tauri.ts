@@ -66,6 +66,7 @@ export function invokeRespondToSshInteractiveAuth(
 import type {
   AuthMethod,
   OpenSshConfigSnapshot,
+  SystemOpenSshStatus,
   ClosedEvent,
   ConnectionPreflightRequest,
   ConnectionPreflightResult,
@@ -1411,10 +1412,15 @@ export async function invokeReadOpenSshConfig(): Promise<OpenSshConfigSnapshot> 
   return invokeLogged<OpenSshConfigSnapshot>('read_openssh_config');
 }
 
+export async function invokeGetSystemOpenSshStatus(): Promise<SystemOpenSshStatus> {
+  return invokeLogged<SystemOpenSshStatus>('get_system_openssh_status');
+}
+
 export function buildRemoteConnectionRequest(
   profile: ConnectionProfile,
 ): RemoteConnectionRequest {
   const identityFiles = profile.syncSource?.identityFiles?.filter((item) => item.trim().length > 0);
+  const opensshAlias = profile.opensshAlias?.trim() || undefined;
   return {
     profileId: profile.id,
     host: profile.host,
@@ -1430,6 +1436,8 @@ export function buildRemoteConnectionRequest(
     passphrase: profile.passphrase,
     ...(identityFiles && identityFiles.length > 0 ? { identityFiles } : {}),
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,
+    ...(profile.transportMode ? { transportMode: profile.transportMode } : {}),
+    ...(opensshAlias ? { opensshAlias } : {}),
   };
 }
 
@@ -1439,8 +1447,10 @@ export function buildSessionCreateRequest(
   rows: number,
   replacesSessionId?: string,
   initialDirectory?: string,
+  persistentSessionName?: string,
 ): SessionCreateRequest {
   const identityFiles = profile.syncSource?.identityFiles?.filter((item) => item.trim().length > 0);
+  const opensshAlias = profile.opensshAlias?.trim() || undefined;
   return {
     operationId: createOperationId('ssh-connect'),
     profileId: profile.id,
@@ -1460,6 +1470,10 @@ export function buildSessionCreateRequest(
     terminalCols: cols,
     terminalRows: rows,
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,
+    ...(profile.transportMode ? { transportMode: profile.transportMode } : {}),
+    ...(opensshAlias ? { opensshAlias } : {}),
+    ...(profile.persistentSession ? { persistentSession: true } : {}),
+    ...(profile.persistentSession && persistentSessionName ? { persistentSessionName } : {}),
     ...(replacesSessionId ? { replacesSessionId } : {}),
     ...(initialDirectory ? { initialDirectory } : {}),
   };

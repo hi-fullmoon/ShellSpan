@@ -202,6 +202,14 @@ pub(crate) struct SessionCreateRequest {
     pub(crate) terminal_cols: u32,
     pub(crate) terminal_rows: u32,
     pub(crate) jump_host: Option<JumpHostConfig>,
+    #[serde(default)]
+    pub(crate) transport_mode: SshTransportMode,
+    #[serde(default)]
+    pub(crate) openssh_alias: Option<String>,
+    #[serde(default)]
+    pub(crate) persistent_session: bool,
+    #[serde(default)]
+    pub(crate) persistent_session_name: Option<String>,
     /// Ephemeral transport identity used only to reconnect a broker-owned
     /// terminal record. It is never written to the terminal workspace.
     #[serde(default)]
@@ -223,6 +231,10 @@ pub(crate) struct RemoteConnectionRequest {
     #[serde(default)]
     pub(crate) identity_files: Option<Vec<String>>,
     pub(crate) jump_host: Option<JumpHostConfig>,
+    #[serde(default)]
+    pub(crate) transport_mode: SshTransportMode,
+    #[serde(default)]
+    pub(crate) openssh_alias: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +311,8 @@ impl fmt::Debug for RemoteConnectionRequest {
             .field("passphrase", &redact_secret(&self.passphrase))
             .field("identity_files", &self.identity_files)
             .field("jump_host", &self.jump_host)
+            .field("transport_mode", &self.transport_mode)
+            .field("openssh_alias", &self.openssh_alias)
             .finish()
     }
 }
@@ -985,6 +999,42 @@ impl ProfileAuthMethod {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SshTransportMode {
+    #[default]
+    Builtin,
+    SystemOpenSsh,
+}
+
+impl SshTransportMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            SshTransportMode::Builtin => "builtin",
+            SshTransportMode::SystemOpenSsh => "systemOpenSsh",
+        }
+    }
+
+    pub(crate) fn from_db_str(value: &str) -> Option<Self> {
+        match value {
+            "builtin" => Some(Self::Builtin),
+            "systemOpenSsh" => Some(Self::SystemOpenSsh),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SystemOpenSshStatus {
+    pub(crate) available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) binary_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
+    pub(crate) supports_control_master: bool,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OpenSshConfigJumpHost {
@@ -1007,6 +1057,10 @@ pub(crate) struct OpenSshConfigHost {
     pub(crate) jump_host: Option<OpenSshConfigJumpHost>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recommended_transport: Option<SshTransportMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) compatibility_reasons: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -3043,6 +3097,8 @@ mod tests {
                 private_key_data: Some("jump-key-body".to_string()),
                 passphrase: Some("jump-secret-passphrase".to_string()),
             }),
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
 
         let debug = format!("{request:?}");
@@ -3282,6 +3338,10 @@ pub(crate) struct ProfileRow {
     pub(crate) auth_method: ProfileAuthMethod,
     pub(crate) keychain_key_id: Option<String>,
     pub(crate) jump_host_config: Option<String>,
+    #[serde(default)]
+    pub(crate) transport_mode: SshTransportMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) openssh_alias: Option<String>,
     #[serde(default)]
     pub(crate) organization_json: Option<String>,
     pub(crate) created_at: i64,

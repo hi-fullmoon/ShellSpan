@@ -4054,6 +4054,8 @@ mod tests {
             ),
             created_at: 1,
             updated_at: 2,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         };
         let summary = redact_profile_row(row);
         let serialized = serde_json::to_string(&summary).unwrap();

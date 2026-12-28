@@ -1031,4 +1031,47 @@ describe('terminalStore', () => {
     store.updateTitle('s1', ' \n\u001b\u202e ');
     expect(useTerminalStore.getState().sessions[0]?.title).toBe('Prod[31mServer');
   });
+
+  it('clears detected ports and migrates dismissed ports when reconnecting a session', () => {
+    const store = useTerminalStore.getState();
+    store.addSession({
+      sessionId: 's-old',
+      title: 'Prod',
+      host: '10.0.0.5',
+      port: 22,
+      username: 'root',
+    });
+    store.addDetectedRemotePort('s-old', {
+      port: 3000,
+      scheme: 'http',
+      detectedAt: 1000,
+    });
+    store.addDetectedRemotePort('s-old', {
+      port: 5173,
+      scheme: 'http',
+      detectedAt: 1001,
+    });
+    store.dismissDetectedRemotePort('s-old', 3000);
+
+    expect(useTerminalStore.getState().detectedPortsBySession['s-old']?.map((p) => p.port)).toEqual([5173]);
+    expect(useTerminalStore.getState().dismissedPortsBySession['s-old']).toEqual([3000]);
+
+    store.reconnectSession(
+      's-old',
+      {
+        sessionId: 's-new',
+        title: 'Prod',
+        host: '10.0.0.5',
+        port: 22,
+        username: 'root',
+      },
+      'profile-1',
+    );
+
+    const next = useTerminalStore.getState();
+    expect(next.detectedPortsBySession['s-old']).toBeUndefined();
+    expect(next.detectedPortsBySession['s-new']).toBeUndefined();
+    expect(next.dismissedPortsBySession['s-old']).toBeUndefined();
+    expect(next.dismissedPortsBySession['s-new']).toEqual([3000]);
+  });
 });

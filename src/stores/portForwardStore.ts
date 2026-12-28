@@ -100,6 +100,7 @@ function mergeRuntime(
 async function prepareManualProfile(
   profile: ConnectionProfile,
 ): Promise<ConnectionProfile | undefined> {
+  if (profile.transportMode === 'systemOpenSsh') return profile;
   const withSavedSecrets = await useProfileStore.getState().ensurePassword(profile);
   const withPassword = await promptForMissingPassword(withSavedSecrets);
   if (!withPassword) return undefined;

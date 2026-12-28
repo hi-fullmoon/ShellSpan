@@ -22,6 +22,8 @@
                 private_key_data: Some("jump-private-key".to_string()),
                 passphrase: Some("jump-passphrase".to_string()),
             }),
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
         }
     }
 

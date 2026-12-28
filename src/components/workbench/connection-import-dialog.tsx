@@ -82,6 +82,11 @@ export const ConnectionImportDialog: React.FC<ConnectionImportDialogProps> = ({
                     <Badge variant="secondary" className={getWorkbenchTagToneClass(candidate.source)}>
                       {candidate.source}
                     </Badge>
+                    {candidate.transportMode === 'systemOpenSsh' && (
+                      <Badge variant="outline">
+                        {t('workbench.connections.importRecommendedSystemOpenSsh')}
+                      </Badge>
+                    )}
                     {candidate.conflict && (
                       <Badge variant="destructive">{t('workbench.connections.importConflict')}</Badge>
                     )}
@@ -95,6 +100,11 @@ export const ConnectionImportDialog: React.FC<ConnectionImportDialogProps> = ({
                       {candidate.identityFile}
                     </span>
                   )}
+                  {candidate.compatibilityReasons?.map((reason) => (
+                    <span key={reason} className="mt-1 block text-xs text-muted-foreground">
+                      {t(`workbench.connections.importReason.${reason}` as Parameters<typeof t>[0])}
+                    </span>
+                  ))}
                   {candidate.warnings.map((warning) => (
                     <span key={warning} className="mt-1 flex items-center gap-1 text-xs text-app-warning">
                       <AlertTriangleIcon className="size-3" />

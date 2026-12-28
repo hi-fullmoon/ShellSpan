@@ -7,6 +7,7 @@ import {
   Network,
   Server,
   TagsIcon,
+  TerminalIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -34,6 +35,7 @@ import { FormRow } from './shared';
 import { ConnectionAgentSecurityPanel } from './connection-agent-security-panel';
 import {
   invokeCancelConnectionPreflight,
+  invokeGetSystemOpenSshStatus,
   invokePickPrivateKeyFile,
   invokePreflightConnection,
   invokeReadTextFile,
@@ -47,6 +49,8 @@ import type {
   ConnectionPreflightResult,
   ConnectionProfile,
   JumpHostConfig,
+  SshTransportMode,
+  SystemOpenSshStatus,
 } from '@/types';
 import { ConnectionPreflightDialog } from './connection-preflight-dialog';
 import { useAppStore } from '@/stores/appStore';
@@ -85,6 +89,9 @@ interface FormState {
   host: string;
   port: string;
   username: string;
+  transportMode: SshTransportMode;
+  opensshAlias: string;
+  persistentSession: boolean;
   authMethod: AuthMethod;
   password: string;
   keychainKeyId: string;
@@ -104,6 +111,9 @@ const EMPTY_FORM: FormState = {
   host: '',
   port: '22',
   username: '',
+  transportMode: 'builtin',
+  opensshAlias: '',
+  persistentSession: false,
   authMethod: 'password',
   password: '',
   keychainKeyId: '',
@@ -133,6 +143,9 @@ function profileToForm(profile: ConnectionProfile): FormState {
     host: profile.host,
     port: String(profile.port),
     username: profile.username,
+    transportMode: profile.transportMode ?? 'builtin',
+    opensshAlias: profile.opensshAlias ?? '',
+    persistentSession: Boolean(profile.persistentSession),
     authMethod: profile.authMethod,
     password: profile.password ?? '',
     keychainKeyId: profile.keychainKeyId ?? '',
@@ -167,6 +180,8 @@ function hasConnectionBindingChanges(form: FormState, saved: FormState): boolean
     form.host.trim() !== saved.host.trim()
     || form.port.trim() !== saved.port.trim()
     || form.username.trim() !== saved.username.trim()
+    || form.transportMode !== saved.transportMode
+    || form.opensshAlias.trim() !== saved.opensshAlias.trim()
     || form.authMethod !== saved.authMethod
     || form.password !== saved.password
     || form.keychainKeyId.trim() !== saved.keychainKeyId.trim()
@@ -213,6 +228,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
   const [preflightOperationId, setPreflightOperationId] = useState<string>();
   const [preflightResult, setPreflightResult] = useState<ConnectionPreflightResult>();
   const [preflightError, setPreflightError] = useState<string>();
+  const [systemOpenSshStatus, setSystemOpenSshStatus] = useState<SystemOpenSshStatus | null>(null);
   const submissionInFlightRef = useRef(false);
   const preflightOperationIdRef = useRef<string | undefined>(undefined);
   const preflightRunRef = useRef(0);
@@ -244,6 +260,21 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       preflightRunRef.current += 1;
     }
   }, [initial, initialTab, initialValues, open]);
+
+  useEffect(() => {
+    if (!open || form.transportMode !== 'systemOpenSsh') return undefined;
+    let active = true;
+    invokeGetSystemOpenSshStatus()
+      .then((status) => {
+        if (active) setSystemOpenSshStatus(status);
+      })
+      .catch(() => {
+        if (active) setSystemOpenSshStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [form.transportMode, open]);
 
   const clearClosedFormState = useCallback(() => {
     setForm((prev) => (prev === EMPTY_FORM ? prev : EMPTY_FORM));
@@ -316,30 +347,43 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
     if (!form.name.trim()) {
       nextErrors.name = t('connection.form.validation.nameRequired');
     }
-    if (!form.host.trim()) {
+    const isSystemOpenSsh = form.transportMode === 'systemOpenSsh';
+    const trimmedAlias = form.opensshAlias.trim();
+    if (isSystemOpenSsh && trimmedAlias) {
+      if (
+        trimmedAlias.startsWith('-')
+        || /[\s*?![\u0000-\u001f\u007f]/.test(trimmedAlias)
+      ) {
+        nextErrors.opensshAlias = t('connection.form.validation.opensshAliasInvalid');
+      }
+    }
+
+    if (!form.host.trim() && !(isSystemOpenSsh && trimmedAlias)) {
       nextErrors.host = t('connection.form.validation.hostRequired');
     }
     if (!form.port.trim() || Number.isNaN(Number(form.port))) {
       nextErrors.port = t('connection.form.validation.portRequired');
     }
-    if (!form.username.trim()) {
+    if (!form.username.trim() && !(isSystemOpenSsh && trimmedAlias)) {
       nextErrors.username = t('connection.form.validation.usernameRequired');
     }
 
-    if (form.authMethod === 'password') {
-      if (!form.password.trim()) {
-        nextErrors.password = t('connection.form.validation.passwordRequired');
-      }
-    } else if (form.authMethod === 'key') {
-      const hasSelectedKey = form.keychainKeyId.trim() && keyFileKeys.some((k) => k.id === form.keychainKeyId.trim());
-      if (!hasSelectedKey && !form.privateKeyPath.trim()) {
-        nextErrors.keychainKeyId = form.keychainKeyId.trim()
-          ? t('connection.form.validation.keyNotFound')
-          : t('connection.form.validation.keyRequired');
+    if (!isSystemOpenSsh) {
+      if (form.authMethod === 'password') {
+        if (!form.password.trim()) {
+          nextErrors.password = t('connection.form.validation.passwordRequired');
+        }
+      } else if (form.authMethod === 'key') {
+        const hasSelectedKey = form.keychainKeyId.trim() && keyFileKeys.some((k) => k.id === form.keychainKeyId.trim());
+        if (!hasSelectedKey && !form.privateKeyPath.trim()) {
+          nextErrors.keychainKeyId = form.keychainKeyId.trim()
+            ? t('connection.form.validation.keyNotFound')
+            : t('connection.form.validation.keyRequired');
+        }
       }
     }
 
-    if (form.useJumpHost) {
+    if (form.useJumpHost && !(isSystemOpenSsh && trimmedAlias)) {
       if (!form.jumpHost.host.trim()) {
         nextErrors.jumpHostHost = t('connection.form.validation.jumpHostHostRequired');
       }
@@ -365,6 +409,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       setActiveTab('general');
       const controlIds: Record<string, string> = {
         name: 'connection-name',
+        opensshAlias: 'connection-openssh-alias',
         host: 'connection-host',
         port: 'connection-port',
         username: 'connection-username',
@@ -415,8 +460,11 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       }
     }
 
+    const trimmedAlias = form.transportMode === 'systemOpenSsh'
+      ? form.opensshAlias.trim() || undefined
+      : undefined;
     let jumpHost: JumpHostConfig | undefined;
-    if (form.useJumpHost) {
+    if (form.useJumpHost && !trimmedAlias) {
       let jumpKeychainKeyId: string | undefined;
       if (form.jumpHost.authMethod === 'key') {
         if (form.jumpHost.privateKeyPath?.trim()) {
@@ -439,18 +487,27 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
 
     return {
       name: form.name.trim(),
-      host: form.host.trim(),
-      port: Number(form.port),
+      host: form.host.trim() || trimmedAlias || '',
+      port: Number(form.port) || 22,
       username: form.username.trim(),
-      authMethod: form.authMethod,
+      transportMode: form.transportMode,
+      ...(trimmedAlias ? { opensshAlias: trimmedAlias } : {}),
+      ...(form.persistentSession ? { persistentSession: true } : {}),
+      authMethod: form.transportMode === 'systemOpenSsh' ? 'auto' : form.authMethod,
       password:
-        form.authMethod === 'password'
-          ? form.password.trim() || undefined
-          : form.authMethod === 'auto'
-            ? initial?.password
-            : undefined,
-      keychainKeyId,
-      passphrase: form.authMethod === 'key' ? form.passphrase.trim() || undefined : undefined,
+        form.transportMode === 'systemOpenSsh'
+          ? undefined
+          : form.authMethod === 'password'
+            ? form.password.trim() || undefined
+            : form.authMethod === 'auto'
+              ? initial?.password
+              : undefined,
+      keychainKeyId: form.transportMode === 'systemOpenSsh' ? undefined : keychainKeyId,
+      passphrase: form.transportMode === 'systemOpenSsh'
+        ? undefined
+        : form.authMethod === 'key'
+          ? form.passphrase.trim() || undefined
+          : undefined,
       jumpHost,
       group: form.group.trim() || undefined,
       tags: [...new Set(form.tags.split(',').map((tag) => tag.trim()).filter(Boolean))],
@@ -465,8 +522,11 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
     const privateKeyData = form.authMethod === 'key' && form.privateKeyPath.trim()
       ? await invokeReadTextFile(form.privateKeyPath.trim())
       : undefined;
+    const trimmedAlias = form.transportMode === 'systemOpenSsh'
+      ? form.opensshAlias.trim() || undefined
+      : undefined;
     let jumpHost: JumpHostConfig | undefined;
-    if (form.useJumpHost) {
+    if (form.useJumpHost && !trimmedAlias) {
       const jumpPrivateKeyData = form.jumpHost.authMethod === 'key' && form.jumpHost.privateKeyPath.trim()
         ? await invokeReadTextFile(form.jumpHost.privateKeyPath.trim())
         : undefined;
@@ -486,16 +546,29 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
 
     return {
       operationId,
-      host: form.host.trim(),
-      port: Number(form.port),
+      host: form.host.trim() || trimmedAlias || '',
+      port: Number(form.port) || 22,
       username: form.username.trim(),
-      authMethod: form.authMethod,
-      password: form.authMethod === 'password' ? form.password.trim() || undefined : undefined,
-      keychainKeyId: form.authMethod === 'key' && !privateKeyData
-        ? form.keychainKeyId.trim() || undefined
-        : undefined,
-      privateKeyData,
-      passphrase: form.authMethod === 'key' ? form.passphrase.trim() || undefined : undefined,
+      transportMode: form.transportMode,
+      ...(trimmedAlias ? { opensshAlias: trimmedAlias } : {}),
+      ...(form.persistentSession ? { persistentSession: true } : {}),
+      authMethod: form.transportMode === 'systemOpenSsh' ? 'auto' : form.authMethod,
+      password: form.transportMode === 'systemOpenSsh'
+        ? undefined
+        : form.authMethod === 'password'
+          ? form.password.trim() || undefined
+          : undefined,
+      keychainKeyId: form.transportMode === 'systemOpenSsh'
+        ? undefined
+        : form.authMethod === 'key' && !privateKeyData
+          ? form.keychainKeyId.trim() || undefined
+          : undefined,
+      privateKeyData: form.transportMode === 'systemOpenSsh' ? undefined : privateKeyData,
+      passphrase: form.transportMode === 'systemOpenSsh'
+        ? undefined
+        : form.authMethod === 'key'
+          ? form.passphrase.trim() || undefined
+          : undefined,
       ...(initial?.syncSource?.identityFiles?.length
         ? { identityFiles: [...initial.syncSource.identityFiles] }
         : {}),
@@ -740,6 +813,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                 key={`${initial.id}-${securityRefreshKey}`}
                 profileId={initial.id}
                 username={savedFormSnapshot?.username ?? initial.username}
+                transportMode={savedFormSnapshot?.transportMode ?? initial.transportMode}
                 initialSandboxMode={initial.sandboxMode}
                 hasUnsavedConnectionChanges={hasUnsavedConnectionChanges}
                 savingConnection={isSubmitting}
@@ -764,6 +838,100 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
               </FormRow>
             </FormSection>
 
+            <FormSection icon={TerminalIcon} title={t('connection.form.section.transport')}>
+              <ToggleGroup
+                value={[form.transportMode]}
+                onValueChange={(next) => {
+                  const selected = next[0] as SshTransportMode | undefined;
+                  if (!selected) return;
+                  setForm((prev) => ({
+                    ...prev,
+                    transportMode: selected,
+                    opensshAlias: selected === 'systemOpenSsh' && !prev.opensshAlias && initial?.syncSource?.alias
+                      ? initial.syncSource.alias
+                      : prev.opensshAlias,
+                  }));
+                }}
+                variant="surface"
+                spacing={0.5}
+                className="grid h-8 w-full grid-cols-2 rounded-lg data-[variant=surface]:bg-foreground/[0.06] dark:data-[variant=surface]:bg-muted/50"
+                aria-label={t('connection.form.transportMode')}
+              >
+                <ToggleGroupItem value="builtin" className="h-7 w-full rounded-md text-xs">
+                  {t('connection.form.transport.builtin')}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="systemOpenSsh" className="h-7 w-full rounded-md text-xs">
+                  {t('connection.form.transport.systemOpenSsh')}
+                </ToggleGroupItem>
+              </ToggleGroup>
+              <FieldDescription>
+                {form.transportMode === 'systemOpenSsh'
+                  ? t('connection.form.transport.systemOpenSshHint')
+                  : t('connection.form.transport.builtinHint')}
+              </FieldDescription>
+              {form.transportMode === 'systemOpenSsh' && (
+                <>
+                  <FormRow
+                    controlId="connection-openssh-alias"
+                    label={t('connection.form.transport.opensshAlias')}
+                    error={errors.opensshAlias}
+                  >
+                    <Input
+                      id="connection-openssh-alias"
+                      aria-invalid={Boolean(errors.opensshAlias)}
+                      aria-describedby={errors.opensshAlias ? 'connection-openssh-alias-error' : undefined}
+                      value={form.opensshAlias}
+                      onChange={(e) => updateField('opensshAlias', e.target.value)}
+                      placeholder={t('connection.form.transport.opensshAliasPlaceholder')}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                    />
+                    <FieldDescription>{t('connection.form.transport.opensshAliasHint')}</FieldDescription>
+                  </FormRow>
+                  {systemOpenSshStatus && (
+                    systemOpenSshStatus.available ? (
+                      <Alert surface="soft" size="sm">
+                        <AlertDescription className="wrap-anywhere">
+                          {t('connection.form.transport.statusAvailable', {
+                            path: systemOpenSshStatus.binaryPath ?? 'ssh',
+                            multiplexing: systemOpenSshStatus.supportsControlMaster
+                              ? t('connection.form.transport.controlMasterSupported')
+                              : t('connection.form.transport.controlMasterUnsupported'),
+                          })}
+                        </AlertDescription>
+                      </Alert>
+                    ) : (
+                      <Alert variant="destructiveSubtle" surface="soft" size="sm">
+                        <TriangleAlertIcon aria-hidden="true" />
+                        <AlertDescription>{t('connection.form.transport.statusUnavailable')}</AlertDescription>
+                      </Alert>
+                    )
+                  )}
+                </>
+              )}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-app-border px-3.5 py-3">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-sm font-medium text-app-text">
+                    {t('connection.form.transport.persistentSession')}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {t('connection.form.transport.persistentSessionHint')}
+                  </span>
+                </div>
+                <Switch
+                  id="connection-persistent-session"
+                  checked={form.persistentSession}
+                  onCheckedChange={(checked) => updateField('persistentSession', checked)}
+                  aria-label={t('connection.form.transport.persistentSession')}
+                />
+              </div>
+            </FormSection>
+
+            {form.transportMode === 'systemOpenSsh' ? (
+              <FormSection icon={KeyRound} title={t('connection.form.section.auth')}>
+                <FieldDescription>{t('connection.form.transport.authDelegatedHint')}</FieldDescription>
+              </FormSection>
+            ) : (
             <FormSection icon={KeyRound} title={t('connection.form.section.auth')}>
               <AuthMethodToggle value={form.authMethod} onChange={(value) => handleAuthMethodChange(value, 'main')} />
               {form.authMethod === 'password' && (
@@ -795,6 +963,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                 <FieldDescription>{t(`connection.form.auth.${form.authMethod}Hint`)}</FieldDescription>
               )}
             </FormSection>
+            )}
 
             <FormSection icon={TagsIcon} title={t('connection.form.section.organization')}>
               <div className="grid grid-cols-2 gap-2">
@@ -868,64 +1037,68 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
             </FormSection>
 
             <FormSection icon={Network} title={t('connection.form.jumpHost')}>
-              <div className={cn('flex flex-col rounded-lg border border-app-border transition-colors', form.useJumpHost && 'bg-muted/50')}>
-                <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-medium text-app-text">{t('connection.form.useJumpHost')}</span>
-                    <span className="text-xs text-muted-foreground">{t('connection.form.jumpHostHint')}</span>
-                  </div>
-                  <Switch id="use-jump-host" aria-label={t('connection.form.useJumpHost')} checked={form.useJumpHost} onCheckedChange={(checked) => updateField('useJumpHost', checked)} />
-                </div>
-                {form.useJumpHost && (
-                  <div className="flex flex-col gap-2.5 border-t border-app-border px-3.5 py-3">
-                    <div className="grid grid-cols-3 gap-3">
-                      <FormRow controlId="jump-host" className="col-span-2" label={t('common.host')} error={errors.jumpHostHost}>
-                        <Input id="jump-host" aria-invalid={Boolean(errors.jumpHostHost)} aria-describedby={errors.jumpHostHost ? 'jump-host-error' : undefined} value={form.jumpHost.host} onChange={(e) => updateJumpHost('host', e.target.value)} placeholder="192.168.1.1" autoComplete="off" autoCapitalize="none" />
-                      </FormRow>
-                      <FormRow controlId="jump-port" label={t('common.port')}>
-                        <Input id="jump-port" value={form.jumpHost.port} onChange={(e) => updateJumpHost('port', Number(e.target.value))} type="number" placeholder="22" autoComplete="off" autoCapitalize="none" />
-                      </FormRow>
+              {form.transportMode === 'systemOpenSsh' && Boolean(form.opensshAlias.trim()) ? (
+                <FieldDescription>{t('connection.form.transport.jumpHostDelegatedHint')}</FieldDescription>
+              ) : (
+                <div className={cn('flex flex-col rounded-lg border border-app-border transition-colors', form.useJumpHost && 'bg-muted/50')}>
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-sm font-medium text-app-text">{t('connection.form.useJumpHost')}</span>
+                      <span className="text-xs text-muted-foreground">{t('connection.form.jumpHostHint')}</span>
                     </div>
-                    <FormRow controlId="jump-username" label={t('common.username')} error={errors.jumpHostUsername}>
-                      <Input id="jump-username" aria-invalid={Boolean(errors.jumpHostUsername)} aria-describedby={errors.jumpHostUsername ? 'jump-username-error' : undefined} value={form.jumpHost.username} onChange={(e) => updateJumpHost('username', e.target.value)} placeholder="root" autoComplete="off" autoCapitalize="none" />
-                    </FormRow>
-                    <AuthMethodToggle value={form.jumpHost.authMethod} onChange={(value) => handleAuthMethodChange(value, 'jump')} />
-                    {form.jumpHost.authMethod === 'password' && (
-                      <FormRow controlId="jump-password" label={t('common.password')} error={errors.jumpHostPassword}>
-                        <PasswordInput id="jump-password" ariaInvalid={Boolean(errors.jumpHostPassword)} describedBy={errors.jumpHostPassword ? 'jump-password-error' : undefined} value={form.jumpHost.password ?? ''} onChange={(value) => updateJumpHost('password', value)} placeholder={t('common.password')} />
-                      </FormRow>
-                    )}
-                    {form.jumpHost.authMethod === 'key' && (
-                      <>
-                        <KeyAuthInput
-                          idPrefix="jump"
-                          keychainKeyId={form.jumpHost.keychainKeyId ?? ''}
-                          privateKeyPath={form.jumpHost.privateKeyPath ?? ''}
-                          keys={keyFileKeys}
-                          errors={{
-                            keychainKeyId: errors.jumpHostKeychainKeyId,
-                            privateKeyPath: errors.jumpHostPrivateKeyPath,
-                          }}
-                          onKeychainKeyIdChange={(value) => updateJumpHost('keychainKeyId', value)}
-                          onPrivateKeyPathChange={(value) => updateJumpHost('privateKeyPath', value)}
-                          onBrowse={() => pickPrivateKey('jump')}
-                        />
-                        <FormRow controlId="jump-passphrase" label={t('common.passphrase')}>
-                          <PasswordInput
-                            id="jump-passphrase"
-                            value={form.jumpHost.passphrase ?? ''}
-                            onChange={(value) => updateJumpHost('passphrase', value)}
-                            placeholder={t('common.passphrase')}
-                          />
-                        </FormRow>
-                      </>
-                    )}
-                    {(form.jumpHost.authMethod === 'auto' || form.jumpHost.authMethod === 'agent' || form.jumpHost.authMethod === 'keyboardInteractive') && (
-                      <FieldDescription>{t(`connection.form.auth.${form.jumpHost.authMethod}Hint`)}</FieldDescription>
-                    )}
+                    <Switch id="use-jump-host" aria-label={t('connection.form.useJumpHost')} checked={form.useJumpHost} onCheckedChange={(checked) => updateField('useJumpHost', checked)} />
                   </div>
-                )}
-              </div>
+                  {form.useJumpHost && (
+                    <div className="flex flex-col gap-2.5 border-t border-app-border px-3.5 py-3">
+                      <div className="grid grid-cols-3 gap-3">
+                        <FormRow controlId="jump-host" className="col-span-2" label={t('common.host')} error={errors.jumpHostHost}>
+                          <Input id="jump-host" aria-invalid={Boolean(errors.jumpHostHost)} aria-describedby={errors.jumpHostHost ? 'jump-host-error' : undefined} value={form.jumpHost.host} onChange={(e) => updateJumpHost('host', e.target.value)} placeholder="192.168.1.1" autoComplete="off" autoCapitalize="none" />
+                        </FormRow>
+                        <FormRow controlId="jump-port" label={t('common.port')}>
+                          <Input id="jump-port" value={form.jumpHost.port} onChange={(e) => updateJumpHost('port', Number(e.target.value))} type="number" placeholder="22" autoComplete="off" autoCapitalize="none" />
+                        </FormRow>
+                      </div>
+                      <FormRow controlId="jump-username" label={t('common.username')} error={errors.jumpHostUsername}>
+                        <Input id="jump-username" aria-invalid={Boolean(errors.jumpHostUsername)} aria-describedby={errors.jumpHostUsername ? 'jump-username-error' : undefined} value={form.jumpHost.username} onChange={(e) => updateJumpHost('username', e.target.value)} placeholder="root" autoComplete="off" autoCapitalize="none" />
+                      </FormRow>
+                      <AuthMethodToggle value={form.jumpHost.authMethod} onChange={(value) => handleAuthMethodChange(value, 'jump')} />
+                      {form.jumpHost.authMethod === 'password' && (
+                        <FormRow controlId="jump-password" label={t('common.password')} error={errors.jumpHostPassword}>
+                          <PasswordInput id="jump-password" ariaInvalid={Boolean(errors.jumpHostPassword)} describedBy={errors.jumpHostPassword ? 'jump-password-error' : undefined} value={form.jumpHost.password ?? ''} onChange={(value) => updateJumpHost('password', value)} placeholder={t('common.password')} />
+                        </FormRow>
+                      )}
+                      {form.jumpHost.authMethod === 'key' && (
+                        <>
+                          <KeyAuthInput
+                            idPrefix="jump"
+                            keychainKeyId={form.jumpHost.keychainKeyId ?? ''}
+                            privateKeyPath={form.jumpHost.privateKeyPath ?? ''}
+                            keys={keyFileKeys}
+                            errors={{
+                              keychainKeyId: errors.jumpHostKeychainKeyId,
+                              privateKeyPath: errors.jumpHostPrivateKeyPath,
+                            }}
+                            onKeychainKeyIdChange={(value) => updateJumpHost('keychainKeyId', value)}
+                            onPrivateKeyPathChange={(value) => updateJumpHost('privateKeyPath', value)}
+                            onBrowse={() => pickPrivateKey('jump')}
+                          />
+                          <FormRow controlId="jump-passphrase" label={t('common.passphrase')}>
+                            <PasswordInput
+                              id="jump-passphrase"
+                              value={form.jumpHost.passphrase ?? ''}
+                              onChange={(value) => updateJumpHost('passphrase', value)}
+                              placeholder={t('common.passphrase')}
+                            />
+                          </FormRow>
+                        </>
+                      )}
+                      {(form.jumpHost.authMethod === 'auto' || form.jumpHost.authMethod === 'agent' || form.jumpHost.authMethod === 'keyboardInteractive') && (
+                        <FieldDescription>{t(`connection.form.auth.${form.jumpHost.authMethod}Hint`)}</FieldDescription>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </FormSection>
               </>
             )}

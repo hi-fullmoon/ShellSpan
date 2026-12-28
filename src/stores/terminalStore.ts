@@ -15,6 +15,7 @@ import { useAppStore } from './appStore';
 import { useProfileStore } from './profileStore';
 import { cleanTerminalTitle, formatTabTitle, resolveTabTitleValues } from '@/lib/terminal/tab-title';
 import type { TerminalRecordingStatus } from '@/lib/ipc/tauri';
+import type { DetectedRemotePort } from '@/lib/terminal/detected-remote-ports';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
 
 export interface TerminalUncertainCommand {
@@ -59,6 +60,7 @@ export interface TerminalSession {
   statusMessage?: string;
   closed?: ClosedEvent;
   profileId?: string;
+  persistentSessionName?: string;
   localProfile?: LocalTerminalProfile;
   pinned?: boolean;
   color?: string;
@@ -82,6 +84,7 @@ export interface PendingTerminalConnection {
   port: number;
   username: string;
   profileId?: string;
+  persistentSessionName?: string;
   insertAfterId?: string;
   pinned?: boolean;
   color?: string;
@@ -253,6 +256,10 @@ interface TerminalState {
   resetTitle: (sessionId: string) => void;
   togglePin: (sessionId: string) => void;
   setTabColor: (sessionId: string, color?: string) => void;
+  detectedPortsBySession: Record<string, DetectedRemotePort[]>;
+  dismissedPortsBySession: Record<string, number[]>;
+  addDetectedRemotePort: (sessionId: string, detected: DetectedRemotePort) => void;
+  dismissDetectedRemotePort: (sessionId: string, port: number) => void;
 }
 
 function pickNextActiveSessionId(
@@ -333,6 +340,36 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
     return { workspaceFocusedSlot, zoomedGroupSlot };
   }),
   restoredLayout: null,
+  detectedPortsBySession: {},
+  dismissedPortsBySession: {},
+  addDetectedRemotePort: (sessionId, detected) =>
+    set((state) => {
+      const dismissed = state.dismissedPortsBySession[sessionId];
+      if (dismissed?.includes(detected.port)) return state;
+      const existing = state.detectedPortsBySession[sessionId] ?? [];
+      if (existing.some((item) => item.port === detected.port)) return state;
+      return {
+        detectedPortsBySession: {
+          ...state.detectedPortsBySession,
+          [sessionId]: [...existing.slice(-7), detected],
+        },
+      };
+    }),
+  dismissDetectedRemotePort: (sessionId, port) =>
+    set((state) => {
+      const existing = state.detectedPortsBySession[sessionId] ?? [];
+      const dismissed = state.dismissedPortsBySession[sessionId] ?? [];
+      return {
+        detectedPortsBySession: {
+          ...state.detectedPortsBySession,
+          [sessionId]: existing.filter((item) => item.port !== port),
+        },
+        dismissedPortsBySession: {
+          ...state.dismissedPortsBySession,
+          [sessionId]: dismissed.includes(port) ? dismissed : [...dismissed, port],
+        },
+      };
+    }),
   beginConnectionAttempt: (pending, attemptId = `pending-${generateId()}`) => {
     set((state) => {
       const existingIndex = state.sessions.findIndex(
@@ -363,6 +400,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         username: pending.username,
         status: 'connecting',
         profileId: pending.profileId,
+        persistentSessionName: pending.persistentSessionName,
         pinned: pending.pinned,
         color: pending.color,
         pendingConnection: true,
@@ -406,6 +444,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         sshRouteKey: summary.sshRouteKey,
         status: 'connecting',
         profileId: profileId ?? pending.profileId,
+        persistentSessionName: pending.persistentSessionName,
         pinned: pending.pinned,
         color: pending.color,
         replacesSessionId: attemptId,
@@ -520,7 +559,9 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         (session) => session.sessionId !== sessionId,
       );
       const activeSessionId = pickNextActiveSessionId(state, sessionId, sessions);
-      return { sessions, activeSessionId };
+      const { [sessionId]: _removedPorts, ...detectedPortsBySession } = state.detectedPortsBySession;
+      const { [sessionId]: _removedDismissed, ...dismissedPortsBySession } = state.dismissedPortsBySession;
+      return { sessions, activeSessionId, detectedPortsBySession, dismissedPortsBySession };
     }),
   reconnectSession: (oldSessionId, summary, profileId) =>
     set((state) => {
@@ -548,6 +589,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         sshRouteKey: summary.sshRouteKey,
         status: 'connecting',
         profileId,
+        persistentSessionName: old.persistentSessionName,
         localProfile: profileId ? undefined : (summary.ptyInfo?.localProfile ?? old.localProfile),
         pinned: old.pinned,
         color: old.color,
@@ -563,11 +605,18 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
         (session) => session.sessionId !== oldSessionId,
       );
       sessions.splice(oldIndex, 0, newSession);
+      const { [oldSessionId]: _droppedPorts, ...detectedPortsBySession } = state.detectedPortsBySession;
+      const { [oldSessionId]: oldDismissed, ...restDismissed } = state.dismissedPortsBySession;
+      const dismissedPortsBySession = oldDismissed
+        ? { ...restDismissed, [summary.sessionId]: oldDismissed }
+        : restDismissed;
       return {
         sessions: sortSessions(sessions),
         activeSessionId: state.activeSessionId === oldSessionId
           ? summary.sessionId
           : state.activeSessionId,
+        detectedPortsBySession,
+        dismissedPortsBySession,
       };
     }),
   setActiveSession: (sessionId) => set((state) => (

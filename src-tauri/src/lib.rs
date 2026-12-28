@@ -29,6 +29,7 @@ mod network_diagnostics;
 mod notifications;
 mod openssh_config;
 mod path_utils;
+mod persistent_session;
 mod petdex;
 mod port_forward;
 mod redaction;
@@ -43,6 +44,7 @@ mod sftp_pool;
 mod storage_layout;
 mod storage_maintenance;
 mod sudo_policy;
+mod system_ssh;
 pub mod terminal_broker;
 mod terminal_command;
 pub(crate) mod terminal_display_origin;
@@ -562,6 +564,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(SessionManager::default())
+        .manage(system_ssh::ControlMasterManager::global().clone())
         .manage(terminal_recorder::TerminalRecorder::default())
         .manage(terminal_display_origin::DisplayOriginRegistry::default())
         .manage(agent_runtime::AgentRuntime::default())
@@ -815,6 +818,7 @@ pub fn run() {
             commands::delete_profile_secret,
             commands::read_text_file,
             commands::read_openssh_config,
+            commands::get_system_openssh_status,
             commands::start_port_forward,
             commands::stop_port_forward,
             commands::stop_all_port_forwards,
@@ -968,6 +972,10 @@ pub fn run() {
             if let Some(adapter) = app.try_state::<petdex::PetdexAdapter>() {
                 let adapter = adapter.inner().clone();
                 tauri::async_runtime::block_on(adapter.shutdown_messages());
+            }
+            if let Some(masters) = app.try_state::<system_ssh::ControlMasterManager>() {
+                system_ssh::sftp::clear_system_sftp_pool();
+                masters.close_all();
             }
             if let (Some(runtime), Some(sessions)) = (
                 app.try_state::<agent_runtime::AgentRuntime>(),
