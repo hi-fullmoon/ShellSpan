@@ -29,7 +29,7 @@ import { AiTerminalInsertContext } from '../assistant-message-content';
 const MAX_QUOTE_LENGTH = 1200;
 const MAX_INLINE_QUOTE_VISUAL_WIDTH = 26;
 const MAX_TERMINAL_SELECTION_LENGTH = 512;
-const TOOLBAR_GAP_PX = 8;
+const TOOLBAR_GAP_PX = 6;
 const VIEWPORT_MARGIN_PX = 8;
 const COPIED_RESET_MS = 650;
 const DRAG_HIDE_THRESHOLD_PX = 4;
@@ -952,7 +952,7 @@ export function AiSelectionMenu({
           onMouseDown={(event) => event.preventDefault()}
           className={cn(
             positionClass,
-            'z-50 inline-flex h-8 items-stretch overflow-hidden rounded-full border border-border bg-app-surface p-0 text-xs text-foreground shadow-md select-none',
+            'ai-selection-floating-surface z-50 inline-flex h-7 items-stretch overflow-hidden rounded-full border border-border/80 bg-app-surface p-0 text-[11px] leading-4 text-foreground select-none',
             !toolbarPos && 'pointer-events-none opacity-0',
           )}
         >
@@ -960,7 +960,7 @@ export function AiSelectionMenu({
             type="button"
             data-action="copy"
             onClick={() => handleCopy(toolbarSnapshot, true)}
-            className="inline-flex h-full items-center px-3 first:pl-3.5 last:pr-3.5 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex h-full items-center px-2.5 first:pl-3 last:pr-3 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {copiedFeedback ? t('ai.selection.copied') : t('ai.selection.copy')}
           </button>
@@ -972,7 +972,7 @@ export function AiSelectionMenu({
                 type="button"
                 data-action="quote"
                 onClick={() => handleQuote(toolbarSnapshot)}
-                className="inline-flex h-full items-center gap-1.5 px-3 first:pl-3.5 last:pr-3.5 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="inline-flex h-full items-center gap-1.5 px-2.5 first:pl-3 last:pr-3 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <span>{t('ai.selection.quote')}</span>
                 <span className="font-normal text-muted-foreground">{quoteShortcutLabel}</span>
@@ -987,7 +987,7 @@ export function AiSelectionMenu({
                 type="button"
                 data-action="insert-terminal"
                 onClick={() => handleInsertToTerminal(toolbarSnapshot)}
-                className="inline-flex h-full items-center px-3 first:pl-3.5 last:pr-3.5 font-medium whitespace-nowrap text-primary transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="inline-flex h-full items-center px-2.5 first:pl-3 last:pr-3 font-medium whitespace-nowrap text-primary transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 {t('ai.selection.insertTerminal')}
               </button>

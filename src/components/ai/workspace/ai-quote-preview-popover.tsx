@@ -210,7 +210,7 @@ export function useInlineQuoteHoverPreview({
             anchor={preview.anchor}
             side="top"
             align="start"
-            sideOffset={8}
+            sideOffset={6}
             collisionPadding={8}
             className="z-50"
           >
@@ -222,7 +222,7 @@ export function useInlineQuoteHoverPreview({
               onPointerEnter={onPopoverPointerEnter}
               onPointerLeave={onPopoverPointerLeave}
               onMouseDown={(event) => event.stopPropagation()}
-              className="ai-selectable-content max-h-[min(240px,40vh)] max-w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-border bg-app-surface px-3.5 py-2.5 text-[13px] leading-5 text-foreground shadow-md outline-none select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
+              className="ai-selectable-content ai-selection-floating-surface max-h-[min(200px,36vh)] max-w-[min(360px,calc(100vw-24px))] overflow-y-auto rounded-lg border border-border/80 bg-app-surface px-2.5 py-1.5 text-[11px] leading-4 text-foreground outline-none select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
             >
               {preview.text}
             </Popover.Popup>

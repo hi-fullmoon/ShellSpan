@@ -252,7 +252,7 @@ describe('ai-selection-menu helpers', () => {
       windowWidth: 1200,
       windowHeight: 800,
     });
-    expect(below).toEqual({ left: 60, top: 148, placement: 'below' });
+    expect(below).toEqual({ left: 60, top: 146, placement: 'below' });
 
     const flipped = computeSelectionToolbarPosition({
       anchorRect: makeRect(310, 415, 40, 20),
@@ -264,7 +264,7 @@ describe('ai-selection-menu helpers', () => {
       windowHeight: 800,
     });
     expect(flipped.placement).toBe('above');
-    expect(flipped.top).toBe(375);
+    expect(flipped.top).toBe(377);
     expect(flipped.left).toBe(172); // clamped inside viewport.right (360) - 8 - 180
 
     // Anchors horizontally near the release cursor (clamped to the selected line)
@@ -279,7 +279,7 @@ describe('ai-selection-menu helpers', () => {
       windowHeight: 800,
       preferredAnchorX: 520,
     });
-    expect(nearCursor).toEqual({ left: 440, top: 210, placement: 'below' });
+    expect(nearCursor).toEqual({ left: 440, top: 208, placement: 'below' });
 
     // Upward multi-line selection prefers placing above the first line near pointer
     const upward = computeSelectionToolbarPosition({
@@ -293,7 +293,7 @@ describe('ai-selection-menu helpers', () => {
       preferredAnchorX: 160,
       preferAbove: true,
     });
-    expect(upward).toEqual({ left: 80, top: 110, placement: 'above' });
+    expect(upward).toEqual({ left: 80, top: 112, placement: 'above' });
   });
 });
 
