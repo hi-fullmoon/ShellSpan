@@ -792,17 +792,17 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
         </div>
       </div>
       <CollapsibleContent>
-        <div className="pt-1 pl-1 has-[>[data-ai-error-details-body]:empty]:hidden">
+        <div className="pt-1 pb-1 pl-1 has-[>[data-ai-error-details-body]:empty]:hidden">
           <div
             data-ai-error-details-body=""
-            className="ai-turn-error-details flex flex-col overflow-hidden empty:hidden [overflow-wrap:anywhere]"
+            className="ai-turn-error-details flex flex-col gap-2 empty:hidden [overflow-wrap:anywhere]"
           >
-            <AiFailureRecoveryHint turnId={node.turnId} className="ai-turn-error-overview px-3.5 py-2.5" />
+            <AiFailureRecoveryHint turnId={node.turnId} className="ai-turn-error-overview" />
             {showRawDetails && (
               <div
                 data-ai-error-technical=""
                 data-ai-copy-region=""
-                className="ai-turn-error-technical flex min-w-0 flex-col"
+                className="ai-turn-error-technical flex min-w-0 flex-col overflow-hidden"
               >
                 <div className={cn(AI_CONTENT_HEADER_CLASS, 'ai-turn-error-technical-header gap-2 pt-1.5', !rawMessage && 'pb-1.5')}>
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
@@ -832,7 +832,7 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
                     aria-label={t('ai.error.technicalDetails')}
                     className={cn(
                       AI_CONTENT_CODE_CLASS,
-                      'ai-turn-error-raw max-h-65 overflow-y-auto pt-1 pb-2 whitespace-pre-wrap outline-none select-text [overflow-wrap:anywhere]',
+                      'ai-turn-error-raw max-h-65 overflow-y-auto pt-1 pb-2.5 whitespace-pre-wrap outline-none select-text [overflow-wrap:anywhere]',
                     )}
                   >
                     {rawMessage}

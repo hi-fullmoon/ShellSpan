@@ -240,12 +240,17 @@ describe('AiConversationNodeList', () => {
     const hint = container.querySelector<HTMLElement>('[data-ai-recovery-hint]');
     const raw = container.querySelector<HTMLElement>('.ai-turn-error-raw');
     expect(detailsBody).toBeVisible();
-    expect(detailsBody?.parentElement).toHaveClass('pt-1', 'pl-1');
+    expect(detailsBody).toHaveClass('gap-2');
+    expect(detailsBody?.parentElement).toHaveClass('pt-1', 'pb-1', 'pl-1');
     expect(detailsBody?.parentElement).not.toHaveClass('pl-5');
     expect(detailsBody?.querySelector('.ai-turn-error-message')).toBeNull();
     expect(hint).toBeVisible();
     expect(hint).toHaveClass('ai-turn-error-overview');
+    expect(hint).not.toHaveClass('px-3.5', 'py-2.5');
     expect(technical).toBeVisible();
+    expect(technical).toHaveClass('ai-turn-error-technical', 'overflow-hidden');
+    expect(getComputedStyle(detailsBody!).borderTopStyle).not.toBe('solid');
+    expect(getComputedStyle(technical!).borderRadius).toBe('var(--ai-content-radius)');
     expect(technical?.querySelector('.ai-turn-error-technical-header')).toHaveClass('ai-content-header', 'min-h-6', 'px-3.5');
     expect(within(technical!).getByText('Technical details')).toBeVisible();
     expect(code).toHaveAttribute('data-slot', 'badge');

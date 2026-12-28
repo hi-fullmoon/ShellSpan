@@ -477,27 +477,22 @@
   color: var(--ai-text-secondary);
 }
 
-.ai-turn-error-details {
-  border: 1px solid var(--ai-border-soft);
-  border-radius: var(--ai-content-radius);
-  background: var(--ai-surface);
+.ai-turn-error-overview {
   color: var(--ai-text-muted);
 }
 
-.ai-turn-error-overview {
-  color: var(--ai-text-secondary);
-}
-
 .ai-turn-error-technical {
+  border: 1px solid var(--ai-border-soft);
+  border-radius: var(--ai-content-radius);
   background: var(--ai-code-block);
 }
 
-.ai-turn-error-overview + .ai-turn-error-technical {
-  border-top: 1px solid var(--ai-border-soft);
+.ai-turn-error-technical-label {
+  color: var(--ai-text-muted);
 }
 
 .ai-turn-error-raw {
-  color: var(--ai-text-secondary);
+  color: var(--ai-text);
 }
 
 .ai-turn-error .ai-turn-error-code {
