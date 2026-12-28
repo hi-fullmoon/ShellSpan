@@ -56,6 +56,8 @@ export interface SelectionSnapshot {
   readonly terminalCommand: string | null;
   readonly anchorRect: RectBounds;
   readonly firstRect: RectBounds;
+  readonly preferredAnchorX?: number;
+  readonly preferAbove?: boolean;
 }
 
 export interface RectBounds {
@@ -234,6 +236,8 @@ export function computeSelectionToolbarPosition(input: {
   readonly toolbarHeight: number;
   readonly windowWidth: number;
   readonly windowHeight: number;
+  readonly preferredAnchorX?: number;
+  readonly preferAbove?: boolean;
 }): PopupPosition {
   const {
     anchorRect,
@@ -243,14 +247,27 @@ export function computeSelectionToolbarPosition(input: {
     toolbarHeight,
     windowWidth,
     windowHeight,
+    preferredAnchorX,
+    preferAbove = false,
   } = input;
 
   const bottomLimit = Math.min(viewportRect.bottom - 6, windowHeight - VIEWPORT_MARGIN_PX);
   const topLimit = Math.max(VIEWPORT_MARGIN_PX, viewportRect.top + 6);
 
-  let placement: 'below' | 'above' = 'below';
-  let top = anchorRect.bottom + TOOLBAR_GAP_PX;
-  if (top + toolbarHeight > bottomLimit) {
+  let placement: 'below' | 'above' = preferAbove ? 'above' : 'below';
+  let top = preferAbove
+    ? firstRect.top - toolbarHeight - TOOLBAR_GAP_PX
+    : anchorRect.bottom + TOOLBAR_GAP_PX;
+
+  if (preferAbove) {
+    if (top < topLimit) {
+      const flippedBottom = anchorRect.bottom + TOOLBAR_GAP_PX;
+      if (flippedBottom + toolbarHeight <= bottomLimit || flippedBottom + toolbarHeight <= windowHeight - VIEWPORT_MARGIN_PX) {
+        placement = 'below';
+        top = flippedBottom;
+      }
+    }
+  } else if (top + toolbarHeight > bottomLimit) {
     const flippedTop = firstRect.top - toolbarHeight - TOOLBAR_GAP_PX;
     if (flippedTop >= topLimit || flippedTop >= VIEWPORT_MARGIN_PX) {
       placement = 'above';
@@ -262,7 +279,10 @@ export function computeSelectionToolbarPosition(input: {
     Math.min(Math.max(VIEWPORT_MARGIN_PX, windowHeight - toolbarHeight - VIEWPORT_MARGIN_PX), top),
   );
 
-  const centerX = anchorRect.left + anchorRect.width / 2;
+  const referenceLine = placement === 'above' ? firstRect : anchorRect;
+  const anchorX = preferredAnchorX !== undefined
+    ? Math.max(referenceLine.left, Math.min(referenceLine.right, preferredAnchorX))
+    : referenceLine.left + referenceLine.width / 2;
   const minLeft = Math.max(VIEWPORT_MARGIN_PX, viewportRect.left + VIEWPORT_MARGIN_PX);
   const maxLeft = Math.max(
     minLeft,
@@ -271,7 +291,7 @@ export function computeSelectionToolbarPosition(input: {
       viewportRect.right - toolbarWidth - VIEWPORT_MARGIN_PX,
     ),
   );
-  const left = Math.max(minLeft, Math.min(maxLeft, centerX - toolbarWidth / 2));
+  const left = Math.max(minLeft, Math.min(maxLeft, anchorX - toolbarWidth / 2));
 
   return {
     left: Math.round(left),
@@ -328,7 +348,68 @@ function isEditableElement(node: Node | null): boolean {
 }
 
 function hasValidRect(rect: RectBounds): boolean {
-  return rect.width > 0 || rect.height > 0;
+  return rect.width > 0 && rect.height > 0;
+}
+
+function isIgnoredSelectionNode(node: Node): boolean {
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return Boolean(element?.closest(SELECTION_IGNORE_SELECTOR));
+}
+
+/**
+ * Collect client rects exclusively from selected, non-whitespace Text nodes.
+ * WebKit triple-click often extends range.endContainer to the start (offset 0) of
+ * the following sibling block (e.g. `.ai-message-actions`), producing ghost rects
+ * below the actual highlighted text when calling `range.getClientRects()` directly.
+ */
+export function collectSelectedTextRects(range: Range): readonly RectBounds[] {
+  if (
+    range.startContainer === range.endContainer
+    && range.startContainer.nodeType === Node.TEXT_NODE
+  ) {
+    if (isIgnoredSelectionNode(range.startContainer)) return [];
+    const slice = (range.startContainer as Text).data.slice(range.startOffset, range.endOffset);
+    if (!slice.trim()) return [];
+    return typeof range.getClientRects === 'function'
+      ? Array.from(range.getClientRects()).filter(hasValidRect)
+      : [];
+  }
+
+  const root = range.commonAncestorContainer;
+  const ownerDoc = root.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (!ownerDoc) return [];
+
+  const rects: RectBounds[] = [];
+  const subRange = ownerDoc.createRange();
+  const walker = ownerDoc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+
+  const inspectTextNode = (textNode: Text): void => {
+    if (isIgnoredSelectionNode(textNode)) return;
+    if (!range.intersectsNode(textNode)) return;
+    const start = textNode === range.startContainer ? range.startOffset : 0;
+    const end = textNode === range.endContainer ? range.endOffset : textNode.data.length;
+    if (end <= start) return;
+    if (!textNode.data.slice(start, end).trim()) return;
+    subRange.setStart(textNode, start);
+    subRange.setEnd(textNode, end);
+    if (typeof subRange.getClientRects === 'function') {
+      for (const rect of Array.from(subRange.getClientRects())) {
+        if (hasValidRect(rect)) rects.push(rect);
+      }
+    }
+  };
+
+  if (root.nodeType === Node.TEXT_NODE) {
+    inspectTextNode(root as Text);
+  } else {
+    let current = walker.nextNode();
+    while (current) {
+      inspectTextNode(current as Text);
+      current = walker.nextNode();
+    }
+  }
+
+  return rects;
 }
 
 /** Merge inline fragments (text + inline code + trailing punctuation) on the same visual line. */
@@ -363,6 +444,33 @@ export function mergeClientRectsByLine(rects: readonly RectBounds[]): readonly R
   }));
 }
 
+function isBackwardSelection(selection: Selection): boolean {
+  const { anchorNode, focusNode, anchorOffset, focusOffset } = selection;
+  if (!anchorNode || !focusNode) return false;
+  if (anchorNode === focusNode) return anchorOffset > focusOffset;
+  const position = anchorNode.compareDocumentPosition(focusNode);
+  return Boolean(position & Node.DOCUMENT_POSITION_PRECEDING);
+}
+
+function readKeyboardFocusX(selection: Selection): number | undefined {
+  const { focusNode, focusOffset } = selection;
+  if (!focusNode || isIgnoredSelectionNode(focusNode)) return undefined;
+  const ownerDoc = focusNode.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (!ownerDoc) return undefined;
+  try {
+    const caretRange = ownerDoc.createRange();
+    caretRange.setStart(focusNode, focusOffset);
+    caretRange.setEnd(focusNode, focusOffset);
+    const rect = caretRange.getBoundingClientRect();
+    if (rect.height > 0 && (rect.left > 0 || rect.right > 0)) {
+      return rect.left;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export interface AiSelectionMenuProps {
   readonly containerRef: RefObject<HTMLDivElement | null>;
   readonly onQuoteSelection?: (selectedText: string) => void;
@@ -386,6 +494,7 @@ export function AiSelectionMenu({
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const pointerDraggingRef = useRef(false);
   const pointerDownPointRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const lastPointerUpRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
   const pointerMovedRef = useRef(false);
   const copiedTimerRef = useRef<number | null>(null);
   const dismissGraceTimerRef = useRef<number | null>(null);
@@ -482,13 +591,25 @@ export function AiSelectionMenu({
     const text = extractRangeSelectionText(range);
     if (!text) return null;
 
-    const clientRects = typeof range.getClientRects === 'function'
-      ? mergeClientRectsByLine(Array.from(range.getClientRects()))
-      : [];
+    const rawTextRects = collectSelectedTextRects(range);
+    const clientRects = mergeClientRectsByLine(
+      rawTextRects.length > 0
+        ? rawTextRects
+        : (typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : []),
+    );
     const fallbackRect = range.getBoundingClientRect();
     const anchorRect = clientRects.length > 0 ? clientRects[clientRects.length - 1] : fallbackRect;
     const firstRect = clientRects.length > 0 ? clientRects[0] : fallbackRect;
     if (!hasValidRect(anchorRect)) return null;
+
+    const multiLine = clientRects.length > 1;
+    const pointer = lastPointerUpRef.current;
+    const preferAbove = multiLine
+      ? (pointer
+        ? Math.abs(pointer.y - firstRect.top) < Math.abs(pointer.y - anchorRect.bottom)
+        : isBackwardSelection(selection))
+      : false;
+    const preferredAnchorX = pointer ? pointer.x : readKeyboardFocusX(selection);
 
     const candidateCommand = terminalInsert ? sanitizeSelectionTerminalCommand(text) : null;
     const terminalCommand = candidateCommand
@@ -497,7 +618,7 @@ export function AiSelectionMenu({
       ? candidateCommand
       : null;
 
-    return { text, terminalCommand, anchorRect, firstRect };
+    return { text, terminalCommand, anchorRect, firstRect, preferredAnchorX, preferAbove };
   }, [containerRef, getContentRoot, surfaceVisible, terminalInsert]);
 
   const syncToolbarFromSelection = useCallback((allowGraceDismiss = false) => {
@@ -519,6 +640,15 @@ export function AiSelectionMenu({
         previous
         && previous.text === snapshot.text
         && previous.terminalCommand === snapshot.terminalCommand
+        && previous.preferAbove === snapshot.preferAbove
+        && (
+          (previous.preferredAnchorX === undefined && snapshot.preferredAnchorX === undefined)
+          || (
+            previous.preferredAnchorX !== undefined
+            && snapshot.preferredAnchorX !== undefined
+            && Math.abs(previous.preferredAnchorX - snapshot.preferredAnchorX) <= POSITION_SETTLE_TOLERANCE_PX
+          )
+        )
         && Math.abs(previous.anchorRect.left - snapshot.anchorRect.left) <= POSITION_SETTLE_TOLERANCE_PX
         && Math.abs(previous.anchorRect.right - snapshot.anchorRect.right) <= POSITION_SETTLE_TOLERANCE_PX
         && Math.abs(previous.anchorRect.top - snapshot.anchorRect.top) <= POSITION_SETTLE_TOLERANCE_PX
@@ -604,6 +734,8 @@ export function AiSelectionMenu({
       toolbarHeight: toolbarRect.height,
       windowWidth: window.innerWidth,
       windowHeight: window.innerHeight,
+      preferredAnchorX: toolbarSnapshot.preferredAnchorX,
+      preferAbove: toolbarSnapshot.preferAbove,
     });
     const translated = toPortalCoordinates(pos, getDialogContainer());
     const nextPos: PopupPosition = { ...pos, ...translated };
@@ -670,17 +802,21 @@ export function AiSelectionMenu({
       }
     };
 
-    const handlePointerUp = (): void => {
+    const handlePointerUp = (event: PointerEvent): void => {
       if (!pointerDraggingRef.current) return;
       const dragged = pointerMovedRef.current;
       pointerDraggingRef.current = false;
       pointerMovedRef.current = false;
       pointerDownPointRef.current = null;
+      lastPointerUpRef.current = (event.clientX !== 0 || event.clientY !== 0)
+        ? { x: event.clientX, y: event.clientY }
+        : null;
       scheduleSync(!dragged);
     };
 
     const handleKeyUp = (event: KeyboardEvent): void => {
       if (event.shiftKey || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') {
+        lastPointerUpRef.current = null;
         scheduleSync(false);
       }
     };
@@ -816,7 +952,7 @@ export function AiSelectionMenu({
           onMouseDown={(event) => event.preventDefault()}
           className={cn(
             positionClass,
-            'z-50 inline-flex h-8 items-center gap-0.5 rounded-full border border-border bg-app-surface px-1 text-xs text-foreground shadow-md select-none',
+            'z-50 inline-flex h-8 items-stretch overflow-hidden rounded-full border border-border bg-app-surface p-0 text-xs text-foreground shadow-md select-none',
             !toolbarPos && 'pointer-events-none opacity-0',
           )}
         >
@@ -824,19 +960,19 @@ export function AiSelectionMenu({
             type="button"
             data-action="copy"
             onClick={() => handleCopy(toolbarSnapshot, true)}
-            className="inline-flex h-6 items-center rounded-full px-2.5 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-full items-center px-3 first:pl-3.5 last:pr-3.5 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {copiedFeedback ? t('ai.selection.copied') : t('ai.selection.copy')}
           </button>
 
           {canQuote && (
             <>
-              <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+              <span className="h-full w-px shrink-0 bg-border/80" aria-hidden="true" />
               <button
                 type="button"
                 data-action="quote"
                 onClick={() => handleQuote(toolbarSnapshot)}
-                className="inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-full items-center gap-1.5 px-3 first:pl-3.5 last:pr-3.5 font-medium whitespace-nowrap transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <span>{t('ai.selection.quote')}</span>
                 <span className="font-normal text-muted-foreground">{quoteShortcutLabel}</span>
@@ -846,12 +982,12 @@ export function AiSelectionMenu({
 
           {toolbarSnapshot.terminalCommand && terminalInsert && (
             <>
-              <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+              <span className="h-full w-px shrink-0 bg-border/80" aria-hidden="true" />
               <button
                 type="button"
                 data-action="insert-terminal"
                 onClick={() => handleInsertToTerminal(toolbarSnapshot)}
-                className="inline-flex h-6 items-center rounded-full px-2.5 font-medium whitespace-nowrap text-primary transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-full items-center px-3 first:pl-3.5 last:pr-3.5 font-medium whitespace-nowrap text-primary transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 {t('ai.selection.insertTerminal')}
               </button>

@@ -2,6 +2,7 @@ import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'rea
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
+import { useInlineQuoteHoverPreview, type InlineQuoteReference } from './ai-quote-preview-popover';
 
 interface MessageSegment {
   readonly text: string;
@@ -41,16 +42,30 @@ function splitMessageQuoteSegments(text: string, quoteLabels: readonly string[])
 export function AiUserMessageText({
   text,
   quoteLabels = [],
+  quoteReferences = [],
 }: {
   readonly text: string;
   readonly quoteLabels?: readonly string[];
+  readonly quoteReferences?: readonly InlineQuoteReference[];
 }): React.ReactNode {
   const { t } = useI18n();
   const id = useId();
   const ref = useRef<HTMLSpanElement>(null);
   const [overflow, setOverflow] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const segments = useMemo(() => splitMessageQuoteSegments(text, quoteLabels), [quoteLabels, text]);
+  const effectiveQuoteLabels = useMemo(
+    () => (quoteReferences.length > 0 ? quoteReferences.map((item) => item.label) : quoteLabels),
+    [quoteLabels, quoteReferences],
+  );
+  const quotePreview = useInlineQuoteHoverPreview({
+    quoteReferences,
+    selector: '[data-user-quote-reference]',
+    labelAttribute: 'data-user-quote-reference',
+  });
+  const segments = useMemo(
+    () => splitMessageQuoteSegments(text, effectiveQuoteLabels),
+    [effectiveQuoteLabels, text],
+  );
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -75,6 +90,8 @@ export function AiUserMessageText({
         ref={ref}
         id={id}
         data-collapsed={collapsed || undefined}
+        onPointerOver={quotePreview.onPointerOver}
+        onPointerOut={quotePreview.onPointerOut}
         className={cn(
           'ai-user-message-text block',
           !expanded && 'max-h-[3lh] overflow-hidden',
@@ -86,7 +103,7 @@ export function AiUserMessageText({
             <span
               key={index}
               className="ai-composer-quote-reference"
-              data-user-quote-reference=""
+              data-user-quote-reference={segment.text}
             >
               {segment.text}
             </span>
@@ -95,6 +112,7 @@ export function AiUserMessageText({
           )
         ))}
       </span>
+      {quotePreview.popover}
       {overflow && (
         <div className="mt-1.5 flex justify-end">
           <Button

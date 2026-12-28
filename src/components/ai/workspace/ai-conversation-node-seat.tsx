@@ -245,7 +245,9 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
   const message = decodeDocumentMessage(node.content);
   const files = message.documents.filter(document => document.chatTitle === undefined && document.quoteLabel === undefined);
   const references = message.documents.filter(document => document.chatTitle !== undefined);
-  const quoteLabels = message.documents.flatMap(document => document.quoteLabel ? [document.quoteLabel] : []);
+  const quoteReferences = message.documents.flatMap(document => (
+    document.quoteLabel ? [{ label: document.quoteLabel, text: document.text }] : []
+  ));
   const showRewindAction = Boolean(rewind && node.delivery === 'committed' && node.inputKind !== 'steer');
   const rewindDisabled = Boolean(rewind && !rewind.enabled);
   const rewindLabel = rewindDisabled && rewind?.disabledReason
@@ -281,7 +283,7 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
           <AiUserMessageText
             key={message.text}
             text={message.text || (activeFailed?.hasImages ? t('ai.workspace.images.attachments') : '')}
-            quoteLabels={quoteLabels}
+            quoteReferences={quoteReferences}
           />
           {node.delivery === 'failed' && !activeFailed && (
             <span className="ai-user-delivery mt-0.5 block" data-state={node.delivery}>

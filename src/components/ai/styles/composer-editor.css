@@ -75,10 +75,19 @@
 }
 
 .ai-composer-quote-reference {
+  padding: 1px 5px;
+  border-radius: 6px;
   color: var(--ai-reference);
   font-weight: 500;
+  background: transparent;
+  transition: background-color 120ms ease;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+
+.ai-composer-quote-reference:hover,
+.ai-composer-quote-reference[data-quote-preview-open='true'] {
+  background: color-mix(in srgb, var(--ai-text) 8%, transparent);
 }
 
 .ai-composer-quote-reference::before {

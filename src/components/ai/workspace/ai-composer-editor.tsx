@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type Ref } from 'react';
 import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import {
@@ -11,6 +11,7 @@ import {
 import { cn } from '@/lib/utils';
 import { activeFileToken } from '@/lib/ai/file-reference-grammar';
 import { createComposerMarkdown } from './composer-markdown';
+import { useInlineQuoteHoverPreview, type InlineQuoteReference } from './ai-quote-preview-popover';
 import { findTargetReferenceMatch } from './workbench-target-picker';
 
 export interface ComposerTargetReference {
@@ -184,6 +185,7 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
   commandNames: readonly string[];
   chatTitles?: readonly string[];
   quoteLabels?: readonly string[];
+  quoteReferences?: readonly InlineQuoteReference[];
   targetReferences?: readonly ComposerTargetReference[];
   onKeyDown?(event: KeyboardEvent): void;
   onChange(value: string): void;
@@ -191,10 +193,19 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
 }
 
 /** Lexical owns editing, history and token selection; persisted drafts remain plain text. */
-export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], quoteLabels = [], targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
+export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], quoteLabels = [], quoteReferences = [], targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
+  const effectiveQuoteLabels = useMemo(
+    () => (quoteReferences.length > 0 ? quoteReferences.map((item) => item.label) : quoteLabels),
+    [quoteLabels, quoteReferences],
+  );
+  const quotePreview = useInlineQuoteHoverPreview({
+    quoteReferences,
+    selector: '[data-composer-quote-reference]',
+    labelAttribute: 'data-composer-quote-reference',
+  });
   const element = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels, targetReferences });
-  latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels, targetReferences };
+  const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels: effectiveQuoteLabels, targetReferences });
+  latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels: effectiveQuoteLabels, targetReferences };
   const [editor] = useState(() => createEditor({
     namespace: 'ai-composer', nodes: [CommandNode, ChatReferenceNode, QuoteReferenceNode, DirectoryReferenceNode, TargetReferenceNode], onError: error => { throw error; },
   }));
@@ -348,7 +359,7 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
   }, [editor, ref, markdown, syntax]);
   useLayoutEffect(() => { editor.setEditable(!disabled); }, [editor, disabled]);
   const chatTitlesKey = JSON.stringify(chatTitles);
-  const quoteLabelsKey = JSON.stringify(quoteLabels);
+  const quoteLabelsKey = JSON.stringify(effectiveQuoteLabels);
   const targetReferencesKey = JSON.stringify(targetReferences);
   useLayoutEffect(() => {
     // Reference metadata can arrive after its inline label was inserted.
@@ -387,10 +398,16 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
     return registerHistory(editor, history, 300);
   }, [editor, historyKey]);
   return <div className="ai-composer-editor-wrap relative grid min-w-0 cursor-text" onClick={event => { if (event.target === event.currentTarget && !disabled) editor.focus(); }}>
-    <div {...props} onPasteCapture={event => { onPaste?.(event); if (event.defaultPrevented) event.stopPropagation(); }} ref={element} contentEditable={!disabled} suppressContentEditableWarning
+    <div {...props}
+      onPointerOver={event => { props.onPointerOver?.(event); quotePreview.onPointerOver(event); }}
+      onPointerOut={event => { props.onPointerOut?.(event); quotePreview.onPointerOut(event); }}
+      onScroll={event => { props.onScroll?.(event); quotePreview.dismiss(); }}
+      onPasteCapture={event => { onPaste?.(event); if (event.defaultPrevented) event.stopPropagation(); }}
+      ref={element} contentEditable={!disabled} suppressContentEditableWarning
       role="textbox" aria-multiline="true" aria-label={placeholder} aria-disabled={disabled || undefined}
       className={cn('col-start-1 row-start-1 whitespace-pre-wrap [overflow-wrap:anywhere] outline-none [&_p]:m-0', className)}
       data-slot="input-group-control" data-composer-editor="" />
     {empty && <div className="ai-composer-placeholder pointer-events-none col-start-1 row-start-1 mt-1 mr-3 ml-4" aria-hidden="true">{placeholder}</div>}
+    {quotePreview.popover}
   </div>;
 }

@@ -12,6 +12,7 @@ import {
   AiSelectionMenu,
   appendInlineQuoteToDraft,
   appendQuotedSelectionToDraft,
+  collectSelectedTextRects,
   computeContextMenuPosition,
   computeSelectionToolbarPosition,
   formatInlineQuoteLabel,
@@ -180,6 +181,51 @@ describe('ai-selection-menu helpers', () => {
       width: 120,
       height: 20,
     });
+
+    // Zero-width ghost rects (e.g. WebKit trailing line-start caret boxes) must be dropped
+    expect(mergeClientRectsByLine([
+      makeRect(100, 200, 240, 22),
+      makeRect(100, 250, 0, 22),
+    ])).toHaveLength(1);
+  });
+
+  it('ignores trailing action-bar nodes and offset-0 sibling boundaries when collecting text rects', () => {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = '<p>pong — still here.</p><div class="ai-message-actions"><button type="button">Copy</button><span>16:09</span></div>';
+    document.body.appendChild(wrapper);
+    try {
+      const pText = wrapper.querySelector('p')!.firstChild as Text;
+      const actions = wrapper.querySelector('.ai-message-actions')!;
+      const range = document.createRange();
+      range.setStart(pText, 0);
+      range.setEnd(actions, 0);
+
+      const originalCreateRange = document.createRange.bind(document);
+      const createRangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const sub = originalCreateRange();
+        Object.defineProperty(sub, 'getClientRects', {
+          configurable: true,
+          value: () => {
+            if (sub.startContainer === pText) {
+              return [makeRect(120, 200, 220, 22)];
+            }
+            // Would be below the action bar if not filtered out
+            return [makeRect(120, 260, 120, 22)];
+          },
+        });
+        return sub;
+      });
+      try {
+        const rects = collectSelectedTextRects(range);
+        expect(rects).toHaveLength(1);
+        expect(rects[0].top).toBe(200);
+        expect(rects[0].bottom).toBe(222);
+      } finally {
+        createRangeSpy.mockRestore();
+      }
+    } finally {
+      wrapper.remove();
+    }
   });
 
   it('formats single-line, multi-line, and bounded markdown quotes', () => {
@@ -220,6 +266,34 @@ describe('ai-selection-menu helpers', () => {
     expect(flipped.placement).toBe('above');
     expect(flipped.top).toBe(375);
     expect(flipped.left).toBe(172); // clamped inside viewport.right (360) - 8 - 180
+
+    // Anchors horizontally near the release cursor (clamped to the selected line)
+    const wideViewport = makeRect(20, 40, 800, 500);
+    const nearCursor = computeSelectionToolbarPosition({
+      anchorRect: makeRect(60, 180, 500, 22),
+      firstRect: makeRect(60, 150, 500, 22),
+      viewportRect: wideViewport,
+      toolbarWidth: 160,
+      toolbarHeight: 32,
+      windowWidth: 1200,
+      windowHeight: 800,
+      preferredAnchorX: 520,
+    });
+    expect(nearCursor).toEqual({ left: 440, top: 210, placement: 'below' });
+
+    // Upward multi-line selection prefers placing above the first line near pointer
+    const upward = computeSelectionToolbarPosition({
+      anchorRect: makeRect(60, 220, 500, 22),
+      firstRect: makeRect(60, 150, 500, 22),
+      viewportRect: wideViewport,
+      toolbarWidth: 160,
+      toolbarHeight: 32,
+      windowWidth: 1200,
+      windowHeight: 800,
+      preferredAnchorX: 160,
+      preferAbove: true,
+    });
+    expect(upward).toEqual({ left: 80, top: 110, placement: 'above' });
   });
 });
 
@@ -522,6 +596,67 @@ describe('AiSelectionMenu', () => {
     const bubbleToken = container.querySelector('[data-user-quote-reference]');
     expect(bubbleToken?.textContent).toBe(label);
     expect(bubbleToken?.classList.contains('ai-composer-quote-reference')).toBe(true);
+  });
+
+  it('shows full quoted excerpt in a hover popover for both composer and user message quote tokens', () => {
+    vi.useFakeTimers();
+    try {
+      const fullText = '整个 Popover 浮层（离顶栏底边更贴近 1px，当前 sideOffset={6}）';
+      const label = formatInlineQuoteLabel(fullText);
+      const { container } = render(
+        <>
+          <AiComposerEditor
+            value={`${label} 看下细节`}
+            markdown
+            placeholder="Ask"
+            commandNames={[]}
+            quoteReferences={[{ label, text: fullText }]}
+            onChange={vi.fn()}
+            onSelectionChange={vi.fn()}
+          />
+          <AiUserMessageText
+            text={`${label} 看下细节`}
+            quoteReferences={[{ label, text: fullText }]}
+          />
+        </>,
+      );
+
+      // 1) Hover over composer inline quote token
+      const editorToken = container.querySelector('[data-composer-quote-reference]') as HTMLElement;
+      fireEvent.pointerOver(editorToken, { pointerType: 'mouse' });
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+
+      const editorPopover = document.querySelector('[data-slot="ai-quote-preview-popover"]');
+      expect(editorPopover?.textContent).toBe(fullText);
+      expect(editorToken.dataset.quotePreviewOpen).toBe('true');
+
+      // Moving pointer into popover keeps it open; leaving closes it after grace delay
+      fireEvent.pointerOut(editorToken, { pointerType: 'mouse', relatedTarget: editorPopover });
+      fireEvent.pointerEnter(editorPopover as HTMLElement);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(document.querySelector('[data-slot="ai-quote-preview-popover"]')).toBeTruthy();
+
+      fireEvent.pointerLeave(editorPopover as HTMLElement);
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(document.querySelector('[data-slot="ai-quote-preview-popover"]')).toBeNull();
+      expect(editorToken.dataset.quotePreviewOpen).toBeUndefined();
+
+      // 2) Hover over sent user message quote token
+      const bubbleToken = container.querySelector('[data-user-quote-reference]') as HTMLElement;
+      fireEvent.pointerOver(bubbleToken, { pointerType: 'mouse' });
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(document.querySelector('[data-slot="ai-quote-preview-popover"]')?.textContent).toBe(fullText);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps toolbar mounted without flickering across repeated double-clicks on text', () => {

@@ -835,7 +835,10 @@ export function AiComposerSeat({
               value={draft}
               disabled={inputMode === 'supplement' && unavailable}
               chatTitles={[...chatReferences.current.documents.values()].map(document => document.chatTitle!)}
-              quoteLabels={[...quoteReferences.current.documents.values()].map(document => document.quoteLabel!)}
+              quoteReferences={[...quoteReferences.current.documents.values()].map(document => ({
+                label: document.quoteLabel!,
+                text: document.text,
+              }))}
               targetReferences={resolvedTargetReferences}
               historyKey={JSON.stringify([composerState?.sessionId, skillsScopeKey])}
               onChange={updateDraft}
