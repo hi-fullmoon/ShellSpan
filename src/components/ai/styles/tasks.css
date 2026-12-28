@@ -59,6 +59,7 @@
 }
 
 .ai-queue-header {
+  border-color: var(--ai-border-subtle);
   border-radius: 0;
   font-size: 13px;
   line-height: 20px;

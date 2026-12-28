@@ -310,6 +310,7 @@ export interface AiWorkspaceRootProps {
   readonly loadingOlder?: boolean;
   readonly queueMutation?: AiQueueMutationState | null;
   readonly onRetryQueueMutation?: import('./use-ai-session-controller').AiSessionController['retryQueueMutation'];
+  readonly onDismissQueueMutation?: import('./use-ai-session-controller').AiSessionController['dismissQueueMutation'];
   readonly renamingSessionId?: string | null;
   readonly renameError?: string | null;
   readonly canStartAgent?: boolean;
@@ -449,6 +450,7 @@ export function AiWorkspaceRoot({
   loadingOlder = false,
   queueMutation = null,
   onRetryQueueMutation,
+  onDismissQueueMutation,
   renamingSessionId = null,
   renameError = null,
   canStartAgent = false,
@@ -1749,6 +1751,7 @@ export function AiWorkspaceRoot({
             : undefined}
           queueMutation={allowQueueControls ? queueMutation : undefined}
           onRetryQueueMutation={allowQueueControls ? onRetryQueueMutation : undefined}
+          onDismissQueueMutation={allowQueueControls ? onDismissQueueMutation : undefined}
           queueMutable={canMutateQueue}
           announcement={announcement}
           pendingApproval={canResolveApproval ? view.pendingApproval : undefined}

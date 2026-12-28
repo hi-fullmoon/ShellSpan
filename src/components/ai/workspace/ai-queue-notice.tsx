@@ -8,11 +8,12 @@ import { AiToolCopyButton } from './ai-tool-presentation';
 import { AiNoticeAction } from './ai-notice-action';
 import { AI_CONTENT_CODE_CLASS, AI_NOTICE_ACTION_ROW_CLASS, AI_NOTICE_COPY_CLASS, AI_NOTICE_COPY_WITH_ACTION_CLASS } from './ai-style-classes';
 
-export function AiQueueNotice({ conflict, error, retrying = false, onRetry }: {
+export function AiQueueNotice({ conflict, error, retrying = false, onRetry, onDismiss }: {
   readonly conflict: boolean;
   readonly error: string | null;
   readonly retrying?: boolean;
   readonly onRetry?: () => void;
+  readonly onDismiss?: () => void;
 }): React.ReactNode {
   const { t } = useI18n();
   const Icon = conflict ? TriangleAlertIcon : CircleAlertIcon;
@@ -24,11 +25,14 @@ export function AiQueueNotice({ conflict, error, retrying = false, onRetry }: {
       </AlertTitle>
       <AlertDescription className="min-w-0">
         <div className={AI_NOTICE_ACTION_ROW_CLASS}>
-          <span className={cn(AI_NOTICE_COPY_CLASS, onRetry && AI_NOTICE_COPY_WITH_ACTION_CLASS)}>
+          <span className={cn(AI_NOTICE_COPY_CLASS, (onRetry || onDismiss) && AI_NOTICE_COPY_WITH_ACTION_CLASS)}>
             {t(conflict ? 'ai.workspace.queue.conflictHint' : 'ai.workspace.queue.failureHint')}
           </span>
           {onRetry && <AiNoticeAction onClick={onRetry} disabled={retrying} aria-busy={retrying || undefined}>
             {t('common.retry')}
+          </AiNoticeAction>}
+          {onDismiss && <AiNoticeAction className={onRetry ? 'ml-1.5' : undefined} onClick={onDismiss} disabled={retrying}>
+            {t('common.dismiss')}
           </AiNoticeAction>}
         </div>
         {error && <Collapsible className="min-w-0">

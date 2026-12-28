@@ -87,6 +87,18 @@ try {
       await page.screenshot({ path: join(screenshots, `${locale}-${width}-collapsed-hover.png`) });
       await header.click();
       assert.equal(await header.getAttribute('aria-expanded'), 'true');
+      const expandedImmediately = await header.evaluate(element => {
+        const style = getComputedStyle(element);
+        const row = element.closest('.ai-queue-dock').querySelector('.ai-queue-row + .ai-queue-row');
+        return {
+          color: style.borderBottomColor,
+          rowShadow: getComputedStyle(row).boxShadow,
+        };
+      });
+      assert.ok(
+        expandedImmediately.rowShadow.includes(expandedImmediately.color),
+        `Re-expanding header must not flash border color from currentColor (got ${expandedImmediately.color}, expected in ${expandedImmediately.rowShadow})`,
+      );
       await header.hover();
       await header.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
       const queueGeometry = await header.evaluate(element => {

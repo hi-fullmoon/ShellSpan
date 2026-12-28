@@ -102,7 +102,7 @@ import { flushAiSettingsPreferences, useAiSettingsStore } from '@/stores/aiSetti
 import { useTerminalAgentExecution } from '@/hooks/useTerminalAgentExecution';
 import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAgentQuestionStore } from '@/stores/agentQuestionStore';
-import { documentMessageSummary } from '@/lib/ai/document-message';
+import { decodeDocumentMessage, documentMessageSummary, encodeDocumentMessage } from '@/lib/ai/document-message';
 import { chatReferenceFile } from '@/lib/ai/chat-reference';
 import { routeProviderConfigs, useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import { invokeAgentImagePreview, isTauriRuntime, listenToAgentRuntimeSession } from '@/lib/ipc/tauri';
@@ -285,6 +285,7 @@ export interface AiSessionController {
   readonly resumeQueueItem: (item: AiInboxItem) => void;
   readonly reorderQueueLane: (lane: AiInboxItem['lane'], orderedItemIds: readonly string[]) => void;
   readonly retryQueueMutation: () => Promise<boolean>;
+  readonly dismissQueueMutation: () => void;
   readonly discardQueueEdit: (itemId: string) => void;
   readonly renameSession: (summary: AiSessionSummary, title: string) => void;
   readonly back: () => void;
@@ -454,6 +455,23 @@ function patchSessionSummariesFromEvent(
   next[index] = updated;
   next.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id));
   return { next, found: true };
+}
+
+function mergeSavedDraftContent(existing: string, incoming: string): string {
+  const left = decodeDocumentMessage(existing);
+  const right = decodeDocumentMessage(incoming);
+  const text = [left.text, right.text].filter(Boolean).join('\n');
+  const seen = new Set(left.documents.map((doc) => doc.id));
+  const documents = [
+    ...left.documents,
+    ...right.documents.filter((doc) => !seen.has(doc.id)),
+  ];
+  const skills = [...(left.skills ?? []), ...(right.skills ?? [])];
+  try {
+    return encodeDocumentMessage(text, documents, false, skills);
+  } catch {
+    return existing;
+  }
 }
 
 function generateCompactUuid(): string {
@@ -663,7 +681,12 @@ export function useAiSessionController({
   }> | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [queueMutation, setQueueMutation] = useState<AiQueueMutationState | null>(null);
-  const queueOperationRef = useRef<{ input: AiInboxMutationInput; pending: boolean } | null>(null);
+  const queueOperationRef = useRef<{
+    input: AiInboxMutationInput;
+    pending: boolean;
+    onCommitted?: () => Promise<boolean> | boolean | void;
+    onCommittedAway?: () => void;
+  } | null>(null);
   const editQueuePendingRef = useRef(false);
   const renamePendingRef = useRef(false);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -2818,13 +2841,19 @@ export function useAiSessionController({
   const executeQueueMutation = useCallback(async (
     intent: AgentInboxMutation,
     retry = false,
-    onCommittedAway?: () => void,
+    callbacks?: {
+      readonly onCommitted?: () => Promise<boolean> | boolean | void;
+      readonly onCommittedAway?: () => void;
+    },
   ): Promise<boolean> => {
     // React state alone cannot guard two clicks within the same render.
     if (queueOperationRef.current?.pending) return false;
+    const previousOperation = retry ? queueOperationRef.current : null;
     if (!retry) queueOperationRef.current = null;
     const current = viewRef.current;
-    const previous = retry ? queueOperationRef.current?.input : undefined;
+    const previous = previousOperation?.input;
+    const onCommitted = callbacks?.onCommitted ?? previousOperation?.onCommitted;
+    const onCommittedAway = callbacks?.onCommittedAway ?? previousOperation?.onCommittedAway;
     if (current?.summary.kind !== 'agent' || current.revision == null) {
       setQueueMutation({ intent, status: 'failed', error: t('ai.workspace.queue.errorUnavailable'), conflict: false });
       return false;
@@ -2833,6 +2862,7 @@ export function useAiSessionController({
     if (previous && current.committedOperationIds?.includes(previous.clientOperationId)) {
       queueOperationRef.current = null;
       setQueueMutation(null);
+      await onCommitted?.();
       return true;
     }
     // A retry must reach the durable receipt lookup even if the item has since
@@ -2852,7 +2882,7 @@ export function useAiSessionController({
       expectedRevision: current.revision,
       clientOperationId: previous?.clientOperationId ?? operationId(),
     };
-    const operation = { input, pending: true };
+    const operation = { input, pending: true, onCommitted, onCommittedAway };
     queueOperationRef.current = operation;
     const isCurrent = (): boolean => mountedRef.current && queueOperationRef.current === operation
       && viewRef.current?.summary.id === input.sessionId;
@@ -2860,13 +2890,14 @@ export function useAiSessionController({
       ? { ...failure, status: 'retrying' }
       : { intent, status: 'pending', error: null, conflict: false });
     return adapter.mutateInbox(input).then(
-      () => {
+      async () => {
         if (!isCurrent()) {
-          onCommittedAway?.();
+          operation.onCommittedAway?.();
           return false;
         }
         queueOperationRef.current = null;
         setQueueMutation(null);
+        await operation.onCommitted?.();
         return true;
       },
       async (error: unknown) => {
@@ -2886,6 +2917,7 @@ export function useAiSessionController({
         if (viewRef.current?.committedOperationIds?.includes(input.clientOperationId)) {
           queueOperationRef.current = null;
           setQueueMutation(null);
+          await operation.onCommitted?.();
           return true;
         }
         operation.pending = false;
@@ -3707,6 +3739,10 @@ export function useAiSessionController({
             return;
           }
           if (composerRef.current.draft === rawDraftAtSubmit) dispatch({ type: 'draft.changed', value: '' });
+          if (!queueOperationRef.current?.pending && !editQueuePendingRef.current) {
+            queueOperationRef.current = null;
+            setQueueMutation(null);
+          }
           dispatch(event);
         });
         return true;
@@ -3725,6 +3761,10 @@ export function useAiSessionController({
       const willSubmit = reduceAiComposer(composerRef.current, submitEvent).effects.some(
         (effect) => effect.type === 'submit',
       );
+      if (willSubmit && !queueOperationRef.current?.pending && !editQueuePendingRef.current) {
+        queueOperationRef.current = null;
+        setQueueMutation(null);
+      }
       if (options?.draftOverride !== undefined && willSubmit) {
         dispatch({ type: 'draft.changed', value: '' });
       }
@@ -3909,9 +3949,18 @@ export function useAiSessionController({
       if (!current || imageDraft.busy || imageDraft.locked || queueOperationRef.current?.pending || editQueuePendingRef.current) return false;
       editQueuePendingRef.current = true;
       const sessionId = current.summary.id;
+      let previewMutation: AiQueueMutationState | null = null;
+      const clearPreviewMutation = () => {
+        if (!previewMutation || !mountedRef.current) return;
+        const owned = previewMutation;
+        previewMutation = null;
+        setQueueMutation((state) => (state === owned ? null : state));
+      };
       try {
         let recalledImages: AgentImageUpload[] = [];
         if (item.images?.length) {
+          previewMutation = { intent: { type: 'remove', itemId: item.id }, status: 'pending', error: null, conflict: false };
+          setQueueMutation(previewMutation);
           try {
             recalledImages = await Promise.all(item.images.map(async (image: AgentImageRef) => {
               const url = await invokeAgentImagePreview({ sessionId, sha256: image.sha256 });
@@ -3920,38 +3969,88 @@ export function useAiSessionController({
               return { mediaType: image.mediaType, data: url.slice(comma + 1), name: image.name };
             }));
           } catch (error) {
+            clearPreviewMutation();
             if (mountedRef.current && viewRef.current?.summary.id === sessionId) {
               toast.error(t(imageErrorKey(String(error))));
             }
             return false;
           }
-          if (!mountedRef.current || viewRef.current?.summary.id !== sessionId) return false;
-        }
-        const removed = await executeQueueMutation({ type: 'remove', itemId: item.id }, false, () => {
-          if (item.content && !useAiDraftStore.getState().drafts[navigationDraftKey(sessionId)]) {
-            useAiDraftStore.getState().saveDraft(navigationDraftKey(sessionId), item.content);
+          if (!mountedRef.current || viewRef.current?.summary.id !== sessionId) {
+            clearPreviewMutation();
+            return false;
           }
-        });
-        if (!removed || !mountedRef.current || viewRef.current?.summary.id !== sessionId) return false;
-        claimWorkspace();
-        dispatch({ type: 'draft.changed', value: item.content });
-        await imageDraft.replace(recalledImages, item.content);
-        return true;
+          previewMutation = null;
+        }
+        const applyRecall = async (): Promise<boolean> => {
+          if (!mountedRef.current || viewRef.current?.summary.id !== sessionId) return false;
+          claimWorkspace();
+          dispatch({ type: 'draft.changed', value: item.content });
+          const replaced = await imageDraft.replace(recalledImages, item.content);
+          if (!replaced && recalledImages.length > 0 && mountedRef.current && viewRef.current?.summary.id === sessionId) {
+            toast.error(t('ai.workspace.images.error.retry'));
+          }
+          return true;
+        };
+        const saveAway = () => {
+          if (!item.content) return;
+          const draftKey = navigationDraftKey(sessionId);
+          const existing = useAiDraftStore.getState().drafts[draftKey];
+          useAiDraftStore.getState().saveDraft(
+            draftKey,
+            existing ? mergeSavedDraftContent(existing, item.content) : item.content,
+          );
+        };
+        return await executeQueueMutation(
+          { type: 'remove', itemId: item.id },
+          false,
+          { onCommitted: applyRecall, onCommittedAway: saveAway },
+        );
       } finally {
+        clearPreviewMutation();
         editQueuePendingRef.current = false;
       }
     },
     updateQueueItem: (item, content, images) => executeQueueMutation(images
       ? { type: 'updateWithImages', itemId: item.id, content, images }
       : { type: 'update', itemId: item.id, content }),
-    removeQueueItem: (item) => { void executeQueueMutation({ type: 'remove', itemId: item.id }); },
-    steerQueueItem: (item) => { void executeQueueMutation({ type: 'steer', itemId: item.id }); },
-    resumeQueueItem: (item) => { void executeQueueMutation({ type: 'resume', itemId: item.id }); },
+    removeQueueItem: (item) => {
+      if (editQueuePendingRef.current) return;
+      void executeQueueMutation({ type: 'remove', itemId: item.id });
+    },
+    steerQueueItem: (item) => {
+      if (editQueuePendingRef.current) return;
+      void executeQueueMutation({ type: 'steer', itemId: item.id });
+    },
+    resumeQueueItem: (item) => {
+      if (editQueuePendingRef.current) return;
+      void executeQueueMutation({ type: 'resume', itemId: item.id });
+    },
     reorderQueueLane: (lane, orderedItemIds) => {
-      void executeQueueMutation({ type: 'reorder', lane, orderedItemIds });
+      if (editQueuePendingRef.current) return;
+      const current = viewRef.current;
+      let mergedIds = orderedItemIds;
+      if (current) {
+        const laneQueuedIds = current.inbox
+          .filter((item) => item.lane === lane && item.state === 'queued' && !item.consumed)
+          .map((item) => item.id);
+        const visibleSet = new Set(orderedItemIds);
+        if (
+          laneQueuedIds.length > orderedItemIds.length
+          && orderedItemIds.every((id) => laneQueuedIds.includes(id))
+        ) {
+          let cursor = 0;
+          mergedIds = laneQueuedIds.map((id) => (visibleSet.has(id) ? orderedItemIds[cursor++] : id));
+        }
+      }
+      void executeQueueMutation({ type: 'reorder', lane, orderedItemIds: mergedIds });
     },
     retryQueueMutation: async () => {
       return queueMutation?.status === 'failed' && executeQueueMutation(queueMutation.intent, true);
+    },
+    dismissQueueMutation: () => {
+      if (queueOperationRef.current?.pending || editQueuePendingRef.current) return;
+      queueOperationRef.current = null;
+      setQueueMutation(null);
     },
     discardQueueEdit: (itemId) => {
       const intent = queueMutation?.intent;

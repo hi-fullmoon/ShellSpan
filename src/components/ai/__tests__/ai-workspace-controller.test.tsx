@@ -2956,6 +2956,153 @@ describe('Queue mutation controller', () => {
     expect(screen.queryByRole('button', { name: 'Steer now' })).toBeNull();
   });
 
+  it('recalls the queued message into the composer when retrying a conflicted edit', async () => {
+    connectedTerminal();
+    const view = steerableView();
+    const refreshed = { ...view, revision: 9 };
+    const mutateInbox = vi.fn()
+      .mockRejectedValueOnce(new Error('Agent Runtime revision conflict: expected revision 7, current revision 9'))
+      .mockResolvedValueOnce(undefined);
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [view.summary] })),
+      open: vi.fn(async () => view),
+      refresh: vi.fn(async () => refreshed),
+      mutateInbox,
+    });
+    const { result } = renderHook(() => useAiSessionController({
+      scope: 'terminal',
+      adapter: agent,
+      operationId: () => 'edit-recall-op',
+    }));
+    await waitFor(() => expect(result.current.view?.revision).toBe(7));
+
+    let recalled = false;
+    await act(async () => {
+      recalled = await result.current.editQueueItem(view.inbox[0]);
+    });
+    expect(recalled).toBe(false);
+    expect(result.current.queueMutation?.status).toBe('failed');
+    expect(result.current.queueMutation?.conflict).toBe(true);
+    expect(result.current.composer.draft).toBe('');
+
+    await act(async () => {
+      recalled = await result.current.retryQueueMutation();
+    });
+    expect(recalled).toBe(true);
+    expect(result.current.queueMutation).toBeNull();
+    expect(result.current.composer.draft).toBe('queued text');
+    expect(mutateInbox).toHaveBeenLastCalledWith({
+      sessionId: view.summary.id,
+      type: 'remove',
+      itemId: 'queued',
+      expectedRevision: 9,
+      clientOperationId: 'edit-recall-op',
+    });
+  });
+
+  it('preserves hidden runtime items in the lane when reordering visible queued items', async () => {
+    connectedTerminal();
+    const base = runningAgentView();
+    const view: AiSessionView = {
+      ...base,
+      revision: 11,
+      inbox: [
+        { id: 'runtime-1', lane: 'nextStep', content: 'verify output', state: 'queued', source: 'runtime' },
+        { id: 'user-a', clientSubmissionId: 'user-a', lane: 'nextStep', content: 'first', state: 'queued', source: 'user' },
+        { id: 'user-b', clientSubmissionId: 'user-b', lane: 'nextStep', content: 'second', state: 'queued', source: 'user' },
+      ],
+    };
+    const mutateInbox = vi.fn(async () => undefined);
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [view.summary] })),
+      open: vi.fn(async () => view),
+      mutateInbox,
+    });
+    const { result } = renderHook(() => useAiSessionController({
+      scope: 'terminal',
+      adapter: agent,
+      operationId: () => 'reorder-mixed-lane',
+    }));
+    await waitFor(() => expect(result.current.view?.revision).toBe(11));
+
+    act(() => result.current.reorderQueueLane('nextStep', ['user-b', 'user-a']));
+    await waitFor(() => expect(mutateInbox).toHaveBeenCalledOnce());
+    expect(mutateInbox).toHaveBeenCalledWith({
+      sessionId: view.summary.id,
+      type: 'reorder',
+      lane: 'nextStep',
+      orderedItemIds: ['runtime-1', 'user-b', 'user-a'],
+      expectedRevision: 11,
+      clientOperationId: 'reorder-mixed-lane',
+    });
+  });
+
+  it('dismisses a failed queue mutation even after the queue becomes empty', async () => {
+    connectedTerminal();
+    const view = steerableView();
+    let publish: ((next: AiSessionView) => void) | undefined;
+    const mutateInbox = vi.fn().mockRejectedValueOnce(new Error('item already claimed'));
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [view.summary] })),
+      open: vi.fn(async () => view),
+      subscribe: vi.fn((_id, callback) => { publish = callback; return () => undefined; }),
+      mutateInbox,
+    });
+    const { result } = renderHook(() => useAiSessionController({
+      scope: 'terminal',
+      adapter: agent,
+      operationId: () => 'dismiss-op',
+    }));
+    await waitFor(() => expect(result.current.view?.revision).toBe(7));
+
+    act(() => result.current.removeQueueItem(view.inbox[0]));
+    await waitFor(() => expect(result.current.queueMutation?.status).toBe('failed'));
+    act(() => publish?.({ ...view, revision: 8, inbox: [] }));
+    expect(result.current.queueMutation?.status).toBe('failed');
+
+    act(() => result.current.dismissQueueMutation());
+    expect(result.current.queueMutation).toBeNull();
+  });
+
+  it('merges encoded document drafts safely when an edit recall commits after navigating away', async () => {
+    connectedTerminal();
+    const { encodeDocumentMessage, decodeDocumentMessage } = await import('@/lib/ai/document-message');
+    const existingDoc = encodeDocumentMessage('existing note', [{ id: 'doc-1', name: 'a.txt', size: 3, text: 'aaa' }]);
+    const recalledDoc = encodeDocumentMessage('recalled note', [{ id: 'doc-2', name: 'b.txt', size: 3, text: 'bbb' }]);
+    const view: AiSessionView = {
+      ...steerableView(),
+      inbox: [{ id: 'queued-doc', clientSubmissionId: 'queued-doc', lane: 'nextTurn', content: recalledDoc, state: 'queued', source: 'user' }],
+    };
+    let resolveRemove: (() => void) | undefined;
+    const mutateInbox = vi.fn(() => new Promise<void>((resolve) => { resolveRemove = resolve; }));
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [view.summary] })),
+      open: vi.fn(async () => view),
+      mutateInbox,
+    });
+    const { result } = renderHook(() => useAiSessionController({
+      scope: 'terminal',
+      adapter: agent,
+      operationId: () => 'away-doc-edit',
+    }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe(view.summary.id));
+    act(() => result.current.setDraft(existingDoc));
+
+    let editPromise!: Promise<boolean>;
+    act(() => { editPromise = result.current.editQueueItem(view.inbox[0]); });
+    await waitFor(() => expect(mutateInbox).toHaveBeenCalledOnce());
+    act(() => result.current.newSession());
+    await act(async () => {
+      resolveRemove?.();
+      await editPromise;
+    });
+
+    const saved = useAiDraftStore.getState().drafts[`agent:${view.summary.id}`];
+    const decoded = decodeDocumentMessage(saved ?? '');
+    expect(decoded.text).toBe('existing note\nrecalled note');
+    expect(decoded.documents.map((doc) => doc.id)).toEqual(['doc-1', 'doc-2']);
+  });
+
   it('does not flag terminal occupancy conflict when a subagent of the current session holds the terminal lease', async () => {
     connectedTerminal('terminal-1');
     const base = runningAgentView('agent-parent', 'terminal-1');

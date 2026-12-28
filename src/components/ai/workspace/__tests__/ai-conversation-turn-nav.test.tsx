@@ -103,9 +103,11 @@ describe('AiConversationTurnNav', () => {
     const nav = screen.getByRole('navigation', { name: 'Conversation turns navigation' });
     expect(nav.className).toContain('hidden');
     expect(nav.className).toContain('@min-[720px]/ai-conversation:flex');
+    expect(nav.className).not.toContain('gap-0.5');
 
     const dots = screen.getAllByRole('button');
     expect(dots).toHaveLength(3);
+    expect(dots[0].className).toContain('h-3');
     expect(dots[1].getAttribute('aria-current')).toBe('location');
     expect(dots[1].getAttribute('data-active')).toBe('true');
     expect(dots[0].getAttribute('title')).toBeNull();

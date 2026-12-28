@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  type CollisionDetection,
   DndContext,
   type DragEndEvent,
   KeyboardSensor,
@@ -27,6 +28,7 @@ import {
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
@@ -53,6 +55,7 @@ export interface AiQueueDockProps {
   readonly resumeOnly?: boolean;
   readonly mutation?: AiQueueMutationState | null;
   readonly onRetry?: () => void;
+  readonly onDismiss?: () => void;
   readonly onEdit?: (item: AiInboxItem) => void;
   readonly onRemove?: (item: AiInboxItem) => void;
   readonly onSteer?: (item: AiInboxItem) => void;
@@ -118,6 +121,7 @@ interface SortableQueueRowProps {
   readonly steering: boolean;
   readonly editButtons: React.RefObject<Map<string, HTMLButtonElement>>;
   readonly restoreEditFocus: React.RefObject<string | null>;
+  readonly rowElements: React.RefObject<Map<string, HTMLLIElement>>;
   readonly onEdit?: (item: AiInboxItem) => void;
   readonly onRemove?: (item: AiInboxItem) => void;
   readonly onSteer?: (item: AiInboxItem) => void;
@@ -138,6 +142,7 @@ function SortableQueueRow({
   steering,
   editButtons,
   restoreEditFocus,
+  rowElements,
   onEdit,
   onRemove,
   onSteer,
@@ -162,13 +167,19 @@ function SortableQueueRow({
     ? { transform: CSS.Transform.toString(transform), transition }
     : undefined;
 
+  const setRowRef = useCallback((node: HTMLLIElement | null) => {
+    setNodeRef(node);
+    if (node) rowElements.current.set(item.id, node);
+    else rowElements.current.delete(item.id);
+  }, [item.id, rowElements, setNodeRef]);
+
   return (
     <li
-      ref={setNodeRef}
+      ref={setRowRef}
       style={style}
       {...(draggable ? { ...attributes, ...listeners } : {})}
       className={cn(
-        'ai-queue-row relative flex min-h-8 w-full min-w-0 items-center gap-1 box-border py-1 pr-[5px] pl-3',
+        'ai-queue-row relative flex min-h-8 w-full min-w-0 items-center gap-1 box-border py-1 pr-[5px] pl-3 group-data-[has-overflow-y]/scroll-area:pr-3',
         draggable && 'cursor-grab touch-none select-none active:cursor-grabbing',
         isDragging && 'z-10 cursor-grabbing',
       )}
@@ -275,6 +286,7 @@ export function AiQueueDock({
   resumeOnly = false,
   mutation = null,
   onRetry,
+  onDismiss,
   onEdit,
   onRemove,
   onSteer,
@@ -285,13 +297,78 @@ export function AiQueueDock({
   const [collapsed, setCollapsed] = useState(false);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
   const restoreEditFocus = useRef<string | null>(null);
+  const listViewportRef = useRef<HTMLDivElement>(null);
+  const rowElementsRef = useRef(new Map<string, HTMLLIElement>());
+  const seenItemKeysRef = useRef<Set<string> | null>(null);
   const retrying = mutation?.status === 'retrying';
   const pending = mutation?.status === 'pending' || retrying;
   const sensors = useSensors(
     useSensor(TrackpadSafePointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const sortableIds = useMemo(() => items.map((item) => item.id), [items]);
+  const { nextStepItems, nextTurnItems, orderedItems, itemsById, nextStepQueuedCount, nextTurnQueuedCount } = useMemo(() => {
+    const nextStep: AiInboxItem[] = [];
+    const nextTurn: AiInboxItem[] = [];
+    const byId = new Map<string, AiInboxItem>();
+    let stepQueued = 0;
+    let turnQueued = 0;
+    for (const item of items) {
+      byId.set(item.id, item);
+      if (item.lane === 'nextStep') {
+        nextStep.push(item);
+        if (item.state === 'queued') stepQueued += 1;
+      } else {
+        nextTurn.push(item);
+        if (item.state === 'queued') turnQueued += 1;
+      }
+    }
+    return {
+      nextStepItems: nextStep,
+      nextTurnItems: nextTurn,
+      orderedItems: [...nextStep, ...nextTurn],
+      itemsById: byId,
+      nextStepQueuedCount: stepQueued,
+      nextTurnQueuedCount: turnQueued,
+    };
+  }, [items]);
+  const nextStepIds = useMemo(() => nextStepItems.map((item) => item.id), [nextStepItems]);
+  const nextTurnIds = useMemo(() => nextTurnItems.map((item) => item.id), [nextTurnItems]);
+  if (orderedItems.length <= 1 && collapsed) {
+    setCollapsed(false);
+  }
+  const expanded = orderedItems.length === 1 || !collapsed || Boolean(editingId);
+
+  useLayoutEffect(() => {
+    const currentKeys = orderedItems.map((item) => item.clientSubmissionId ?? item.id);
+    const previousKeys = seenItemKeysRef.current;
+    seenItemKeysRef.current = new Set(currentKeys);
+    if (previousKeys === null || !expanded || orderedItems.length === 0) return;
+
+    let newestIndex = -1;
+    for (let index = currentKeys.length - 1; index >= 0; index -= 1) {
+      if (!previousKeys.has(currentKeys[index])) {
+        newestIndex = index;
+        break;
+      }
+    }
+    if (newestIndex < 0) return;
+
+    const viewport = listViewportRef.current;
+    if (!viewport) return;
+    if (newestIndex === orderedItems.length - 1) {
+      viewport.scrollTop = viewport.scrollHeight;
+      return;
+    }
+    const row = rowElementsRef.current.get(orderedItems[newestIndex].id);
+    if (!row) return;
+    const rowTop = row.offsetTop;
+    const rowBottom = rowTop + row.offsetHeight;
+    if (rowTop < viewport.scrollTop) {
+      viewport.scrollTop = rowTop;
+    } else if (rowBottom > viewport.scrollTop + viewport.clientHeight) {
+      viewport.scrollTop = rowBottom - viewport.clientHeight;
+    }
+  }, [orderedItems, expanded]);
 
   useLayoutEffect(() => {
     if (editingId) {
@@ -305,49 +382,94 @@ export function AiQueueDock({
     restoreEditFocus.current = null;
   }, [editingId, pending]);
 
-  if (items.length === 0 && !mutation) return null;
-  const expanded = items.length === 1 || !collapsed || Boolean(editingId);
+  const collisionDetection: CollisionDetection = useCallback((args) => {
+    const activeItem = itemsById.get(String(args.active.id));
+    if (!activeItem) return closestCenter(args);
+    const sameLane = args.droppableContainers.filter((container) => {
+      const candidate = itemsById.get(String(container.id));
+      return candidate?.lane === activeItem.lane && candidate.state === 'queued';
+    });
+    return closestCenter({ ...args, droppableContainers: sameLane });
+  }, [itemsById]);
+
+  if (orderedItems.length === 0 && !mutation) return null;
 
   const handleDragEnd = (event: DragEndEvent): void => {
     const { active, over } = event;
     if (!over || active.id === over.id || !onReorder) return;
-    const activeItem = items.find((candidate) => candidate.id === active.id);
-    const overItem = items.find((candidate) => candidate.id === over.id);
+    const activeItem = itemsById.get(String(active.id));
+    const overItem = itemsById.get(String(over.id));
     if (!activeItem || !overItem) return;
     if (activeItem.lane !== overItem.lane || activeItem.state !== 'queued' || overItem.state !== 'queued') return;
-    const laneItems = items.filter((candidate) => (
-      candidate.lane === activeItem.lane && candidate.state === 'queued'
-    ));
+    const laneSource = activeItem.lane === 'nextStep' ? nextStepItems : nextTurnItems;
+    const laneItems = laneSource.filter((candidate) => candidate.state === 'queued');
     const oldIndex = laneItems.findIndex((candidate) => candidate.id === activeItem.id);
     const newIndex = laneItems.findIndex((candidate) => candidate.id === overItem.id);
     if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
     onReorder(activeItem.lane, arrayMove(laneItems, oldIndex, newIndex).map((candidate) => candidate.id));
   };
 
+  const renderRow = (item: AiInboxItem): React.ReactNode => {
+    const laneCount = item.lane === 'nextStep' ? nextStepQueuedCount : nextTurnQueuedCount;
+    const editable = mutable && !resumeOnly && item.state === 'queued' && item.source === 'user';
+    const steering = pending && mutation.intent.type === 'steer' && mutation.intent.itemId === item.id;
+    const editing = editingId === item.id;
+    const draggable = editable && !editing && !pending && !editingId && laneCount > 1 && Boolean(onReorder);
+    return (
+      <SortableQueueRow
+        key={item.id}
+        item={item}
+        singleItem={orderedItems.length === 1}
+        sessionId={sessionId}
+        editing={editing}
+        editingActive={Boolean(editingId)}
+        editable={editable}
+        draggable={draggable}
+        running={running}
+        mutable={mutable}
+        pending={pending}
+        steering={steering}
+        editButtons={editButtons}
+        restoreEditFocus={restoreEditFocus}
+        rowElements={rowElementsRef}
+        onEdit={onEdit}
+        onRemove={onRemove}
+        onSteer={onSteer}
+        onResume={onResume}
+      />
+    );
+  };
+
   return (
     <div className="flex w-full min-w-0 shrink-0 flex-col gap-3">
       {(mutation?.status === 'failed' || retrying) && (
-        <AiQueueNotice conflict={mutation.conflict} error={mutation.error} retrying={retrying} onRetry={onRetry} />
+        <AiQueueNotice
+          conflict={mutation.conflict}
+          error={mutation.error}
+          retrying={retrying}
+          onRetry={onRetry}
+          onDismiss={onDismiss}
+        />
       )}
-      {items.length > 0 && <section
+      {orderedItems.length > 0 && <section
       data-slot="ai-queue-dock"
       aria-label={t('ai.workspace.queue.title')}
       className="ai-queue-dock relative w-full min-w-0 shrink-0 overflow-hidden box-border"
     >
-      {items.length > 1 && (
+      {orderedItems.length > 1 && (
         <Button
           type="button"
           variant="plain"
           size="sm"
           className="ai-queue-header flex h-8 w-full min-w-0 items-center gap-1 px-3 py-1 disabled:opacity-100 [&>:last-child]:ml-auto"
           aria-expanded={expanded}
-          aria-label={t('ai.workspace.queue.count', { count: items.length })}
+          aria-label={t('ai.workspace.queue.count', { count: orderedItems.length })}
           disabled={Boolean(editingId)}
           onClick={() => setCollapsed((value) => !value)}
         >
           <ListEndIcon aria-hidden="true" />
           <span className="ai-queue-title shrink-0">{t('ai.workspace.queue.header')}</span>
-          <span className="ai-queue-count shrink-0">· {items.length}</span>
+          <span className="ai-queue-count shrink-0">· {orderedItems.length}</span>
           {pending && <Spinner aria-label={t('ai.workspace.queue.pending')} />}
           {expanded ? <ChevronDownIcon aria-hidden="true" /> : <ChevronUpIcon aria-hidden="true" />}
         </Button>
@@ -355,45 +477,26 @@ export function AiQueueDock({
       {expanded && (
         <DndContext
           sensors={sensors}
-          collisionDetection={closestCenter}
+          collisionDetection={collisionDetection}
           modifiers={[restrictToVerticalAxis]}
           onDragEnd={handleDragEnd}
         >
-          <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-            <ul className="ai-queue-list m-0 max-h-[min(108px,16dvh)] list-none overflow-x-hidden overflow-y-auto p-0">
-              {items.map((item) => {
-                const laneCount = items.filter((candidate) => (
-                  candidate.lane === item.lane && candidate.state === 'queued'
-                )).length;
-                const editable = mutable && !resumeOnly && item.state === 'queued' && item.source === 'user';
-                const steering = pending && mutation.intent.type === 'steer' && mutation.intent.itemId === item.id;
-                const editing = editingId === item.id;
-                const draggable = editable && !editing && !pending && !editingId && laneCount > 1 && Boolean(onReorder);
-                return (
-                  <SortableQueueRow
-                    key={item.id}
-                    item={item}
-                    singleItem={items.length === 1}
-                    sessionId={sessionId}
-                    editing={editing}
-                    editingActive={Boolean(editingId)}
-                    editable={editable}
-                    draggable={draggable}
-                    running={running}
-                    mutable={mutable}
-                    pending={pending}
-                    steering={steering}
-                    editButtons={editButtons}
-                    restoreEditFocus={restoreEditFocus}
-                    onEdit={onEdit}
-                    onRemove={onRemove}
-                    onSteer={onSteer}
-                    onResume={onResume}
-                  />
-                );
-              })}
-            </ul>
-          </SortableContext>
+          <ScrollArea
+            viewportRef={listViewportRef}
+            className="min-w-0"
+            viewportClassName="max-h-[min(108px,16dvh)] overflow-x-hidden"
+          >
+            <ScrollAreaContent>
+              <ul className="ai-queue-list m-0 list-none p-0">
+                <SortableContext items={nextStepIds} strategy={verticalListSortingStrategy}>
+                  {nextStepItems.map(renderRow)}
+                </SortableContext>
+                <SortableContext items={nextTurnIds} strategy={verticalListSortingStrategy}>
+                  {nextTurnItems.map(renderRow)}
+                </SortableContext>
+              </ul>
+            </ScrollAreaContent>
+          </ScrollArea>
         </DndContext>
       )}
       </section>}

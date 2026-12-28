@@ -171,19 +171,20 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
     catch (e) { if (isCurrent(generation)) reportError(String(e)); }
     finally { if (isCurrent(generation)) { running.current = false; setBusy(false); } }
   }
-  async function replace(images: readonly AgentImageUpload[], nextText: string): Promise<void> {
-    if (running.current || !ready.current || current.current?.operation) return;
+  async function replace(images: readonly AgentImageUpload[], nextText: string): Promise<boolean> {
+    if (running.current || !ready.current || current.current?.operation) return false;
     clearTextSaveTimer();
     const generation = epoch.current;
     running.current = true; setBusy(true); setError(null);
     try {
       if (saving.current?.generation === generation) await saving.current.promise;
-      if (!isCurrent(generation)) return;
+      if (!isCurrent(generation)) return false;
       const previous = base();
-      if (!previous.images.length && !images.length) return;
+      if (!previous.images.length && !images.length) return true;
       await persist({ ...previous, revision: previous.revision + 1, text: nextText, images: [...images] }, generation);
+      return isCurrent(generation);
     }
-    catch (e) { if (isCurrent(generation)) reportError(String(e)); }
+    catch (e) { if (isCurrent(generation)) reportError(String(e)); return false; }
     finally { if (isCurrent(generation)) { running.current = false; setBusy(false); } }
   }
   // Text shares the image draft transaction. Send awaits this save, so disk failures never

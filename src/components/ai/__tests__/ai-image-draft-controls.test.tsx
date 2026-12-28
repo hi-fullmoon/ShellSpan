@@ -40,7 +40,7 @@ describe('image draft controls', () => {
       locked: false,
       add: async () => {},
       remove: async () => {},
-      replace: async () => {},
+      replace: async () => true,
       send: async () => {},
       detach: async () => null,
       cancel,

@@ -259,7 +259,7 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
         data-fade-bottom={canScrollDown || undefined}
         aria-label={t('ai.workspace.turnNav.label')}
         className={cn(
-          'ai-turn-nav pointer-events-auto absolute left-2.5 top-1/2 z-10 hidden max-h-[min(60%,360px)] -translate-y-1/2 flex-col items-center gap-0.5 overflow-y-auto py-1',
+          'ai-turn-nav pointer-events-auto absolute left-2.5 top-1/2 z-10 hidden max-h-[min(60%,360px)] -translate-y-1/2 flex-col items-center overflow-y-auto py-1',
           '@min-[720px]/ai-conversation:flex',
         )}
         onPointerEnter={() => {
@@ -311,7 +311,7 @@ export const AiConversationTurnNav = memo(function AiConversationTurnNav({
                 total: turns.length,
                 prompt: promptLabel,
               })}
-              className="group/turn-dot relative flex h-3.5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group/turn-dot relative flex h-3 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onPointerEnter={(event) => {
                 isPointerInRailRef.current = true;
                 cancelScheduledClose();

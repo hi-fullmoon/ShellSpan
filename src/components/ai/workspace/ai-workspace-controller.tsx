@@ -1215,6 +1215,7 @@ export function AiWorkspaceController({
       loadingOlder={controller.loadingOlder}
       queueMutation={controller.queueMutation}
       onRetryQueueMutation={controller.retryQueueMutation}
+      onDismissQueueMutation={controller.dismissQueueMutation}
       renamingSessionId={controller.renamingSessionId}
       renameError={controller.renameError}
       canStartAgent={controller.canStartAgent}

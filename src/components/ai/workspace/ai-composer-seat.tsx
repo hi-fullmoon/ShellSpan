@@ -101,6 +101,7 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly queueMutable?: boolean;
   readonly queueMutation?: AiQueueMutationState | null;
   readonly onRetryQueueMutation?: AiSessionController['retryQueueMutation'];
+  readonly onDismissQueueMutation?: AiSessionController['dismissQueueMutation'];
   readonly announcement?: string | null;
   readonly pendingApproval?: AiPendingApproval | null;
   readonly pendingQuestion?: import('@/types/agent-question').AgentQuestionView | null;
@@ -187,6 +188,7 @@ export function AiComposerSeat({
   subagentStrip,
   queueMutation = null,
   onRetryQueueMutation,
+  onDismissQueueMutation,
   queueMutable = true,
   announcement,
   pendingApproval,
@@ -434,7 +436,10 @@ export function AiComposerSeat({
         source: 'user',
       });
     }
-    return items;
+    return [
+      ...items.filter((item) => item.lane === 'nextStep'),
+      ...items.filter((item) => item.lane !== 'nextStep'),
+    ];
   }, [composerState?.pendingSubmissions, inbox]);
 
   const mutableQueue = !stopping && queueMutable && !['completed', 'cancelled'].includes(status);
@@ -728,7 +733,19 @@ export function AiComposerSeat({
           items={queueItems}
           sessionId={queueSessionId}
           mutation={queueMutation}
-          onRetry={onRetryQueueMutation}
+          onRetry={onRetryQueueMutation ? () => {
+            const beforeDraft = rawDraftRef.current;
+            void Promise.resolve(onRetryQueueMutation()).then((retried) => {
+              if (!retried || rawDraftRef.current === beforeDraft) return;
+              requestAnimationFrame(() => {
+                const editor = completion.editor.current;
+                editor?.focus();
+                const end = editor?.value.length ?? 0;
+                editor?.setSelectionRange(end, end);
+              });
+            });
+          } : undefined}
+          onDismiss={onDismissQueueMutation}
           running={status === 'running'}
           mutable={mutableQueue}
           resumeOnly={status === 'failed'}

@@ -410,7 +410,11 @@ export function projectAgentInbox(events: readonly AgentSessionEvent[]): readonl
       for (const item of [...other, ...ordered, ...remaining]) items.set(item.id, item);
     }
   }
-  return [...items.values()];
+  const all = [...items.values()];
+  return [
+    ...all.filter((item) => item.lane === 'nextStep'),
+    ...all.filter((item) => item.lane !== 'nextStep'),
+  ];
 }
 
 function flattenChatNodes(nodes: readonly AiConversationNode[]): readonly AiConversationNode[] {

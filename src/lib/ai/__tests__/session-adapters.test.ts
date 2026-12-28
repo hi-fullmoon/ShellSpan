@@ -1738,6 +1738,49 @@ describe('Committed queue steering', () => {
     expect(projectAgentActivity(agentSessionSteerFixture.slice(0, 7)).nodes.find((node) => node.key === 'activity:inbox:queued-steer')).toBeDefined();
   });
 
+  it('orders steered nextStep items before nextTurn items and preserves lane order across reorders', () => {
+    const userSource = { kind: 'user' as const, label: 'User', producerId: 'shellspan-user' };
+    const events: AgentSessionEvent[] = [
+      ...agentSessionSteerFixture.slice(0, 4),
+      sessionEvent(4, {
+        type: 'agent/inbox/spliced',
+        data: {
+          operation: 'enqueued',
+          lane: 'nextTurn',
+          messages: [
+            { messageId: 'turn-1', clientSubmissionId: 'turn-1', content: 'first turn', source: userSource },
+            { messageId: 'turn-2', clientSubmissionId: 'turn-2', content: 'second turn', source: userSource },
+            { messageId: 'turn-3', clientSubmissionId: 'turn-3', content: 'third turn', source: userSource },
+          ],
+        },
+      }),
+      sessionEvent(5, {
+        type: 'agent/inbox/item_steered',
+        data: { itemId: 'turn-1', previousRevision: 5, clientOperationId: 'steer-1' },
+      }),
+    ];
+    expect(projectAgentInbox(events).map((item) => [item.id, item.lane])).toEqual([
+      ['turn-1', 'nextStep'],
+      ['turn-2', 'nextTurn'],
+      ['turn-3', 'nextTurn'],
+    ]);
+
+    events.push(sessionEvent(6, {
+      type: 'agent/inbox/reordered',
+      data: {
+        lane: 'nextTurn',
+        orderedItemIds: ['turn-3', 'turn-2'],
+        previousRevision: 6,
+        clientOperationId: 'reorder-1',
+      },
+    }));
+    expect(projectAgentInbox(events).map((item) => [item.id, item.lane])).toEqual([
+      ['turn-1', 'nextStep'],
+      ['turn-3', 'nextTurn'],
+      ['turn-2', 'nextTurn'],
+    ]);
+  });
+
   it('waits for the live receipt, settles despite delayed IPC, and deduplicates its retry', async () => {
     const events = [...agentSessionSteerFixture.slice(0, 6)];
     let publish: ((event: AgentSessionEvent) => void) | undefined;

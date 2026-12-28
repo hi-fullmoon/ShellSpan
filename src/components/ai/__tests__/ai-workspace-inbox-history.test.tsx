@@ -458,4 +458,76 @@ describe('Queue steering controls', () => {
     await user.hover(screen.getByRole('button', { name: '立即介入' }));
     expect(await screen.findByRole('tooltip')).toHaveTextContent('在当前任务的下一步骤生效；正在进行的模型或工具调用会先完成。');
   });
+
+  it('scrolls to the bottom when a new item is appended without jumping on state updates or removals', () => {
+    const { container, rerender } = render(<AiQueueDock items={queue} />);
+    const viewport = container.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]');
+    expect(viewport).not.toBeNull();
+    Object.defineProperty(viewport!, 'scrollHeight', { configurable: true, get: () => 240 });
+    viewport!.scrollTop = 12;
+
+    const pendingThird: AiInboxItem = {
+      id: 'op-3',
+      clientSubmissionId: 'op-3',
+      lane: 'nextTurn',
+      content: 'Third queued task',
+      state: 'pending',
+      source: 'user',
+    };
+    rerender(<AiQueueDock items={[...queue, pendingThird]} />);
+    expect(viewport!.scrollTop).toBe(240);
+
+    // Committing the same submission or removing an item must not force-scroll.
+    viewport!.scrollTop = 40;
+    rerender(<AiQueueDock items={[...queue, { ...pendingThird, id: 'runtime-3', state: 'queued' }]} />);
+    expect(viewport!.scrollTop).toBe(40);
+
+    rerender(<AiQueueDock items={[queue[0], { ...pendingThird, id: 'runtime-3', state: 'queued' }]} />);
+    expect(viewport!.scrollTop).toBe(40);
+
+    // Adding a nextStep item above nextTurn scrolls the queue viewport to reveal it without scrolling ancestors.
+    const nextStepItem: AiInboxItem = {
+      id: 'step-1',
+      clientSubmissionId: 'step-1',
+      lane: 'nextStep',
+      content: 'Steer immediately',
+      state: 'queued',
+      source: 'user',
+    };
+    viewport!.scrollTop = 64;
+    rerender(<AiQueueDock items={[queue[0], { ...pendingThird, id: 'runtime-3', state: 'queued' }, nextStepItem]} />);
+    expect(viewport!.scrollTop).toBe(0);
+  });
+
+  it('resets collapsed state after the queue empties and adds overflow-aware row padding', async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(<AiQueueDock items={queue} />);
+    const row = container.querySelector('.ai-queue-row');
+    expect(row).toHaveClass('pr-[5px]', 'group-data-[has-overflow-y]/scroll-area:pr-3');
+
+    const header = screen.getByRole('button', { name: 'Queue · 2' });
+    await user.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+
+    rerender(<AiQueueDock items={[]} />);
+    rerender(<AiQueueDock items={queue} />);
+    expect(screen.getByRole('button', { name: 'Queue · 2' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('allows dismissing a failed queue notice even when the queue is empty', async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    render(
+      <AiQueueDock
+        items={[]}
+        mutation={{ intent: { type: 'remove', itemId: 'gone' }, status: 'failed', error: 'gone', conflict: false }}
+        onRetry={vi.fn()}
+        onDismiss={onDismiss}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
 });
