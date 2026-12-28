@@ -671,10 +671,15 @@ describe('ConnectionFormDrawer', () => {
     fireEvent.change(screen.getByLabelText('common.name'), { target: { value: 'Corp Bastion' } });
     fireEvent.click(screen.getByRole('button', { name: 'connection.form.transport.systemOpenSsh' }));
 
-    expect(await screen.findByText('connection.form.transport.statusAvailable')).toBeInTheDocument();
+    const statusAvailable = await screen.findByText('connection.form.transport.statusAvailable');
+    expect(statusAvailable).toBeInTheDocument();
+    expect(statusAvailable).toHaveAttribute('data-slot', 'field-description');
+    expect(statusAvailable).toHaveClass('wrap-anywhere');
+    expect(statusAvailable.closest('[data-slot="alert"]')).toBeNull();
     expect(screen.getByText('connection.form.transport.authDelegatedHint')).toBeInTheDocument();
 
     const aliasInput = screen.getByLabelText('connection.form.transport.opensshAlias');
+    expect(statusAvailable.compareDocumentPosition(aliasInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.change(aliasInput, { target: { value: '-oProxyCommand=evil' } });
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
 
@@ -808,7 +813,11 @@ describe('ConnectionFormDrawer', () => {
     await waitFor(() => {
       expect(tauriMocks.deployRemoteHelper).toHaveBeenCalledTimes(1);
     });
-    expect(await screen.findByText('connection.form.transport.remoteHelperStatusReady')).toBeInTheDocument();
+    const readyStatus = await screen.findByText('connection.form.transport.remoteHelperStatusReady');
+    expect(readyStatus).toBeInTheDocument();
+    expect(readyStatus).toHaveAttribute('data-slot', 'field-description');
+    expect(readyStatus).toHaveClass('wrap-anywhere');
+    expect(readyStatus.closest('[data-slot="alert"]')).toBeNull();
     const uninstallButton = screen.getByRole('button', { name: 'connection.form.transport.remoteHelperUninstall' });
     expect(uninstallButton).toBeInTheDocument();
     expect(uninstallButton).toHaveAttribute('data-variant', 'destructiveSoft');

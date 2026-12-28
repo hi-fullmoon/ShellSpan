@@ -893,13 +893,31 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                   {t('connection.form.transport.systemOpenSsh')}
                 </ToggleGroupItem>
               </ToggleGroup>
-              <FieldDescription>
-                {form.transportMode === 'systemOpenSsh'
-                  ? t('connection.form.transport.systemOpenSshHint')
-                  : t('connection.form.transport.builtinHint')}
-              </FieldDescription>
+              <div className="flex flex-col gap-1">
+                <FieldDescription>
+                  {form.transportMode === 'systemOpenSsh'
+                    ? t('connection.form.transport.systemOpenSshHint')
+                    : t('connection.form.transport.builtinHint')}
+                </FieldDescription>
+                {form.transportMode === 'systemOpenSsh' && systemOpenSshStatus?.available && (
+                  <FieldDescription className="wrap-anywhere">
+                    {t('connection.form.transport.statusAvailable', {
+                      path: systemOpenSshStatus.binaryPath ?? 'ssh',
+                      multiplexing: systemOpenSshStatus.supportsControlMaster
+                        ? t('connection.form.transport.controlMasterSupported')
+                        : t('connection.form.transport.controlMasterUnsupported'),
+                    })}
+                  </FieldDescription>
+                )}
+              </div>
               {form.transportMode === 'systemOpenSsh' && (
                 <>
+                  {systemOpenSshStatus && !systemOpenSshStatus.available && (
+                    <Alert variant="destructiveSubtle" surface="soft" size="sm">
+                      <TriangleAlertIcon aria-hidden="true" />
+                      <AlertDescription>{t('connection.form.transport.statusUnavailable')}</AlertDescription>
+                    </Alert>
+                  )}
                   <FormRow
                     controlId="connection-openssh-alias"
                     label={t('connection.form.transport.opensshAlias')}
@@ -917,25 +935,6 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                     />
                     <FieldDescription>{t('connection.form.transport.opensshAliasHint')}</FieldDescription>
                   </FormRow>
-                  {systemOpenSshStatus && (
-                    systemOpenSshStatus.available ? (
-                      <Alert surface="soft" size="sm">
-                        <AlertDescription className="wrap-anywhere">
-                          {t('connection.form.transport.statusAvailable', {
-                            path: systemOpenSshStatus.binaryPath ?? 'ssh',
-                            multiplexing: systemOpenSshStatus.supportsControlMaster
-                              ? t('connection.form.transport.controlMasterSupported')
-                              : t('connection.form.transport.controlMasterUnsupported'),
-                          })}
-                        </AlertDescription>
-                      </Alert>
-                    ) : (
-                      <Alert variant="destructiveSubtle" surface="soft" size="sm">
-                        <TriangleAlertIcon aria-hidden="true" />
-                        <AlertDescription>{t('connection.form.transport.statusUnavailable')}</AlertDescription>
-                      </Alert>
-                    )
-                  )}
                 </>
               )}
               <div className="flex items-center justify-between gap-3 rounded-lg border border-app-border px-3.5 py-3">
@@ -978,15 +977,13 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                   <div className="flex flex-col gap-2 border-t border-app-border px-3.5 py-2.5">
                     {remoteHelperStatus && (
                       remoteHelperStatus.state === 'ready' ? (
-                        <Alert surface="soft" size="sm">
-                          <AlertDescription className="wrap-anywhere">
-                            {t('connection.form.transport.remoteHelperStatusReady', {
-                              version: remoteHelperStatus.version ?? '0.1.0',
-                              arch: remoteHelperStatus.arch ?? 'linux',
-                              path: remoteHelperStatus.remotePath ?? '~/.shellspan-server/helper',
-                            })}
-                          </AlertDescription>
-                        </Alert>
+                        <FieldDescription className="wrap-anywhere">
+                          {t('connection.form.transport.remoteHelperStatusReady', {
+                            version: remoteHelperStatus.version ?? '0.1.0',
+                            arch: remoteHelperStatus.arch ?? 'linux',
+                            path: remoteHelperStatus.remotePath ?? '~/.shellspan-server/helper',
+                          })}
+                        </FieldDescription>
                       ) : remoteHelperStatus.state === 'unsupported' || remoteHelperStatus.state === 'error' ? (
                         <Alert variant="destructiveSubtle" surface="soft" size="sm">
                           <TriangleAlertIcon aria-hidden="true" />
