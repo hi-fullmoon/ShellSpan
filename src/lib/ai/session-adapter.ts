@@ -231,8 +231,24 @@ export interface AiApprovalRejectionInput extends AiApprovalDecisionInput {
 
 export type AiSessionListener = (view: AiSessionView) => void;
 
+export interface AiSessionAdapterMemoryStats {
+  readonly totalSessions: number;
+  readonly activeSessions: number;
+  readonly idleSessions: number;
+  readonly totalEvents: number;
+  readonly estimatedEventBytes: number;
+}
+
+export interface AiSessionAdapterTrimBudget {
+  readonly maxIdleSessions?: number;
+  readonly maxIdleEvents?: number;
+  readonly maxIdleBytes?: number;
+}
+
 /** UI-facing operations backed exclusively by the Agent Runtime. */
 export interface AiSessionAdapter<Kind extends AiSessionKind = AiSessionKind> {
+  getMemoryStats?(): AiSessionAdapterMemoryStats;
+  trimToBudget?(budget?: AiSessionAdapterTrimBudget): number;
   listFileReferences?(sessionId: string, query: string, signal: AbortSignal): Promise<import('@/types/agent-file-reference').FileReferenceList>;
   listSkills?(sessionId: string): Promise<import('@/types/agent-skill').SkillUserList>;
   resolveSkillProposal?(input: import('@/types/agent-skill').ResolveSkillProposalInput): Promise<void>;

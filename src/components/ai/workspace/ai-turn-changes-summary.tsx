@@ -147,11 +147,39 @@ function lookupBaseline(map: ReadonlyMap<string, string>, path: string, aliases:
   return suffixMatch;
 }
 
+const MAX_TOTAL_TRACKED_BASELINE_BYTES = 16 * 1024 * 1024;
+
+function trimBaselineMapToBudget(map: Map<string, string>, maxBytes: number): void {
+  const seen = new Set<string>();
+  let totalBytes = 0;
+  for (const value of map.values()) {
+    if (seen.has(value)) continue;
+    seen.add(value);
+    totalBytes += value.length * 2;
+  }
+  if (totalBytes <= maxBytes) return;
+
+  for (const [key, value] of [...map.entries()]) {
+    if (totalBytes <= maxBytes || map.size <= 1) break;
+    if (!map.has(key)) continue;
+    // Remove all path aliases referencing the evicted file content together.
+    for (const [candidateKey, candidateValue] of [...map.entries()]) {
+      if (candidateValue === value) {
+        map.delete(candidateKey);
+      }
+    }
+    totalBytes = Math.max(0, totalBytes - value.length * 2);
+  }
+}
+
 function storeBaseline(map: Map<string, string>, paths: readonly string[], content: string): void {
   if (content.length > MAX_TRACKED_BASELINE_BYTES) return;
   for (const key of paths) {
+    // Refresh insertion order so recently touched files survive LRU eviction.
+    map.delete(key);
     map.set(key, content);
   }
+  trimBaselineMapToBudget(map, MAX_TOTAL_TRACKED_BASELINE_BYTES);
 }
 
 function extractFullReadFileContent(

@@ -43,6 +43,7 @@ import type { AiProviderConfig } from '@/types/ai';
 import { requireVision } from '@/lib/ai/vision-contract';
 import { loadResolvedModel, requestOutputTokenBudget } from '@/lib/ai/provider-contract';
 import { resolveAiSubmission } from '@/lib/ai/submission-policy';
+import { recordMemoryBreadcrumb } from '@/lib/host/memory-breadcrumbs';
 import {
   createAiComposerState,
   reduceAiComposer,
@@ -152,11 +153,14 @@ function isOwnedTerminalOccupancy(
 
 export type AiSessionControllerAdapter = AiSessionAdapter<'agent'>;
 
+export const AI_SESSION_IDLE_HIBERNATION_MS = 60_000;
+
 export interface UseAiSessionControllerInput {
   readonly active?: boolean;
   readonly agentWorkspaceMode?: boolean;
   readonly scope: Extract<AppSection, 'terminal' | 'workbench'>;
   readonly adapter?: AiSessionControllerAdapter;
+  readonly idleHibernationMs?: number;
   readonly now?: () => number;
   readonly operationId?: () => string;
   readonly resolveTerminalDirectory?: (session: TerminalSession) => Promise<string | null>;
@@ -484,6 +488,7 @@ export function useAiSessionController({
   active = true,
   agentWorkspaceMode = false,
   adapter: providedAdapter,
+  idleHibernationMs = AI_SESSION_IDLE_HIBERNATION_MS,
   now = Date.now,
   operationId = generateId,
   resolveTerminalDirectory = readTerminalCurrentDirectory,
@@ -529,6 +534,10 @@ export function useAiSessionController({
     return entry?.location.kind === 'remote' ? entry.location : null;
   });
   const [view, setView] = useState<AiSessionView | null>(null);
+  const [hibernated, setHibernated] = useState(false);
+  if (active && hibernated) {
+    setHibernated(false);
+  }
   const activeProjectRemoteTarget = projectAgentWorkspaceMode
     && view?.snapshot.value.header.target?.kind === 'remote'
     ? view.snapshot.value.header.target
@@ -1766,8 +1775,51 @@ export function useAiSessionController({
   }, [activeTerminal?.sessionId, adapter, claimWorkspace, agentWorkspaceMode, initialAgentWorkspaceSessionId, predecessorTerminalIds, resetComposer, saveCurrentDraft, scope, submissionMemory, workspaceScopeKey]);
 
   useEffect(() => {
+    if (active || hibernated || !openedSessionId) return;
+    if (idleHibernationMs <= 0) return;
+    const timer = window.setTimeout(() => {
+      const current = viewRef.current;
+      if (current) {
+        if (current.status === 'running' || current.status === 'waiting') return;
+        if (current.pendingApproval) return;
+      }
+      const composer = composerRef.current;
+      if (
+        composer.draft.trim().length > 0
+        || composer.pendingSubmissions.length > 0
+        || composer.failedDrafts.length > 0
+      ) {
+        return;
+      }
+      recordMemoryBreadcrumb('agent.session_hibernate', {
+        scope,
+        agentWorkspaceMode,
+      });
+      setHibernated(true);
+    }, idleHibernationMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    active,
+    agentWorkspaceMode,
+    hibernated,
+    idleHibernationMs,
+    openedSessionId,
+    scope,
+    view?.pendingApproval,
+    view?.status,
+  ]);
+
+  useEffect(() => {
     // Wait for the old workspace's state to clear before choosing its successor.
     if (workspaceChanging) return;
+    if (hibernated) {
+      if (viewRef.current !== null) {
+        viewRef.current = null;
+        setView(null);
+      }
+      adapter.trimToBudget?.();
+      return;
+    }
     let alive = true;
     let unsubscribe = (): void => undefined;
     const restore = automaticRestore.current;
@@ -1861,6 +1913,11 @@ export function useAiSessionController({
         validatedPersistedRestore = true;
       }
       publish(opened);
+      recordMemoryBreadcrumb('agent.session_open', {
+        scope,
+        agentWorkspaceMode,
+        nodeCount: opened.nodes.length,
+      });
     };
     void open().catch((error: unknown) => {
       if (!canPublish()) return;
@@ -1892,6 +1949,7 @@ export function useAiSessionController({
     canRestoreWorkbench,
     dispatch,
     agentWorkspaceMode,
+    hibernated,
     openedSessionId,
     resetComposer,
     restoreTerminalKey,

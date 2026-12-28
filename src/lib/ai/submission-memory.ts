@@ -2,6 +2,8 @@ import { createAgentSessionAdapter } from './agent-session-adapter';
 import { reduceAiComposer, type AiComposerEvent, type AiComposerState } from './composer-machine';
 import type { AiCreateSessionInput, AiSessionAdapter, AiSubmitInput } from './session-adapter';
 import type { AiSubmissionQueue } from './submission-queue';
+import { registerMemoryInventoryProvider } from '@/lib/host/memory-inventory';
+import { registerMemoryPressureHandler } from '@/lib/host/memory-pressure';
 
 export interface AiSubmissionContext { readonly key: string }
 
@@ -96,8 +98,36 @@ export class AiSubmissionMemory {
 const memories = new WeakMap<object, AiSubmissionMemory>();
 let defaultAdapter: AiSessionAdapter<'agent'> | undefined;
 
+const PRESSURE_MAX_IDLE_AGENT_SESSIONS = 1;
+const PRESSURE_MAX_IDLE_AGENT_EVENTS = 2_000;
+const PRESSURE_MAX_IDLE_AGENT_BYTES = 8 * 1024 * 1024;
+
 export function sharedAgentSessionAdapter(): AiSessionAdapter<'agent'> {
-  return defaultAdapter ??= createAgentSessionAdapter();
+  if (!defaultAdapter) {
+    defaultAdapter = createAgentSessionAdapter();
+    registerMemoryInventoryProvider('agent', () => (
+      defaultAdapter?.getMemoryStats?.() ?? {
+        totalSessions: 0,
+        activeSessions: 0,
+        idleSessions: 0,
+        totalEvents: 0,
+        estimatedEventBytes: 0,
+      }
+    ));
+    registerMemoryPressureHandler('agent', () => (
+      defaultAdapter?.trimToBudget?.({
+        maxIdleSessions: PRESSURE_MAX_IDLE_AGENT_SESSIONS,
+        maxIdleEvents: PRESSURE_MAX_IDLE_AGENT_EVENTS,
+        maxIdleBytes: PRESSURE_MAX_IDLE_AGENT_BYTES,
+      }) ?? 0
+    ));
+  }
+  return defaultAdapter;
+}
+
+/** Returns the shared adapter if already initialized, without creating one lazily. */
+export function peekSharedAgentSessionAdapter(): AiSessionAdapter<'agent'> | undefined {
+  return defaultAdapter;
 }
 
 export function submissionMemoryFor(owner: object): AiSubmissionMemory {

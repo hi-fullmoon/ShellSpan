@@ -120,6 +120,10 @@ export class AgentSessionCommittedClient {
     return this.events.length;
   }
 
+  get estimatedBytes(): number {
+    return this.events.estimatedBytes;
+  }
+
   state(): AgentSessionStreamState {
     const last = this.events.last;
     const first = this.events.first;

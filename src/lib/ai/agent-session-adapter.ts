@@ -72,6 +72,8 @@ import type {
   AiInboxItem,
   AiPendingApproval,
   AiSessionAdapter,
+  AiSessionAdapterMemoryStats,
+  AiSessionAdapterTrimBudget,
   AiSessionError,
   AiSessionListener,
   AiSessionSubagentSummary,
@@ -84,8 +86,11 @@ import type {
   ListSessionsInput,
 } from './session-adapter';
 
+import { estimateAgentEventBytes } from './committed-event-buffer';
+
 interface AgentCommittedClientLike {
   readonly eventCount?: number;
+  readonly estimatedBytes?: number;
   state(): AgentSessionStreamState;
   onChange(listener: (state: AgentSessionStreamState) => void): () => void;
   connect(): Promise<AgentSessionStreamState>;
@@ -786,9 +791,22 @@ export function createAgentSessionAdapter(
     if (disposed) throw new DOMException('Agent session adapter disposed', 'AbortError');
   };
 
+  const DEFAULT_MAX_IDLE_SESSIONS = 3;
+  const DEFAULT_MAX_IDLE_EVENTS = 10_000;
+  const DEFAULT_MAX_IDLE_BYTES = 32 * 1024 * 1024;
+
   const clientEventCount = (client: AgentCommittedClientLike): number => (
     typeof client.eventCount === 'number' ? client.eventCount : client.state().events.length
   );
+
+  const clientEstimatedBytes = (client: AgentCommittedClientLike): number => {
+    if (typeof client.estimatedBytes === 'number') return client.estimatedBytes;
+    let total = 0;
+    for (const event of client.state().events) {
+      total += estimateAgentEventBytes(event);
+    }
+    return total;
+  };
 
   const clientRefresh = (client: AgentCommittedClientLike): Promise<AgentSessionStreamState> => (
     typeof client.refresh === 'function' ? client.refresh() : client.reconnect()
@@ -796,22 +814,56 @@ export function createAgentSessionAdapter(
 
   const evict = (sessionId: string): void => {
     const entry = entries.get(sessionId);
-    entry?.stopListening();
-    entry?.client.disconnect();
+    if (!entry) return;
+    entry.stopListening();
+    entry.client.disconnect();
+    entry.view = undefined;
     entries.delete(sessionId);
   };
 
-  // Retain a small warm working set. Native runtimes own execution; evicting
-  // a frontend subscription never stops a task or discards its durable journal.
-  const trim = (): void => {
+  // Retain a small warm working set bounded by session count, event count, and
+  // estimated bytes. Native runtimes own execution; evicting a frontend
+  // subscription never stops a task or discards its durable journal.
+  const trim = (budget?: AiSessionAdapterTrimBudget): number => {
+    const maxIdleSessions = Math.max(0, budget?.maxIdleSessions ?? DEFAULT_MAX_IDLE_SESSIONS);
+    const maxIdleEvents = Math.max(0, budget?.maxIdleEvents ?? DEFAULT_MAX_IDLE_EVENTS);
+    const maxIdleBytes = Math.max(0, budget?.maxIdleBytes ?? DEFAULT_MAX_IDLE_BYTES);
     const idle = [...entries].filter(([, entry]) => !entry.listeners.size && !entry.leases && !entry.connecting);
     let events = idle.reduce((count, [, entry]) => count + clientEventCount(entry.client), 0);
-    while (idle.length > 4 || events > 20_000) {
+    let bytes = idle.reduce((total, [, entry]) => total + clientEstimatedBytes(entry.client), 0);
+    let evicted = 0;
+    while (idle.length > maxIdleSessions || events > maxIdleEvents || bytes > maxIdleBytes) {
       const oldest = idle.shift();
       if (!oldest) break;
       events -= clientEventCount(oldest[1].client);
+      bytes -= clientEstimatedBytes(oldest[1].client);
       evict(oldest[0]);
+      evicted += 1;
     }
+    return evicted;
+  };
+
+  const getMemoryStats = (): AiSessionAdapterMemoryStats => {
+    let activeSessions = 0;
+    let idleSessions = 0;
+    let totalEvents = 0;
+    let estimatedEventBytes = 0;
+    for (const entry of entries.values()) {
+      if (entry.listeners.size > 0 || entry.leases > 0 || entry.connecting) {
+        activeSessions += 1;
+      } else {
+        idleSessions += 1;
+      }
+      totalEvents += clientEventCount(entry.client);
+      estimatedEventBytes += clientEstimatedBytes(entry.client);
+    }
+    return {
+      totalSessions: entries.size,
+      activeSessions,
+      idleSessions,
+      totalEvents,
+      estimatedEventBytes,
+    };
   };
 
   const ensureEntry = (sessionId: string): AgentAdapterEntry => {
@@ -1465,6 +1517,8 @@ export function createAgentSessionAdapter(
     async loadArtifact(sessionId: string, artifactId: string, maxBytes: number) {
       return dependencies.loadArtifact({ sessionId, artifactId, maxBytes });
     },
+    getMemoryStats,
+    trimToBudget: trim,
     dispose(): void {
       disposed = true;
       for (const entry of entries.values()) {
