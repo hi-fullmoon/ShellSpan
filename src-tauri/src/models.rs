@@ -1112,6 +1112,8 @@ pub(crate) struct RemoteHelperListenPort {
 pub(crate) struct RemoteHelperPortsEvent {
     pub(crate) connection_key: String,
     pub(crate) host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) openssh_alias: Option<String>,
     pub(crate) port: u16,
     pub(crate) username: String,
     pub(crate) ports: Vec<RemoteHelperListenPort>,

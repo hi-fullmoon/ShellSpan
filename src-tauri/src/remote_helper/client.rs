@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use serde::Deserialize;
@@ -21,6 +21,14 @@ use crate::remote_helper::deploy::{
 
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(20);
+const HELPER_IDLE_REAP_MS: u64 = 5 * 60 * 1000;
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -133,6 +141,8 @@ pub(crate) struct RemoteHelperClient {
     next_id: AtomicU64,
     pending: Arc<Mutex<HashMap<u64, PendingSlot>>>,
     alive: Arc<AtomicBool>,
+    last_activity_ms: AtomicU64,
+    has_port_subscription: AtomicBool,
     port_handler: Arc<Mutex<Option<PortEventHandler>>>,
 }
 
@@ -230,6 +240,8 @@ impl RemoteHelperClient {
             next_id: AtomicU64::new(1),
             pending: pending.clone(),
             alive: alive.clone(),
+            last_activity_ms: AtomicU64::new(now_epoch_ms()),
+            has_port_subscription: AtomicBool::new(false),
             port_handler: port_handler.clone(),
         });
 
@@ -255,6 +267,19 @@ impl RemoteHelperClient {
         self.alive.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn is_idle_expired(&self, now_ms: u64) -> bool {
+        if self.has_port_subscription.load(Ordering::Relaxed) {
+            return false;
+        }
+        let last = self.last_activity_ms.load(Ordering::Relaxed);
+        now_ms.saturating_sub(last) >= HELPER_IDLE_REAP_MS
+    }
+
+    fn touch(&self) {
+        self.last_activity_ms
+            .store(now_epoch_ms(), Ordering::Relaxed);
+    }
+
     pub(crate) fn set_port_event_handler(&self, handler: PortEventHandler) {
         if let Ok(mut guard) = self.port_handler.lock() {
             *guard = Some(handler);
@@ -270,6 +295,7 @@ impl RemoteHelperClient {
         if !self.is_alive() {
             return Err("remote helper stream is closed".to_string());
         }
+        self.touch();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let slot: PendingSlot = Arc::new((Mutex::new(None), Condvar::new()));
         {
@@ -359,6 +385,7 @@ impl RemoteHelperClient {
             json!({ "intervalMs": interval_ms }),
             Duration::from_secs(10),
         )?;
+        self.has_port_subscription.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -674,7 +701,9 @@ fn fail_all_pending(pending: &Arc<Mutex<HashMap<u64, PendingSlot>>>, reason: &st
 #[derive(Clone, Default)]
 pub(crate) struct RemoteHelperManager {
     clients: Arc<Mutex<HashMap<String, Arc<RemoteHelperClient>>>>,
+    connect_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     resource_dir: Arc<Mutex<Option<std::path::PathBuf>>>,
+    reaper_started: Arc<AtomicBool>,
 }
 
 impl RemoteHelperManager {
@@ -693,6 +722,50 @@ impl RemoteHelperManager {
         self.resource_dir.lock().ok().and_then(|g| g.clone())
     }
 
+    pub(crate) fn spawn_reaper(&self) {
+        if self.reaper_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let manager = self.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(60));
+            manager.reap_idle();
+        });
+    }
+
+    pub(crate) fn reap_idle(&self) {
+        let now_ms = now_epoch_ms();
+        let expired: Vec<Arc<RemoteHelperClient>> = {
+            let Ok(mut guard) = self.clients.lock() else {
+                return;
+            };
+            let mut to_close = Vec::new();
+            guard.retain(|_, client| {
+                if !client.is_alive() || client.is_idle_expired(now_ms) {
+                    to_close.push(client.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            to_close
+        };
+        for client in expired {
+            client.shutdown();
+        }
+    }
+
+    fn connect_lock_for(&self, key: &str) -> Arc<Mutex<()>> {
+        if let Ok(mut locks) = self.connect_locks.lock() {
+            locks
+                .entry(key.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        } else {
+            Arc::new(Mutex::new(()))
+        }
+    }
+
     pub(crate) fn get_live(
         &self,
         connection: &RemoteConnectionRequest,
@@ -704,6 +777,7 @@ impl RemoteHelperManager {
         let mut guard = self.clients.lock().ok()?;
         if let Some(existing) = guard.get(&key) {
             if existing.is_alive() {
+                existing.touch();
                 return Some(existing.clone());
             }
             guard.remove(&key);
@@ -721,6 +795,15 @@ impl RemoteHelperManager {
         if connection.remote_helper_mode != RemoteHelperMode::Enabled {
             return Err("remote helper is disabled for this profile".to_string());
         }
+        if let Some(live) = self.get_live(connection) {
+            return Ok(live);
+        }
+        let key = helper_connection_key(connection);
+        let key_lock = self.connect_lock_for(&key);
+        let _connect_guard = key_lock
+            .lock()
+            .map_err(|_| "remote helper connect lock poisoned".to_string())?;
+        // Double-check after acquiring per-connection lock to avoid duplicate stdio processes.
         if let Some(live) = self.get_live(connection) {
             return Ok(live);
         }
@@ -744,19 +827,32 @@ impl RemoteHelperManager {
             }
         };
         let client = RemoteHelperClient::connect(connection, known_hosts, &remote_path)?;
-        let key = helper_connection_key(connection);
-        if let Ok(mut guard) = self.clients.lock() {
-            guard.insert(key, client.clone());
+        let replaced = self
+            .clients
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.insert(key, client.clone()));
+        if let Some(old) = replaced {
+            old.shutdown();
         }
         Ok(client)
     }
 
-    pub(crate) fn close_for_connection(&self, connection: &RemoteConnectionRequest) {
-        let key = helper_connection_key(connection);
-        let client = self.clients.lock().ok().and_then(|mut g| g.remove(&key));
+    pub(crate) fn close_for_key(&self, key: &str) {
+        let client = self.clients.lock().ok().and_then(|mut g| g.remove(key));
         if let Some(c) = client {
             c.shutdown();
         }
+    }
+
+    pub(crate) fn close_for_connection(&self, connection: &RemoteConnectionRequest) {
+        let key = helper_connection_key(connection);
+        self.close_for_key(&key);
+    }
+
+    pub(crate) fn close_for_profile_row(&self, profile: &crate::models::ProfileRow) {
+        let key = crate::remote_helper::deploy::helper_connection_key_from_profile(profile);
+        self.close_for_key(&key);
     }
 
     pub(crate) fn close_all(&self) {

@@ -54,6 +54,25 @@ pub(crate) fn helper_connection_key(connection: &RemoteConnectionRequest) -> Str
     )
 }
 
+pub(crate) fn helper_connection_key_from_profile(profile: &crate::models::ProfileRow) -> String {
+    let jump = profile
+        .jump_host_config
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<crate::models::JumpHostConfig>(raw).ok())
+        .map(|j| format!("{}@{}:{}", j.username, j.host, j.port))
+        .unwrap_or_default();
+    let alias = profile.openssh_alias.as_deref().unwrap_or("");
+    format!(
+        "{}|{}|{}@{}:{}|{}",
+        profile.transport_mode.as_str(),
+        alias,
+        profile.username,
+        profile.host,
+        profile.port,
+        jump
+    )
+}
+
 pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
@@ -566,10 +585,26 @@ fn run_system_openssh_exec(
         });
     }
 
+    // Drain stdout and stderr concurrently so >64 KiB output/MOTD never blocks the child.
+    let stdout_handle = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(256 * 1024).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(64 * 1024).read_to_end(&mut buf);
+            buf
+        })
+    });
+
     let deadline = std::time::Instant::now() + UPLOAD_TIMEOUT;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(st)) => break st,
             Ok(None) => {
                 if std::time::Instant::now() >= deadline {
                     let _ = child.kill();
@@ -580,15 +615,18 @@ fn run_system_openssh_exec(
             }
             Err(err) => return Err(format!("failed waiting on system ssh upload: {err}")),
         }
-    }
+    };
 
-    let output = child
-        .wait_with_output()
-        .map_err(|err| format!("failed to read system ssh upload output: {err}"))?;
+    let stdout_bytes = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
     Ok((
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
+        status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        String::from_utf8_lossy(&stderr_bytes).into_owned(),
     ))
 }
 
@@ -678,5 +716,54 @@ mod tests {
             "/home/dev/.cache/shellspan-helper/0.1.0-abcdef012345/shellspan-helper"
         );
         assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
+    }
+
+    #[test]
+    fn connection_key_matches_between_profile_row_and_remote_request() {
+        let jump = crate::models::JumpHostConfig {
+            host: "bastion.internal".to_string(),
+            port: 2222,
+            username: "jump".to_string(),
+            auth_method: crate::models::AuthMethod::Auto,
+            password: None,
+            keychain_key_id: None,
+            private_key_data: None,
+            passphrase: None,
+        };
+        let profile = crate::models::ProfileRow {
+            id: "p1".to_string(),
+            name: "Prod".to_string(),
+            host: "10.0.1.50".to_string(),
+            port: 22,
+            username: "deploy".to_string(),
+            auth_method: crate::models::ProfileAuthMethod::Auto,
+            keychain_key_id: None,
+            jump_host_config: Some(serde_json::to_string(&jump).unwrap()),
+            transport_mode: SshTransportMode::SystemOpenSsh,
+            openssh_alias: Some("corp-prod".to_string()),
+            remote_helper_mode: RemoteHelperMode::Enabled,
+            organization_json: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let request = RemoteConnectionRequest {
+            host: "10.0.1.50".to_string(),
+            port: 22,
+            username: "deploy".to_string(),
+            auth_method: crate::models::AuthMethod::Auto,
+            password: None,
+            keychain_key_id: None,
+            private_key_data: None,
+            passphrase: None,
+            identity_files: None,
+            jump_host: Some(jump),
+            transport_mode: SshTransportMode::SystemOpenSsh,
+            openssh_alias: Some("corp-prod".to_string()),
+            remote_helper_mode: RemoteHelperMode::Enabled,
+        };
+        assert_eq!(
+            helper_connection_key_from_profile(&profile),
+            helper_connection_key(&request)
+        );
     }
 }

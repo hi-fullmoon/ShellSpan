@@ -330,6 +330,7 @@ export interface RemoteHelperListenPort {
 export interface RemoteHelperPortsEvent {
   connectionKey: string;
   host: string;
+  opensshAlias?: string;
   port: number;
   username: string;
   ports: RemoteHelperListenPort[];

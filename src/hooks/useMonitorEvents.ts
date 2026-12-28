@@ -115,12 +115,15 @@ export function useMonitorEvents(): void {
       const store = useTerminalStore.getState();
       const now = Date.now();
       for (const session of store.sessions) {
-        if (
-          session.status !== 'connected'
-          || session.host !== payload.host
-          || session.port !== payload.port
-          || session.username !== payload.username
-        ) {
+        if (session.status !== 'connected') {
+          continue;
+        }
+        const hostMatches = session.host === payload.host
+          || (Boolean(payload.opensshAlias) && session.host === payload.opensshAlias);
+        const portMatches = session.port === payload.port || Boolean(payload.opensshAlias);
+        const userMatches = session.username === payload.username
+          || (Boolean(payload.opensshAlias) && (!payload.username || !session.username));
+        if (!hostMatches || !portMatches || !userMatches) {
           continue;
         }
         for (const entry of payload.ports) {

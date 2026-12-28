@@ -589,12 +589,14 @@ pub(crate) fn attach_helper_port_listener(
     let event_app = app.clone();
     let connection_key = crate::remote_helper::helper_connection_key(connection);
     let host = connection.host.clone();
+    let openssh_alias = connection.openssh_alias.clone();
     let port = connection.port;
     let username = connection.username.clone();
     client.set_port_event_handler(std::sync::Arc::new(move |ports| {
         let payload = crate::models::RemoteHelperPortsEvent {
             connection_key: connection_key.clone(),
             host: host.clone(),
+            openssh_alias: openssh_alias.clone(),
             port,
             username: username.clone(),
             ports,
@@ -6196,12 +6198,32 @@ pub(crate) fn update_profile(
     id: String,
     profile: ProfileRow,
 ) -> Result<(), String> {
-    db.update_profile(&id, &profile)
+    let previous = db.get_profile(&id).ok().flatten();
+    db.update_profile(&id, &profile)?;
+    if let Some(old) = previous {
+        let helper_disabled = old.remote_helper_mode == crate::models::RemoteHelperMode::Enabled
+            && profile.remote_helper_mode != crate::models::RemoteHelperMode::Enabled;
+        let identity_changed = old.host != profile.host
+            || old.port != profile.port
+            || old.username != profile.username
+            || old.transport_mode != profile.transport_mode
+            || old.openssh_alias != profile.openssh_alias
+            || old.jump_host_config != profile.jump_host_config;
+        if helper_disabled || identity_changed {
+            crate::remote_helper::RemoteHelperManager::global().close_for_profile_row(&old);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) fn remove_profile(db: State<'_, Database>, id: String) -> Result<(), String> {
-    db.delete_profile(&id)
+    let previous = db.get_profile(&id).ok().flatten();
+    db.delete_profile(&id)?;
+    if let Some(old) = previous {
+        crate::remote_helper::RemoteHelperManager::global().close_for_profile_row(&old);
+    }
+    Ok(())
 }
 
 #[tauri::command]

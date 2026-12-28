@@ -562,6 +562,7 @@ pub fn run() {
             if let Ok(resource_dir) = app.path().resource_dir() {
                 remote_helper::RemoteHelperManager::global().set_resource_dir(resource_dir);
             }
+            remote_helper::RemoteHelperManager::global().spawn_reaper();
             Ok(())
         })
         .plugin(tauri_plugin_updater::Builder::new().build())

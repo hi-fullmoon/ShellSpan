@@ -402,8 +402,26 @@ pub fn run_daemon(socket_override: Option<PathBuf>) -> io::Result<()> {
         fs::create_dir_all(parent)?;
         let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
     }
+    // Hold an exclusive non-blocking flock on a sibling lock file before
+    // touching the socket so concurrent `pty-attach` spawns never race to
+    // delete each other's freshly bound socket.
+    let lock_path = socket_path.with_extension("lock");
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
+    let flock_rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if flock_rc != 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::WouldBlock {
+            return Ok(());
+        }
+        return Err(err);
+    }
     if socket_path.exists() {
-        // If another daemon is already listening on this socket, exit cleanly.
         if UnixStream::connect(&socket_path).is_ok() {
             return Ok(());
         }
@@ -450,6 +468,7 @@ pub fn run_daemon(socket_override: Option<PathBuf>) -> io::Result<()> {
     }
 
     let _ = fs::remove_file(&socket_path);
+    drop(lock_file);
     Ok(())
 }
 
@@ -588,7 +607,12 @@ fn ensure_daemon_connected(socket_path: &Path) -> io::Result<UnixStream> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _child = cmd.spawn()?;
+    let mut child = cmd.spawn()?;
+    // Reap the spawned daemon child asynchronously so it never becomes a
+    // `<defunct>` zombie if another daemon already holds the flock and exits immediately.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
 
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
@@ -723,6 +747,7 @@ pub fn run_attach(
                 Ok(0) | Err(_) => {
                     if let Ok(mut s) = writer_for_stdin.lock() {
                         let _ = write_framed(&mut *s, &DaemonRequest::Detach);
+                        let _ = s.shutdown(std::net::Shutdown::Both);
                     }
                     break;
                 }
