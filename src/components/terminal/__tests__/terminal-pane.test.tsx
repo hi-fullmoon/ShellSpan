@@ -295,9 +295,9 @@ describe('TerminalPane', () => {
     const sandboxBar = view.container.querySelector<HTMLElement>('[data-terminal-sandbox-bar]');
     const readOnlyBar = view.container.querySelector<HTMLElement>('[data-terminal-readonly-bar]');
     const recoveryBar = view.container.querySelector<HTMLElement>('[data-terminal-recovery-bar]');
-    const detectedPortBar = view.container.querySelector<HTMLElement>('[data-terminal-detected-port-bar]');
+    expect(view.container.querySelector('[data-terminal-detected-port-bar]')).toBeNull();
 
-    for (const bar of [sandboxBar, readOnlyBar, recoveryBar, detectedPortBar]) {
+    for (const bar of [sandboxBar, readOnlyBar, recoveryBar]) {
       expect(bar).not.toBeNull();
       expect(bar).toHaveClass('h-8', 'shrink-0', 'border-b-[0.5px]', 'border-border/50', 'pl-3', 'pr-1');
       expect(bar).not.toHaveClass('py-1', 'flex-wrap', 'px-2.5');

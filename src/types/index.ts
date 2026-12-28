@@ -275,6 +275,9 @@ export interface PortForwardRuntime {
   configId: string;
   name: string;
   kind: PortForwardKind;
+  localPort?: number;
+  remoteHost?: string;
+  remotePort?: number;
   mode: PortForwardStartMode;
   status: PortForwardStatus;
   startedAt?: number;

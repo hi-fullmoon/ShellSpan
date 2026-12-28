@@ -1101,4 +1101,38 @@ describe('terminalStore', () => {
     expect(ports[0]?.port).toBe(5173);
     expect(ports[0]?.processName).toBe('vite');
   });
+
+  it('establishes a baseline on first remote helper snapshot and only surfaces newly appeared ports', () => {
+    const store = useTerminalStore.getState();
+    store.addSession({
+      sessionId: 's-helper',
+      title: 'Prod',
+      host: '10.0.0.9',
+      port: 22,
+      username: 'root',
+    });
+
+    const initialAdded = store.syncRemoteHelperPorts('s-helper', [
+      { port: 3306, scheme: 'http', detectedAt: 1000, processName: 'mysqld', source: 'helper' },
+      { port: 42263, scheme: 'http', detectedAt: 1000, processName: 'MainThread', source: 'helper' },
+    ]);
+    expect(initialAdded).toEqual([]);
+    expect(useTerminalStore.getState().detectedPortsBySession['s-helper']).toEqual([
+      expect.objectContaining({ port: 3306, isBaseline: true, source: 'helper' }),
+      expect.objectContaining({ port: 42263, isBaseline: true, source: 'helper' }),
+    ]);
+
+    const secondAdded = store.syncRemoteHelperPorts('s-helper', [
+      { port: 42263, scheme: 'http', detectedAt: 2000, processName: 'MainThread', source: 'helper' },
+      { port: 18080, scheme: 'http', detectedAt: 2000, processName: 'python3', source: 'helper' },
+    ]);
+    expect(secondAdded).toEqual([
+      expect.objectContaining({ port: 18080, processName: 'python3', isBaseline: false, source: 'helper' }),
+    ]);
+    // Stopped baseline port 3306 is removed automatically from the live helper list.
+    expect(useTerminalStore.getState().detectedPortsBySession['s-helper']?.map((p) => p.port)).toEqual([
+      42263,
+      18080,
+    ]);
+  });
 });

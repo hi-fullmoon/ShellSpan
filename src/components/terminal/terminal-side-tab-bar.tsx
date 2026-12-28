@@ -76,6 +76,7 @@ import {
   type ActiveSandboxEntry,
   type TerminalPaneZoomState,
 } from './tab-bar-shared';
+import { RemotePortsPopoverMenu, useSessionHasRemotePorts } from './remote-ports-popover';
 
 function isLocalSession(session: Pick<TerminalSession, 'host' | 'port'>): boolean {
   return session.host === 'local' && session.port === 0;
@@ -1208,6 +1209,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     />
   );
 
+  const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
+  const hasRemotePorts = useSessionHasRemotePorts(activeTab);
+
   const shouldHide = hiddenInFocus || (
     !groups
     && !agentWorkspaceEnabled
@@ -1218,7 +1222,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   );
   if (shouldHide) return confirmDialog;
 
-  const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
   const canCloseCurrent = Boolean(activeTab && !activeTab.pendingConnection && !activeTab.reconnecting);
   const splitTarget = activeTab && !activeTab.pendingConnection ? activeTab.sessionId : null;
 
@@ -1503,6 +1506,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                 )}
           </DndContext>
           <div className="flex shrink-0 flex-col items-center gap-1 pb-1.5 pt-1">
+            <RemotePortsPopoverMenu layout="side-collapsed" session={activeTab} />
             <SandboxPopoverMenu
               layout="side-collapsed"
               sandboxSessions={sandboxSessions}
@@ -1777,11 +1781,12 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                 document.body,
               )}
         </DndContext>
-        {sandboxSessions.length > 0 && (
+        {(sandboxSessions.length > 0 || hasRemotePorts) && (
           <div
             data-terminal-side-sandbox-footer
-            className="shrink-0 border-t-[0.5px] border-border/50 p-1"
+            className="flex shrink-0 flex-col gap-0.5 border-t-[0.5px] border-border/50 p-1"
           >
+            <RemotePortsPopoverMenu layout="side" session={activeTab} />
             <SandboxPopoverMenu
               layout="side"
               sandboxSessions={sandboxSessions}

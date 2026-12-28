@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePortForwardStore } from '../portForwardStore';
+import { useToastStore } from '../toastStore';
+import { useProfileStore } from '../profileStore';
 import type { ConnectionProfile, PortForwardRule, PortForwardRuntime } from '@/types';
 
 const {
@@ -7,11 +9,15 @@ const {
   invokeStartPortForward,
   invokeStopAllPortForwards,
   invokeStopPortForward,
+  promptForPasswordFallback,
+  persistPromptedPassword,
 } = vi.hoisted(() => ({
   invokeListPortForwards: vi.fn().mockResolvedValue([]),
   invokeStartPortForward: vi.fn(),
   invokeStopAllPortForwards: vi.fn().mockResolvedValue([]),
   invokeStopPortForward: vi.fn(),
+  promptForPasswordFallback: vi.fn(),
+  persistPromptedPassword: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
@@ -29,7 +35,14 @@ vi.mock('@/lib/ipc/tauri', () => ({
 }));
 
 vi.mock('@/lib/connections/password-prompt', () => ({
+  isPasswordRequiredError: (error: unknown) => (
+    typeof error === 'string'
+      ? error.toLowerCase().startsWith('password authentication required for ')
+      : error instanceof Error && error.message.toLowerCase().startsWith('password authentication required for ')
+  ),
   promptForMissingPassword: vi.fn(async (profile: ConnectionProfile) => profile),
+  promptForPasswordFallback,
+  persistPromptedPassword,
 }));
 
 vi.mock('@/lib/connections/keychain-key-prompt', () => ({
@@ -81,6 +94,7 @@ describe('portForwardStore', () => {
     invokeListPortForwards.mockResolvedValue([]);
     invokeStopAllPortForwards.mockResolvedValue([]);
     usePortForwardStore.setState({ runtimes: [], initialized: false });
+    useToastStore.setState({ toasts: [] });
   });
 
   it('deduplicates auto starts and stops after the last owner closes', async () => {
@@ -178,6 +192,160 @@ describe('portForwardStore', () => {
     expect(invokeStartPortForward).toHaveBeenCalledTimes(1);
     expect(usePortForwardStore.getState().runtimes[0].ownerIds).toContain(
       'sftp:new:remote:summary',
+    );
+  });
+
+  it('surfaces an error toast once when a started forward fails asynchronously', async () => {
+    invokeStartPortForward.mockImplementation(async (request) => runtime(request.operationId, 'starting'));
+
+    const started = await usePortForwardStore
+      .getState()
+      .startRule(profile, rule, 'manual', 'terminal:one', true);
+    expect(started).toBeDefined();
+
+    const failedRuntime: PortForwardRuntime = {
+      ...runtime(started!.operationId, 'failed'),
+      mode: 'manual',
+      lastError: 'SSH authentication failed',
+      errorCategory: 'authentication',
+    };
+    usePortForwardStore.getState().applyRuntime(failedRuntime);
+    usePortForwardStore.getState().applyRuntime(failedRuntime);
+
+    expect(usePortForwardStore.getState().runtimes[0]).toMatchObject({
+      operationId: started!.operationId,
+      status: 'failed',
+      lastError: 'SSH authentication failed',
+    });
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+    expect(useToastStore.getState().toasts[0]).toMatchObject({
+      variant: 'error',
+      message: 'SSH authentication failed',
+    });
+  });
+
+  it('prompts for fallback password on async PasswordRequired failure for auto auth and persists on running', async () => {
+    const autoProfile: ConnectionProfile = {
+      ...profile,
+      authMethod: 'auto',
+      password: undefined,
+    };
+    vi.spyOn(useProfileStore.getState(), 'ensurePassword').mockResolvedValue(autoProfile);
+    promptForPasswordFallback.mockResolvedValue({ ...autoProfile, password: 'entered-password' });
+    invokeStartPortForward.mockImplementation(async (request) => ({
+      ...runtime(request.operationId, 'starting'),
+      mode: 'manual',
+    }));
+
+    const first = await usePortForwardStore
+      .getState()
+      .startRule(autoProfile, rule, 'manual', 'terminal:one');
+    expect(first).toBeDefined();
+
+    usePortForwardStore.getState().applyRuntime({
+      ...runtime(first!.operationId, 'failed'),
+      mode: 'manual',
+      lastError: 'password authentication required for alice@prod.example.com:22',
+      errorCategory: 'authentication',
+    });
+
+    await vi.waitFor(() => expect(invokeStartPortForward).toHaveBeenCalledTimes(2));
+    expect(promptForPasswordFallback).toHaveBeenCalledTimes(1);
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+    expect(invokeStartPortForward.mock.calls[1]?.[0].connection.password).toBe('entered-password');
+
+    const retriedOperationId = invokeStartPortForward.mock.calls[1]?.[0].operationId as string;
+    usePortForwardStore.getState().applyRuntime({
+      ...runtime(retriedOperationId, 'running'),
+      mode: 'manual',
+      startedAt: 42,
+    });
+
+    expect(persistPromptedPassword).toHaveBeenCalledWith(
+      autoProfile,
+      expect.objectContaining({ password: 'entered-password' }),
+    );
+  });
+
+  it('ignores a stale starting response after an earlier running event arrived', async () => {
+    let resolveStart!: (value: PortForwardRuntime) => void;
+    let capturedOpId = '';
+    invokeStartPortForward.mockImplementationOnce((request) => new Promise((resolve) => {
+      capturedOpId = request.operationId;
+      resolveStart = resolve;
+    }));
+
+    const starting = usePortForwardStore
+      .getState()
+      .startRule(profile, rule, 'manual', 'terminal:one', true);
+    await vi.waitFor(() => expect(capturedOpId).not.toBe(''));
+
+    usePortForwardStore.getState().applyRuntime({
+      ...runtime(capturedOpId, 'running'),
+      mode: 'manual',
+      startedAt: 99,
+    });
+    resolveStart({ ...runtime(capturedOpId, 'starting'), mode: 'manual' });
+    await starting;
+
+    expect(usePortForwardStore.getState().runtimes[0]).toMatchObject({
+      operationId: capturedOpId,
+      status: 'running',
+      startedAt: 99,
+    });
+  });
+
+  it('retries a failed temporary runtime that is not saved in profile.portForwards', async () => {
+    useProfileStore.setState({ profiles: [{ ...profile, portForwards: [] }], initialized: true });
+    invokeStartPortForward.mockImplementation(async (request) => ({
+      operationId: request.operationId,
+      profileId: request.profileId,
+      configId: request.forward.id,
+      name: request.forward.name,
+      kind: request.forward.kind,
+      localPort: request.forward.localPort,
+      remoteHost: request.forward.remoteHost,
+      remotePort: request.forward.remotePort,
+      mode: request.mode,
+      status: 'starting',
+      bytesSent: 0,
+      bytesReceived: 0,
+    }));
+    usePortForwardStore.setState({
+      runtimes: [
+        {
+          operationId: 'op-temp-failed',
+          profileId: profile.id,
+          configId: 'detected-port:18080',
+          name: 'Port 18080',
+          kind: 'local',
+          mode: 'manual',
+          status: 'failed',
+          bytesSent: 0,
+          bytesReceived: 0,
+          lastError: 'local port 127.0.0.1:18080 is already in use',
+          errorCategory: 'portInUse',
+          ownerIds: [],
+        },
+      ],
+    });
+
+    await usePortForwardStore.getState().retry('op-temp-failed');
+
+    expect(invokeStartPortForward).toHaveBeenCalledTimes(1);
+    expect(invokeStartPortForward).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: profile.id,
+        mode: 'manual',
+        forward: expect.objectContaining({
+          id: 'detected-port:18080',
+          name: 'Port 18080',
+          kind: 'local',
+          localPort: 18080,
+          remoteHost: '127.0.0.1',
+          remotePort: 18080,
+        }),
+      }),
     );
   });
 });

@@ -57,6 +57,9 @@ pub(crate) struct PortForwardRuntime {
     pub(crate) config_id: String,
     pub(crate) name: String,
     pub(crate) kind: PortForwardKind,
+    pub(crate) local_port: u16,
+    pub(crate) remote_host: String,
+    pub(crate) remote_port: u16,
     pub(crate) mode: PortForwardStartMode,
     pub(crate) status: PortForwardStatus,
     pub(crate) started_at: Option<u64>,
@@ -114,6 +117,9 @@ impl PortForwardManager {
                     config_id: request.forward.id.clone(),
                     name: request.forward.name.clone(),
                     kind: request.forward.kind,
+                    local_port: request.forward.local_port,
+                    remote_host: request.forward.remote_host.clone(),
+                    remote_port: request.forward.remote_port,
                     mode: request.mode,
                     status: PortForwardStatus::Starting,
                     started_at: None,
@@ -267,12 +273,15 @@ pub(crate) fn start_port_forward(
     let operation_id = request.operation_id.clone();
     let profile_id = request.profile_id.clone();
     let interactive = request.mode == PortForwardStartMode::Manual
-        && (request.connection.auth_method == AuthMethod::KeyboardInteractive
-            || request
-                .connection
-                .jump_host
-                .as_ref()
-                .is_some_and(|jump| jump.auth_method == AuthMethod::KeyboardInteractive));
+        && (matches!(
+            request.connection.auth_method,
+            AuthMethod::KeyboardInteractive | AuthMethod::Auto
+        ) || request.connection.jump_host.as_ref().is_some_and(|jump| {
+            matches!(
+                jump.auth_method,
+                AuthMethod::KeyboardInteractive | AuthMethod::Auto
+            )
+        }));
     let connection = request.connection;
     let config = request.forward;
     let sent = Arc::new(AtomicU64::new(0));

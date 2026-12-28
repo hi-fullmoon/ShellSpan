@@ -28,9 +28,7 @@ import { installTerminalSelectionGuard } from '@/components/terminal/terminal-se
 import { useTerminalStore, type TerminalSession as TerminalSessionState } from '@/stores/terminalStore';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { useToast } from '@/hooks/useToast';
-import { invokeHandoffUncertainForeground, invokeOpenUrl } from '@/lib/ipc/tauri';
-import { usePortForwardStore, isPortForwardActive } from '@/stores/portForwardStore';
-import { useProfileStore } from '@/stores/profileStore';
+import { invokeHandoffUncertainForeground } from '@/lib/ipc/tauri';
 import { getPlatform } from '@/lib/platform';
 import { copyTerminalText, installTerminalPasteHandler } from './terminal-clipboard';
 import { terminalInputReadiness } from './terminal-input-readiness';
@@ -68,7 +66,7 @@ import {
   agentTerminalLeaseState,
   type AgentTerminalLeaseView,
 } from '@/components/terminal/agent-terminal-lease-state';
-import { LockIcon, RadioTowerIcon, RefreshCwIcon, ShieldCheckIcon, TerminalIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import { LockIcon, RadioTowerIcon, RefreshCwIcon, ShieldCheckIcon, TerminalIcon, TriangleAlertIcon } from 'lucide-react';
 
 const effectiveShortcuts = (): ShortcutBindings => ({
   ...DEFAULT_SHORTCUTS,
@@ -1192,57 +1190,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const displayPaste = useLastValue(pendingPaste ?? undefined);
   const isBroadcastPaste = Boolean(displayPaste?.targets.length);
-  const detectedPorts = useTerminalStore((state) => (
-    activeSessionId ? state.detectedPortsBySession[activeSessionId] : undefined
-  ));
-  const latestDetectedPort = detectedPorts && detectedPorts.length > 0
-    ? detectedPorts[detectedPorts.length - 1]
-    : undefined;
-  const activeDetectedForward = usePortForwardStore((state) => {
-    if (!activeSession?.profileId || !latestDetectedPort) return undefined;
-    const configId = `detected-port:${latestDetectedPort.port}`;
-    return state.runtimes.find((runtime) => (
-      runtime.profileId === activeSession.profileId
-      && runtime.configId === configId
-      && isPortForwardActive(runtime)
-    ));
-  });
-  const [forwardingDetectedPort, setForwardingDetectedPort] = useState(false);
-
-  const handleForwardDetectedPort = useCallback(async (): Promise<void> => {
-    if (!activeSession?.profileId || !latestDetectedPort || forwardingDetectedPort) return;
-    const profile = useProfileStore.getState().getProfile(activeSession.profileId);
-    if (!profile) return;
-    setForwardingDetectedPort(true);
-    try {
-      await usePortForwardStore.getState().startRule(
-        profile,
-        {
-          id: `detected-port:${latestDetectedPort.port}`,
-          name: `Port ${latestDetectedPort.port}`,
-          kind: 'local',
-          localPort: latestDetectedPort.port,
-          remoteHost: '127.0.0.1',
-          remotePort: latestDetectedPort.port,
-          autoStart: false,
-        },
-        'manual',
-        `terminal:${activeSession.sessionId}`,
-      );
-    } catch (error) {
-      showError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setForwardingDetectedPort(false);
-    }
-  }, [activeSession, forwardingDetectedPort, latestDetectedPort, showError]);
-
-  const handleOpenDetectedPort = useCallback((): void => {
-    if (!latestDetectedPort) return;
-    const url = `${latestDetectedPort.scheme}://127.0.0.1:${latestDetectedPort.port}`;
-    void invokeOpenUrl(url).catch((error) => {
-      showError(error instanceof Error ? error.message : String(error));
-    });
-  }, [latestDetectedPort, showError]);
 
   return (
     <div ref={resizeBoundaryRef} className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg" data-terminal-pane-session={activeSessionId}>
@@ -1342,78 +1289,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           >
             {t(foregroundTakeoverPending ? 'terminal.agentLease.takingOver' : 'terminal.notice.takeoverInput')}
           </Button>
-        </div>
-      )}
-      {activeSession?.status === 'connected'
-        && !activeSession.reconnecting
-        && activeSession.profileId
-        && latestDetectedPort && (
-        <div role="status" data-terminal-detected-port-bar className={TERMINAL_TOP_STATUS_BAR_CLASS}>
-          <span className="flex min-w-0 items-center gap-1">
-            <RadioTowerIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-accent" />
-            <TerminalStatusBarText
-              text={activeDetectedForward?.status === 'running'
-                ? t('terminal.detectedPort.forwardedLabel', {
-                    port: latestDetectedPort.port,
-                    localPort: latestDetectedPort.port,
-                  })
-                : latestDetectedPort.processName
-                  ? t('terminal.detectedPort.labelWithProcess', {
-                      port: latestDetectedPort.port,
-                      process: latestDetectedPort.processName,
-                    })
-                  : t('terminal.detectedPort.label', { port: latestDetectedPort.port })}
-            />
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
-            {activeDetectedForward?.status === 'running' ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={handleOpenDetectedPort}
-              >
-                {t('terminal.detectedPort.openBrowser')}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={forwardingDetectedPort || activeDetectedForward?.status === 'starting'}
-                onClick={() => {
-                  void handleForwardDetectedPort();
-                }}
-              >
-                {t(
-                  forwardingDetectedPort || activeDetectedForward?.status === 'starting'
-                    ? 'terminal.detectedPort.forwarding'
-                    : 'terminal.detectedPort.forwardAction',
-                )}
-              </Button>
-            )}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost"
-                    className="text-app-text-soft hover:text-app-text-soft"
-                    aria-label={t('terminal.detectedPort.dismiss')}
-                    onClick={() => {
-                      useTerminalStore
-                        .getState()
-                        .dismissDetectedRemotePort(activeSession.sessionId, latestDetectedPort.port);
-                    }}
-                  >
-                    <XIcon aria-hidden="true" className="size-3.5" />
-                  </Button>
-                }
-              />
-              <TooltipContent>{t('terminal.detectedPort.dismiss')}</TooltipContent>
-            </Tooltip>
-          </div>
         </div>
       )}
       {activeLease?.waitingForUserAction && (

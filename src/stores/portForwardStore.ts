@@ -43,6 +43,66 @@ export function isPortForwardActive(runtime: PortForwardRuntime): boolean {
   return ACTIVE_PORT_FORWARD_STATUSES.has(runtime.status);
 }
 
+function parseDetectedPortConfigId(configId: string): number | undefined {
+  if (!configId.startsWith('detected-port:')) return undefined;
+  const parsed = Number(configId.slice('detected-port:'.length));
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65_535 ? parsed : undefined;
+}
+
+export function buildRuleFromPortForwardRuntime(
+  runtime: PortForwardRuntime,
+): PortForwardRule | undefined {
+  const detectedPort = parseDetectedPortConfigId(runtime.configId);
+  const localPort = runtime.localPort ?? detectedPort;
+  if (!localPort || !Number.isInteger(localPort) || localPort < 1 || localPort > 65_535) {
+    return undefined;
+  }
+  if (runtime.kind === 'dynamic') {
+    return {
+      id: runtime.configId,
+      name: runtime.name,
+      kind: runtime.kind,
+      localPort,
+      remoteHost: '',
+      remotePort: 0,
+      autoStart: false,
+    };
+  }
+  const remotePort = runtime.remotePort ?? detectedPort;
+  const remoteHost = runtime.remoteHost?.trim() || (detectedPort !== undefined ? '127.0.0.1' : '');
+  if (!remoteHost || !remotePort || !Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65_535) {
+    return undefined;
+  }
+  return {
+    id: runtime.configId,
+    name: runtime.name,
+    kind: runtime.kind,
+    localPort,
+    remoteHost,
+    remotePort,
+    autoStart: false,
+  };
+}
+
+const PORT_FORWARD_STATUS_RANK: Record<PortForwardRuntime['status'], number> = {
+  starting: 0,
+  running: 1,
+  stopping: 2,
+  stopped: 3,
+  failed: 3,
+};
+
+interface PendingPortForwardStart {
+  profile: ConnectionProfile;
+  rule: PortForwardRule;
+  mode: PortForwardStartMode;
+  ownerId?: string;
+  credentialsPrepared: boolean;
+  persistPasswordFrom?: ConnectionProfile;
+}
+
+const pendingStarts = new Map<string, PendingPortForwardStart>();
+
 function classifyStartError(message: string): PortForwardErrorCategory {
   const normalized = message.toLowerCase();
   if (
@@ -87,8 +147,17 @@ function mergeRuntime(
   next: PortForwardRuntime,
 ): ManagedPortForwardRuntime[] {
   const previous = runtimes.find((runtime) => runtime.operationId === next.operationId);
+  if (
+    previous
+    && PORT_FORWARD_STATUS_RANK[next.status] < PORT_FORWARD_STATUS_RANK[previous.status]
+  ) {
+    return runtimes;
+  }
   const merged: ManagedPortForwardRuntime = {
     ...next,
+    localPort: next.localPort ?? previous?.localPort,
+    remoteHost: next.remoteHost ?? previous?.remoteHost,
+    remotePort: next.remotePort ?? previous?.remotePort,
     ownerIds: previous?.ownerIds ?? [],
   };
   const updated = previous
@@ -128,38 +197,15 @@ interface PortForwardState {
   clearFinished: (profileId?: string) => void;
 }
 
-export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
-  runtimes: [],
-  initialized: false,
-
-  hydrate: async () => {
-    try {
-      const runtimes = await invokeListPortForwards();
-      set((state) => ({
-        initialized: true,
-        runtimes: pruneFinishedRuntimes([
-          ...runtimes.map((runtime) => ({
-            ...runtime,
-            ownerIds: state.runtimes.find((item) => item.operationId === runtime.operationId)
-              ?.ownerIds ?? [],
-          })),
-          ...state.runtimes.filter((item) => (
-            ACTIVE_PORT_FORWARD_STATUSES.has(item.status)
-            && !runtimes.some((runtime) => runtime.operationId === item.operationId)
-          )),
-        ]),
-      }));
-    } catch (error) {
-      logger.error('Failed to hydrate port forward state', error);
-      set({ initialized: true });
-    }
-  },
-
-  applyRuntime: (runtime) => set((state) => ({
-    runtimes: mergeRuntime(state.runtimes, runtime),
-  })),
-
-  startRule: async (profile, rule, mode, ownerId, credentialsPrepared = false) => {
+export const usePortForwardStore = create<PortForwardState>()((set, get) => {
+  const startRuleInternal = async (
+    profile: ConnectionProfile,
+    rule: PortForwardRule,
+    mode: PortForwardStartMode,
+    ownerId?: string,
+    credentialsPrepared = false,
+    persistPasswordFrom?: ConnectionProfile,
+  ): Promise<ManagedPortForwardRuntime | undefined> => {
     const stopping = get().runtimes.find((runtime) => (
       runtime.profileId === profile.id
       && runtime.configId === rule.id
@@ -167,7 +213,14 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
     ));
     if (stopping) {
       await waitForPortForwardEnd(stopping.operationId);
-      return get().startRule(profile, rule, mode, ownerId, credentialsPrepared);
+      return startRuleInternal(
+        profile,
+        rule,
+        mode,
+        ownerId,
+        credentialsPrepared,
+        persistPasswordFrom,
+      );
     }
     const active = get().runtimes.find((runtime) => (
       runtime.profileId === profile.id
@@ -197,12 +250,23 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
       configId: rule.id,
       name: rule.name,
       kind: rule.kind,
+      localPort: rule.localPort,
+      remoteHost: rule.remoteHost,
+      remotePort: rule.remotePort,
       mode,
       status: 'starting',
       bytesSent: 0,
       bytesReceived: 0,
       ownerIds: ownerId ? [ownerId] : [],
     };
+    pendingStarts.set(operationId, {
+      profile: preparedProfile,
+      rule,
+      mode,
+      ownerId,
+      credentialsPrepared,
+      persistPasswordFrom,
+    });
     set((state) => ({ runtimes: [optimistic, ...state.runtimes] }));
 
     try {
@@ -220,7 +284,11 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
           remotePort: rule.remotePort,
         },
       });
-      get().applyRuntime(runtime);
+      // Only merge the initial command response if this operation was not
+      // already discarded (e.g. replaced by an async password fallback retry).
+      if (get().runtimes.some((item) => item.operationId === operationId)) {
+        get().applyRuntime(runtime);
+      }
       const managed = get().runtimes.find((item) => item.operationId === operationId);
       // A connection can close while the native start command is still in
       // flight. If its final owner disappeared during that race, stop the
@@ -236,19 +304,24 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
         && preparedProfile.authMethod === 'auto'
         && isPasswordRequiredError(error)
       ) {
+        pendingStarts.delete(operationId);
         set((state) => ({
           runtimes: state.runtimes.filter((runtime) => runtime.operationId !== operationId),
         }));
         const recovered = await promptForPasswordFallback(preparedProfile);
         if (!recovered) return undefined;
-        const retried = await get().startRule(recovered, rule, mode, ownerId, true);
-        if (retried && retried.status === 'running') {
-          await persistPromptedPassword(preparedProfile, recovered);
-        }
-        return retried;
+        return startRuleInternal(
+          recovered,
+          rule,
+          mode,
+          ownerId,
+          true,
+          preparedProfile,
+        );
       }
       const message = getErrorMessage(error);
       if (message.toLowerCase().includes('already active')) {
+        pendingStarts.delete(operationId);
         set((state) => ({
           runtimes: state.runtimes.filter((runtime) => runtime.operationId !== operationId),
         }));
@@ -265,7 +338,14 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
         ));
         if (!existing && stillStopping) {
           await waitForPortForwardEnd(stillStopping.operationId);
-          return get().startRule(profile, rule, mode, ownerId, credentialsPrepared);
+          return startRuleInternal(
+            profile,
+            rule,
+            mode,
+            ownerId,
+            credentialsPrepared,
+            persistPasswordFrom,
+          );
         }
         if (existing && ownerId && !existing.ownerIds.includes(ownerId)) {
           set((state) => ({
@@ -284,16 +364,108 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
         errorCategory: classifyStartError(message),
       };
       get().applyRuntime(failed);
-      useToastStore.getState().addToast(
-        failed.errorCategory === 'portInUse'
-          ? t('portForward.error.portInUse', { port: rule.localPort })
-          : message,
-        'error',
-      );
       logger.error(`Failed to start port forward ${rule.id}`, error);
       return get().runtimes.find((item) => item.operationId === operationId);
     }
+  };
+
+  return {
+  runtimes: [],
+  initialized: false,
+
+  hydrate: async () => {
+    try {
+      const runtimes = await invokeListPortForwards();
+      set((state) => ({
+        initialized: true,
+        runtimes: pruneFinishedRuntimes([
+          ...runtimes.map((runtime) => ({
+            ...runtime,
+            ownerIds: state.runtimes.find((item) => item.operationId === runtime.operationId)
+              ?.ownerIds ?? [],
+          })),
+          ...state.runtimes.filter((item) => (
+            ACTIVE_PORT_FORWARD_STATUSES.has(item.status)
+            && !runtimes.some((runtime) => runtime.operationId === item.operationId)
+          )),
+        ]),
+      }));
+    } catch (error) {
+      logger.error('Failed to hydrate port forward state', error);
+      set({ initialized: true });
+    }
   },
+
+  applyRuntime: (runtime) => {
+    const previous = get().runtimes.find((item) => item.operationId === runtime.operationId);
+    if (
+      previous
+      && PORT_FORWARD_STATUS_RANK[runtime.status] < PORT_FORWARD_STATUS_RANK[previous.status]
+    ) {
+      return;
+    }
+
+    const newlyFailed = runtime.status === 'failed' && previous?.status !== 'failed';
+    const newlyRunning = runtime.status === 'running' && previous?.status !== 'running';
+    const newlyStopped = runtime.status === 'stopped' && previous?.status !== 'stopped';
+
+    if (newlyFailed) {
+      const pending = pendingStarts.get(runtime.operationId);
+      pendingStarts.delete(runtime.operationId);
+
+      if (
+        pending
+        && pending.mode === 'manual'
+        && !pending.credentialsPrepared
+        && pending.profile.authMethod === 'auto'
+        && runtime.lastError
+        && isPasswordRequiredError(runtime.lastError)
+      ) {
+        set((state) => ({
+          runtimes: state.runtimes.filter((item) => item.operationId !== runtime.operationId),
+        }));
+        void (async () => {
+          const recovered = await promptForPasswordFallback(pending.profile);
+          if (!recovered) return;
+          await startRuleInternal(
+            recovered,
+            pending.rule,
+            pending.mode,
+            pending.ownerId,
+            true,
+            pending.profile,
+          );
+        })();
+        return;
+      }
+
+      set((state) => ({
+        runtimes: mergeRuntime(state.runtimes, runtime),
+      }));
+      const message = runtime.errorCategory === 'portInUse' && pending
+        ? t('portForward.error.portInUse', { port: pending.rule.localPort })
+        : runtime.lastError || t('portForward.error.title');
+      useToastStore.getState().addToast(message, 'error');
+      return;
+    }
+
+    set((state) => ({
+      runtimes: mergeRuntime(state.runtimes, runtime),
+    }));
+
+    if (newlyRunning) {
+      const pending = pendingStarts.get(runtime.operationId);
+      pendingStarts.delete(runtime.operationId);
+      if (pending?.persistPasswordFrom) {
+        void persistPromptedPassword(pending.persistPasswordFrom, pending.profile);
+      }
+    } else if (newlyStopped) {
+      pendingStarts.delete(runtime.operationId);
+    }
+  },
+
+  startRule: (profile, rule, mode, ownerId, credentialsPrepared = false) =>
+    startRuleInternal(profile, rule, mode, ownerId, credentialsPrepared),
 
   startAutoForOwner: async (profile, ownerId) => {
     for (const rule of profile.portForwards ?? []) {
@@ -350,8 +522,10 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
     const runtime = get().runtimes.find((item) => item.operationId === operationId);
     if (!runtime) return;
     const profile = useProfileStore.getState().getProfile(runtime.profileId);
-    const rule = profile?.portForwards?.find((item) => item.id === runtime.configId);
-    if (!profile || !rule) return;
+    if (!profile) return;
+    const rule = profile.portForwards?.find((item) => item.id === runtime.configId)
+      ?? buildRuleFromPortForwardRuntime(runtime);
+    if (!rule) return;
     await get().startRule(profile, rule, 'manual');
   },
 
@@ -361,7 +535,8 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
       || (profileId !== undefined && runtime.profileId !== profileId)
     )),
   })),
-}));
+  };
+});
 
 function waitForPortForwardEnd(operationId: string, timeoutMs = 5_000): Promise<void> {
   const current = usePortForwardStore

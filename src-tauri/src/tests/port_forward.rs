@@ -35,6 +35,11 @@ fn request(operation_id: &str, config_id: &str) -> PortForwardStartRequest {
 fn manager_rejects_duplicate_active_profile_rule_and_cancels_all() {
     let manager = PortForwardManager::default();
     manager.register(&request("op-1", "rule-1")).unwrap();
+    let listed = manager.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].local_port, 15432);
+    assert_eq!(listed[0].remote_host, "127.0.0.1");
+    assert_eq!(listed[0].remote_port, 5432);
     let error = manager.register(&request("op-2", "rule-1")).unwrap_err();
     assert!(error.contains("already active"));
     assert_eq!(manager.active_count(), 1);

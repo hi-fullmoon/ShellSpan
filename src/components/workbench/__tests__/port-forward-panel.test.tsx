@@ -466,4 +466,111 @@ describe('PortForwardPanel', () => {
       expect(item).toHaveClass('h-7', 'w-full', 'rounded-md', 'text-xs');
     }
   });
+
+  it('shows active and failed temporary forwards when no rules are configured, hides stopped temporary ghosts, and keeps clearHistory accurate', () => {
+    const emptyRulesProfile: ConnectionProfile = {
+      ...prodProfile,
+      portForwards: [],
+    };
+    useProfileStore.setState({
+      profiles: [emptyRulesProfile],
+      initialized: true,
+      updateProfile,
+    });
+    usePortForwardStore.setState({
+      ...initialPortForwardState,
+      stop,
+      retry,
+      runtimes: [
+        {
+          operationId: 'op-temp-running',
+          profileId: emptyRulesProfile.id,
+          configId: 'detected-port:18080',
+          name: 'Port 18080',
+          kind: 'local',
+          localPort: 18080,
+          remoteHost: '127.0.0.1',
+          remotePort: 18080,
+          mode: 'manual',
+          status: 'running',
+          startedAt: 1_700_000_000_000,
+          bytesSent: 0,
+          bytesReceived: 0,
+          ownerIds: ['terminal:1'],
+        },
+        {
+          operationId: 'op-temp-stopped',
+          profileId: emptyRulesProfile.id,
+          configId: 'detected-port:19090',
+          name: 'Port 19090',
+          kind: 'local',
+          localPort: 19090,
+          remoteHost: '127.0.0.1',
+          remotePort: 19090,
+          mode: 'manual',
+          status: 'stopped',
+          stoppedAt: 1_700_000_001_000,
+          bytesSent: 0,
+          bytesReceived: 0,
+          ownerIds: [],
+        },
+      ],
+    });
+
+    render(<PortForwardPanel />);
+
+    expect(screen.queryByText('portForward.emptyTitle')).not.toBeInTheDocument();
+    expect(screen.getByText('portForward.summary:{"configured":0,"active":1}')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'portForward.clearHistory' })).not.toBeInTheDocument();
+    expect(screen.getByText('Port 18080')).toBeInTheDocument();
+    expect(screen.getByText('127.0.0.1:18080 → 127.0.0.1:18080')).toBeInTheDocument();
+    expect(screen.getByText('portForward.mode.temporary')).toBeInTheDocument();
+    expect(screen.queryByText('Port 19090')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'portForward.stop' }));
+    expect(stop).toHaveBeenCalledWith('op-temp-running');
+
+    // Switch to table view and verify temporary row renders with stop only
+    fireEvent.click(screen.getByRole('button', { name: 'workbench.connections.view.table' }));
+    const table = screen.getByRole('table', { name: 'workbench.portForwards.title' });
+    expect(within(table).getByText('Port 18080')).toBeInTheDocument();
+    expect(within(table).getAllByText('127.0.0.1:18080 → 127.0.0.1:18080').length).toBeGreaterThan(0);
+    expect(within(table).getByText('portForward.kind.local · portForward.mode.temporary')).toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument();
+
+    // Failed temporary forward shows retry and enables clearHistory
+    act(() => {
+      usePortForwardStore.setState({
+        runtimes: [
+          {
+            operationId: 'op-temp-failed',
+            profileId: emptyRulesProfile.id,
+            configId: 'detected-port:18081',
+            name: 'Port 18081',
+            kind: 'local',
+            mode: 'manual',
+            status: 'failed',
+            bytesSent: 0,
+            bytesReceived: 0,
+            lastError: 'local port 127.0.0.1:18081 is already in use',
+            errorCategory: 'portInUse',
+            ownerIds: [],
+          },
+        ],
+      });
+    });
+
+    expect(screen.getByText('Port 18081')).toBeInTheDocument();
+    expect(screen.getAllByText('127.0.0.1:18081 → 127.0.0.1:18081').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'portForward.clearHistory' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'portForward.retry' }));
+    expect(retry).toHaveBeenCalledWith('op-temp-failed');
+
+    fireEvent.click(screen.getByRole('button', { name: 'portForward.clearHistory' }));
+    expect(screen.getByText('portForward.emptyTitle')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'portForward.clearHistory' })).not.toBeInTheDocument();
+  });
 });

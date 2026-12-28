@@ -56,6 +56,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { getErrorMessage } from '@/lib/error';
 import { cn, formatBytes, generateId } from '@/lib/utils';
 import {
+  buildRuleFromPortForwardRuntime,
   isPortForwardActive,
   type ManagedPortForwardRuntime,
   usePortForwardStore,
@@ -122,10 +123,13 @@ interface RuleDraft {
 }
 
 interface PortForwardEntry {
-  profile: ConnectionProfile;
+  profile?: ConnectionProfile;
+  profileId: string;
   rule: PortForwardRule;
   runtime?: ManagedPortForwardRuntime;
   active: boolean;
+  temporary: boolean;
+  canRetry: boolean;
 }
 
 function profileDisplayName(profile: ConnectionProfile): string {
@@ -195,6 +199,7 @@ function statusDotClass(status: ManagedPortForwardRuntime['status'] | undefined)
 }
 
 function ruleRouteSummary(rule: PortForwardRule): string {
+  if (rule.localPort <= 0) return '—';
   if (rule.kind === 'dynamic') return `SOCKS5 · 127.0.0.1:${rule.localPort}`;
   if (rule.kind === 'local') return `127.0.0.1:${rule.localPort} → ${rule.remoteHost}:${rule.remotePort}`;
   return `${rule.remoteHost}:${rule.remotePort} → 127.0.0.1:${rule.localPort}`;
@@ -313,24 +318,6 @@ export const PortForwardPanel: React.FC = () => {
     [profiles],
   );
 
-  const scopedEntries = useMemo<PortForwardEntry[]>(() => {
-    const visibleProfiles = effectiveProfileFilter === 'all'
-      ? profiles
-      : profiles.filter((profile) => profile.id === effectiveProfileFilter);
-
-    return visibleProfiles.flatMap((profile) => (
-      (profile.portForwards ?? []).map((rule) => {
-        const runtime = latestRuntime(allRuntimes, profile.id, rule.id);
-        return {
-          profile,
-          rule,
-          runtime,
-          active: runtime ? isPortForwardActive(runtime) : false,
-        };
-      })
-    ));
-  }, [allRuntimes, effectiveProfileFilter, profiles]);
-
   const scopedRuntimes = useMemo(
     () => (
       effectiveProfileFilter === 'all'
@@ -340,14 +327,77 @@ export const PortForwardPanel: React.FC = () => {
     [allRuntimes, effectiveProfileFilter],
   );
 
+  const { configuredCount, scopedEntries } = useMemo(() => {
+    const visibleProfiles = effectiveProfileFilter === 'all'
+      ? profiles
+      : profiles.filter((profile) => profile.id === effectiveProfileFilter);
+    const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
+    const configuredKeys = new Set<string>();
+
+    const configuredEntries: PortForwardEntry[] = visibleProfiles.flatMap((profile) => (
+      (profile.portForwards ?? []).map((rule) => {
+        configuredKeys.add(`${profile.id}:${rule.id}`);
+        const runtime = latestRuntime(allRuntimes, profile.id, rule.id);
+        return {
+          profile,
+          profileId: profile.id,
+          rule,
+          runtime,
+          active: runtime ? isPortForwardActive(runtime) : false,
+          temporary: false,
+          canRetry: true,
+        };
+      })
+    ));
+
+    const seenTemporaryKeys = new Set<string>();
+    const temporaryEntries: PortForwardEntry[] = [];
+    for (const candidate of scopedRuntimes) {
+      const key = `${candidate.profileId}:${candidate.configId}`;
+      if (configuredKeys.has(key) || seenTemporaryKeys.has(key)) continue;
+      seenTemporaryKeys.add(key);
+
+      const runtime = latestRuntime(scopedRuntimes, candidate.profileId, candidate.configId);
+      if (!runtime || (!isPortForwardActive(runtime) && runtime.status !== 'failed')) {
+        continue;
+      }
+
+      const profile = profilesById.get(runtime.profileId);
+      const derivedRule = buildRuleFromPortForwardRuntime(runtime);
+      const rule: PortForwardRule = derivedRule ?? {
+        id: runtime.configId,
+        name: runtime.name,
+        kind: runtime.kind,
+        localPort: runtime.localPort ?? 0,
+        remoteHost: runtime.remoteHost ?? '',
+        remotePort: runtime.remotePort ?? 0,
+        autoStart: false,
+      };
+      temporaryEntries.push({
+        profile,
+        profileId: runtime.profileId,
+        rule,
+        runtime,
+        active: isPortForwardActive(runtime),
+        temporary: true,
+        canRetry: Boolean(profile && derivedRule),
+      });
+    }
+
+    return {
+      configuredCount: configuredEntries.length,
+      scopedEntries: [...configuredEntries, ...temporaryEntries],
+    };
+  }, [allRuntimes, effectiveProfileFilter, profiles, scopedRuntimes]);
+
   const activeCount = useMemo(
     () => scopedRuntimes.filter(isPortForwardActive).length,
     [scopedRuntimes],
   );
 
   const hasFinishedHistory = useMemo(
-    () => scopedRuntimes.some((runtime) => !isPortForwardActive(runtime)),
-    [scopedRuntimes],
+    () => scopedEntries.some((entry) => entry.runtime && !isPortForwardActive(entry.runtime)),
+    [scopedEntries],
   );
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -360,19 +410,20 @@ export const PortForwardPanel: React.FC = () => {
       const haystack = [
         entry.rule.name,
         entry.rule.kind,
-        String(entry.rule.localPort),
+        entry.rule.localPort > 0 ? String(entry.rule.localPort) : '',
         entry.rule.remoteHost,
-        String(entry.rule.remotePort),
-        entry.profile.name,
-        entry.profile.host,
-        entry.profile.username,
+        entry.rule.remotePort > 0 ? String(entry.rule.remotePort) : '',
+        entry.profile?.name,
+        entry.profile?.host,
+        entry.profile?.username,
+        entry.temporary ? t('portForward.mode.temporary') : '',
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
       return haystack.includes(normalizedQuery);
     });
-  }, [normalizedQuery, scopedEntries, statusFilter]);
+  }, [normalizedQuery, scopedEntries, statusFilter, t]);
 
   const tableEntries = useMemo(() => {
     if (viewMode !== 'table' || !tableSort) return filteredEntries;
@@ -387,9 +438,14 @@ export const PortForwardPanel: React.FC = () => {
         const rightStatus = t(`portForward.status.${right.runtime?.status ?? 'idle'}`);
         return direction * collator.compare(leftStatus, rightStatus);
       }
-      const hostCompare = collator.compare(profileDisplayName(left.profile), profileDisplayName(right.profile));
+      const leftHostName = left.profile ? profileDisplayName(left.profile) : left.profileId;
+      const rightHostName = right.profile ? profileDisplayName(right.profile) : right.profileId;
+      const hostCompare = collator.compare(leftHostName, rightHostName);
       if (hostCompare !== 0) return direction * hostCompare;
-      return direction * collator.compare(left.profile.host, right.profile.host);
+      return direction * collator.compare(
+        left.profile?.host ?? left.profileId,
+        right.profile?.host ?? right.profileId,
+      );
     });
   }, [filteredEntries, locale, t, tableSort, viewMode]);
 
@@ -542,8 +598,8 @@ export const PortForwardPanel: React.FC = () => {
             </Popover>
           )}
           description={selectedProfile
-            ? `${profileDisplayName(selectedProfile)} · ${t('portForward.summary', { configured: scopedEntries.length, active: activeCount })}`
-            : t('portForward.summary', { configured: scopedEntries.length, active: activeCount })}
+            ? `${profileDisplayName(selectedProfile)} · ${t('portForward.summary', { configured: configuredCount, active: activeCount })}`
+            : t('portForward.summary', { configured: configuredCount, active: activeCount })}
           actions={(
             <>
               <WorkbenchSearchInput
@@ -580,7 +636,7 @@ export const PortForwardPanel: React.FC = () => {
           )}
         />
 
-        {profiles.length > 0 && (
+        {(profiles.length > 0 || scopedEntries.length > 0) && (
           <WorkbenchPageToolbar className="flex-row flex-wrap items-center gap-1.5">
             {(['all', 'active', 'failed'] as const).map((filter) => (
               <Button
@@ -636,7 +692,7 @@ export const PortForwardPanel: React.FC = () => {
           >
             {!profilesInitialized && profiles.length === 0 ? (
               <PanelLoadingState />
-            ) : profiles.length === 0 ? (
+            ) : profiles.length === 0 && scopedEntries.length === 0 ? (
               <PanelEmptyState
                 icon={<ServerIcon className="size-5" />}
                 title={t('portForward.noProfilesTitle')}
@@ -672,9 +728,9 @@ export const PortForwardPanel: React.FC = () => {
                     actionLabel={t('portForward.table.actions')}
                   />
                   <TableBody className="[&_tr:last-child]:border-b">
-                    {tableEntries.map(({ profile, rule, runtime, active }) => (
+                    {tableEntries.map(({ profile, profileId, rule, runtime, active, temporary, canRetry }) => (
                       <TableRow
-                        key={`${profile.id}:${rule.id}`}
+                        key={`${profileId}:${rule.id}`}
                         data-slot="port-forward-table-row"
                         className={WORKBENCH_TABLE_ROW_CLASS}
                       >
@@ -743,7 +799,9 @@ export const PortForwardPanel: React.FC = () => {
                                       className="font-mono text-xs tabular-nums text-foreground/85"
                                     />
                                     <span className="truncate text-[11px] text-muted-foreground/80">
-                                      {t(`portForward.kind.${rule.kind}`)} · {rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual')}
+                                      {t(`portForward.kind.${rule.kind}`)} · {temporary
+                                        ? t('portForward.mode.temporary')
+                                        : (rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual'))}
                                     </span>
                                   </div>
                                 </TableCell>
@@ -753,12 +811,14 @@ export const PortForwardPanel: React.FC = () => {
                                 <TableCell key="host" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[52rem]:table-cell')}>
                                   <div className="flex min-w-0 flex-col gap-0.5">
                                     <ManagementCardText
-                                      text={profileDisplayName(profile)}
+                                      text={profile ? profileDisplayName(profile) : profileId}
                                       className="text-xs text-foreground/85"
                                     />
-                                    <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground/80">
-                                      {profile.host}:{profile.port}
-                                    </span>
+                                    {profile ? (
+                                      <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                                        {profile.host}:{profile.port}
+                                      </span>
+                                    ) : null}
                                   </div>
                                 </TableCell>
                               );
@@ -857,7 +917,7 @@ export const PortForwardPanel: React.FC = () => {
                               >
                                 <SquareIcon data-icon="inline-start" />
                               </IconActionButton>
-                            ) : runtime?.status === 'failed' ? (
+                            ) : runtime?.status === 'failed' && (!temporary || canRetry) ? (
                               <IconActionButton
                                 className={WORKBENCH_TABLE_ICON_BUTTON_CLASS}
                                 onClick={() => void usePortForwardStore.getState().retry(runtime.operationId)}
@@ -866,7 +926,7 @@ export const PortForwardPanel: React.FC = () => {
                               >
                                 <RotateCcwIcon data-icon="inline-start" />
                               </IconActionButton>
-                            ) : (
+                            ) : !temporary && profile ? (
                               <IconActionButton
                                 className={WORKBENCH_TABLE_ICON_BUTTON_CLASS}
                                 onClick={() => void usePortForwardStore.getState().startRule(profile, rule, 'manual')}
@@ -875,28 +935,32 @@ export const PortForwardPanel: React.FC = () => {
                               >
                                 <PlayIcon data-icon="inline-start" />
                               </IconActionButton>
-                            )}
-                            <IconActionButton
-                              className={WORKBENCH_TABLE_ICON_BUTTON_CLASS}
-                              onClick={() => {
-                                setDraft(createDraft(profile.id, rule));
-                                setShowValidation(false);
-                                setDrawerOpen(true);
-                              }}
-                              disabled={active}
-                              aria-label={t('common.edit')}
-                              tooltip={t('common.edit')}
-                            >
-                              <PencilIcon data-icon="inline-start" />
-                            </IconActionButton>
-                            <IconActionButton
-                              className={WORKBENCH_TABLE_DESTRUCTIVE_ICON_BUTTON_CLASS}
-                              onClick={() => setDeleting({ profile, rule, active })}
-                              aria-label={t('common.delete')}
-                              tooltip={t('common.delete')}
-                            >
-                              <Trash2Icon data-icon="inline-start" />
-                            </IconActionButton>
+                            ) : null}
+                            {!temporary && profile ? (
+                              <>
+                                <IconActionButton
+                                  className={WORKBENCH_TABLE_ICON_BUTTON_CLASS}
+                                  onClick={() => {
+                                    setDraft(createDraft(profile.id, rule));
+                                    setShowValidation(false);
+                                    setDrawerOpen(true);
+                                  }}
+                                  disabled={active}
+                                  aria-label={t('common.edit')}
+                                  tooltip={t('common.edit')}
+                                >
+                                  <PencilIcon data-icon="inline-start" />
+                                </IconActionButton>
+                                <IconActionButton
+                                  className={WORKBENCH_TABLE_DESTRUCTIVE_ICON_BUTTON_CLASS}
+                                  onClick={() => setDeleting({ profile, rule, active })}
+                                  aria-label={t('common.delete')}
+                                  tooltip={t('common.delete')}
+                                >
+                                  <Trash2Icon data-icon="inline-start" />
+                                </IconActionButton>
+                              </>
+                            ) : null}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -906,8 +970,8 @@ export const PortForwardPanel: React.FC = () => {
               </WorkbenchTableFrame>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3">
-                {filteredEntries.map(({ profile, rule, runtime, active }) => (
-                  <ManagementCard key={`${profile.id}:${rule.id}`} className="gap-2">
+                {filteredEntries.map(({ profile, profileId, rule, runtime, active, temporary, canRetry }) => (
+                  <ManagementCard key={`${profileId}:${rule.id}`} className="gap-2">
                     <div className="flex items-center gap-2">
                       <ManagementCardIcon>
                         <CableIcon aria-hidden />
@@ -940,7 +1004,7 @@ export const PortForwardPanel: React.FC = () => {
                     <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                       <ServerIcon className="size-3.5 shrink-0" aria-hidden />
                       <ManagementCardText
-                        text={`${profileDisplayName(profile)} · ${profile.host}:${profile.port}`}
+                        text={profile ? `${profileDisplayName(profile)} · ${profile.host}:${profile.port}` : profileId}
                         className="flex-1 text-xs text-muted-foreground"
                       />
                     </div>
@@ -1066,10 +1130,18 @@ export const PortForwardPanel: React.FC = () => {
                           variant="secondary"
                           className={cn(
                             PORT_FORWARD_CARD_TAG_CLASS,
-                            rule.autoStart ? WORKBENCH_TAG_TONES.emerald : 'bg-muted/80 text-muted-foreground',
+                            temporary
+                              ? WORKBENCH_TAG_TONES.amber
+                              : rule.autoStart
+                                ? WORKBENCH_TAG_TONES.emerald
+                                : 'bg-muted/80 text-muted-foreground',
                           )}
                         >
-                          {rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual')}
+                          {temporary
+                            ? t('portForward.mode.temporary')
+                            : rule.autoStart
+                              ? t('portForward.mode.auto')
+                              : t('portForward.mode.manual')}
                         </Badge>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -1082,7 +1154,7 @@ export const PortForwardPanel: React.FC = () => {
                           >
                             <SquareIcon data-icon="inline-start" className="text-destructive" />
                           </IconActionButton>
-                        ) : runtime?.status === 'failed' ? (
+                        ) : runtime?.status === 'failed' && (!temporary || canRetry) ? (
                           <IconActionButton
                             onClick={() => void usePortForwardStore.getState().retry(runtime.operationId)}
                             aria-label={t('portForward.retry')}
@@ -1090,7 +1162,7 @@ export const PortForwardPanel: React.FC = () => {
                           >
                             <RotateCcwIcon data-icon="inline-start" className="text-app-primary" />
                           </IconActionButton>
-                        ) : (
+                        ) : !temporary && profile ? (
                           <IconActionButton
                             onClick={() => void usePortForwardStore.getState().startRule(profile, rule, 'manual')}
                             aria-label={t('portForward.start')}
@@ -1098,26 +1170,30 @@ export const PortForwardPanel: React.FC = () => {
                           >
                             <PlayIcon data-icon="inline-start" />
                           </IconActionButton>
-                        )}
-                        <IconActionButton
-                          onClick={() => {
-                            setDraft(createDraft(profile.id, rule));
-                            setShowValidation(false);
-                            setDrawerOpen(true);
-                          }}
-                          disabled={active}
-                          aria-label={t('common.edit')}
-                          tooltip={t('common.edit')}
-                        >
-                          <PencilIcon data-icon="inline-start" />
-                        </IconActionButton>
-                        <IconActionButton
-                          onClick={() => setDeleting({ profile, rule, active })}
-                          aria-label={t('common.delete')}
-                          tooltip={t('common.delete')}
-                        >
-                          <Trash2Icon data-icon="inline-start" className="text-destructive" />
-                        </IconActionButton>
+                        ) : null}
+                        {!temporary && profile ? (
+                          <>
+                            <IconActionButton
+                              onClick={() => {
+                                setDraft(createDraft(profile.id, rule));
+                                setShowValidation(false);
+                                setDrawerOpen(true);
+                              }}
+                              disabled={active}
+                              aria-label={t('common.edit')}
+                              tooltip={t('common.edit')}
+                            >
+                              <PencilIcon data-icon="inline-start" />
+                            </IconActionButton>
+                            <IconActionButton
+                              onClick={() => setDeleting({ profile, rule, active })}
+                              aria-label={t('common.delete')}
+                              tooltip={t('common.delete')}
+                            >
+                              <Trash2Icon data-icon="inline-start" className="text-destructive" />
+                            </IconActionButton>
+                          </>
+                        ) : null}
                       </div>
                     </div>
                   </ManagementCard>

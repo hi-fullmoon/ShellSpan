@@ -54,6 +54,7 @@ import {
   type ActiveSandboxEntry,
   type TerminalPaneZoomState,
 } from './tab-bar-shared';
+import { RemotePortsPopoverMenu, useSessionHasRemotePorts } from './remote-ports-popover';
 
 export type { TerminalPaneZoomState };
 export const escapeAttrValue = escapeSessionTabAttr;
@@ -792,10 +793,16 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     && terminalHideSingleTabBar
     && !sessions[0]?.pendingConnection;
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
+  const hasRemotePorts = useSessionHasRemotePorts(activeTab);
   const canCloseCurrent = Boolean(activeTab && !activeTab.pendingConnection && !activeTab.reconnecting);
   const splitTarget = activeTab && !activeTab.pendingConnection ? activeTab.sessionId : null;
   const hasNewTabAction = !shouldHide && Boolean(onNewTabClick);
-  const hasTabActions = !shouldHide && ((paneZoom?.zoomed && Boolean(onArrangePanes)) || sandboxSessions.length > 0 || Boolean(onNewTabClick));
+  const hasTabActions = !shouldHide && (
+    (paneZoom?.zoomed && Boolean(onArrangePanes))
+    || sandboxSessions.length > 0
+    || hasRemotePorts
+    || Boolean(onNewTabClick)
+  );
   const emptySpaceDoubleClickHandlers = useTabBarEmptySpaceDoubleClick({
     enabled: Boolean(onNewTabClick),
     excludedSelector: '[data-session-tab], [role="tablist"], [data-slot="scroll-area-scrollbar"], button',
@@ -990,6 +997,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
               </Tooltip>
             </TooltipProvider>
           )}
+          <RemotePortsPopoverMenu session={activeTab} layout="top" />
           <SandboxPopoverMenu
             sandboxSessions={sandboxSessions}
             activeSessionId={activeSessionId}

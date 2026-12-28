@@ -12,6 +12,7 @@ import { createLogger } from '@/lib/logger';
 import { isTauriRuntime } from '@/lib/ipc/tauri';
 import { recordMemoryBreadcrumb } from '@/lib/host/memory-breadcrumbs';
 import { usePortForwardStore } from '@/stores/portForwardStore';
+import { notifyNewDetectedRemotePort } from '@/lib/terminal/detected-port-actions';
 
 const logger = createLogger('monitor');
 
@@ -125,13 +126,18 @@ export function useMonitorEvents(): void {
         if (!hostMatches || !portMatches || !userMatches) {
           continue;
         }
-        for (const entry of payload.ports) {
-          store.addDetectedRemotePort(session.sessionId, {
+        const newlyAppeared = store.syncRemoteHelperPorts(
+          session.sessionId,
+          payload.ports.map((entry) => ({
             port: entry.port,
             scheme: entry.port === 443 || entry.port === 8443 ? 'https' : 'http',
             detectedAt: now,
             processName: entry.processName,
-          });
+            source: 'helper',
+          })),
+        );
+        if (session.sessionId === store.activeSessionId && newlyAppeared.length > 0) {
+          notifyNewDetectedRemotePort(session, newlyAppeared[newlyAppeared.length - 1]);
         }
       }
     })

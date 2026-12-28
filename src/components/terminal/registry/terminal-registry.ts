@@ -10,6 +10,7 @@ import {
   type PredictiveEchoContext,
 } from '@/lib/terminal/predictive-local-echo';
 import { RemotePortStreamScanner } from '@/lib/terminal/detected-remote-ports';
+import { notifyNewDetectedRemotePort } from '@/lib/terminal/detected-port-actions';
 import { findFileLinksInLine, findHttpLinksInLine, findLinksInTerminalBuffer, openTerminalFileLink, shouldActivateTerminalLink, terminalHttpUrl } from '@/lib/terminal/terminal-links';
 import { writeClipboardText } from '@/lib/clipboard';
 import { useAppStore } from '@/stores/appStore';
@@ -903,8 +904,20 @@ class TerminalControllerImpl implements TerminalController {
         const newlyDetected = this.remotePortScanner.push(text);
         if (newlyDetected.length > 0) {
           const store = useTerminalStore.getState();
+          const currentSession = store.sessions.find((item) => item.sessionId === sessionId);
           for (const port of newlyDetected) {
-            store.addDetectedRemotePort(sessionId, port);
+            const added = store.addDetectedRemotePort(sessionId, {
+              ...port,
+              source: 'output',
+              isBaseline: false,
+            });
+            if (added && currentSession && store.activeSessionId === sessionId) {
+              notifyNewDetectedRemotePort(currentSession, {
+                ...port,
+                source: 'output',
+                isBaseline: false,
+              });
+            }
           }
         }
       }

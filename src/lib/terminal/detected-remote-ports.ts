@@ -3,6 +3,8 @@ export interface DetectedRemotePort {
   scheme: 'http' | 'https';
   detectedAt: number;
   processName?: string;
+  source?: 'output' | 'helper';
+  isBaseline?: boolean;
 }
 
 // eslint-disable-next-line no-control-regex

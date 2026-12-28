@@ -258,7 +258,9 @@ interface TerminalState {
   setTabColor: (sessionId: string, color?: string) => void;
   detectedPortsBySession: Record<string, DetectedRemotePort[]>;
   dismissedPortsBySession: Record<string, number[]>;
-  addDetectedRemotePort: (sessionId: string, detected: DetectedRemotePort) => void;
+  helperPortBaselineBySession: Record<string, number[]>;
+  addDetectedRemotePort: (sessionId: string, detected: DetectedRemotePort) => boolean;
+  syncRemoteHelperPorts: (sessionId: string, ports: DetectedRemotePort[]) => DetectedRemotePort[];
   dismissDetectedRemotePort: (sessionId: string, port: number) => void;
 }
 
@@ -342,7 +344,9 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
   restoredLayout: null,
   detectedPortsBySession: {},
   dismissedPortsBySession: {},
-  addDetectedRemotePort: (sessionId, detected) =>
+  helperPortBaselineBySession: {},
+  addDetectedRemotePort: (sessionId, detected) => {
+    let added = false;
     set((state) => {
       const dismissed = state.dismissedPortsBySession[sessionId];
       if (dismissed?.includes(detected.port)) return state;
@@ -350,11 +354,19 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       const existingIdx = existing.findIndex((item) => item.port === detected.port);
       if (existingIdx !== -1) {
         const current = existing[existingIdx];
-        if (!detected.processName || current.processName === detected.processName) {
+        const nextProcessName = detected.processName ?? current.processName;
+        const promotedFromBaseline = current.isBaseline === true && detected.isBaseline === false;
+        if (!promotedFromBaseline && nextProcessName === current.processName) {
           return state;
         }
+        added = promotedFromBaseline;
         const updated = existing.slice();
-        updated[existingIdx] = { ...current, processName: detected.processName };
+        updated[existingIdx] = {
+          ...current,
+          processName: nextProcessName,
+          source: detected.source ?? current.source,
+          isBaseline: promotedFromBaseline ? false : current.isBaseline,
+        };
         return {
           detectedPortsBySession: {
             ...state.detectedPortsBySession,
@@ -362,13 +374,102 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           },
         };
       }
+      added = true;
       return {
         detectedPortsBySession: {
           ...state.detectedPortsBySession,
-          [sessionId]: [...existing.slice(-7), detected],
+          [sessionId]: [...existing.slice(-23), detected],
         },
       };
-    }),
+    });
+    return added;
+  },
+  syncRemoteHelperPorts: (sessionId, ports) => {
+    let newlyAppeared: DetectedRemotePort[] = [];
+    set((state) => {
+      const hasBaseline = Object.prototype.hasOwnProperty.call(
+        state.helperPortBaselineBySession,
+        sessionId,
+      );
+      const existing = state.detectedPortsBySession[sessionId] ?? [];
+      const dismissed = state.dismissedPortsBySession[sessionId] ?? [];
+      const incomingByPort = new Map<number, DetectedRemotePort>();
+      for (const entry of ports) {
+        if (!incomingByPort.has(entry.port)) {
+          incomingByPort.set(entry.port, entry);
+        }
+      }
+
+      if (!hasBaseline) {
+        const baselinePorts = [...incomingByPort.keys()];
+        const merged: DetectedRemotePort[] = existing.map((item) => {
+          const match = incomingByPort.get(item.port);
+          return match && match.processName && match.processName !== item.processName
+            ? { ...item, processName: match.processName }
+            : item;
+        });
+        const existingPorts = new Set(merged.map((item) => item.port));
+        for (const entry of incomingByPort.values()) {
+          if (existingPorts.has(entry.port) || dismissed.includes(entry.port)) continue;
+          merged.push({
+            ...entry,
+            source: 'helper',
+            isBaseline: true,
+          });
+        }
+        return {
+          helperPortBaselineBySession: {
+            ...state.helperPortBaselineBySession,
+            [sessionId]: baselinePorts,
+          },
+          detectedPortsBySession: {
+            ...state.detectedPortsBySession,
+            [sessionId]: merged.slice(-24),
+          },
+        };
+      }
+
+      const baselineSet = new Set(state.helperPortBaselineBySession[sessionId] ?? []);
+      const existingByPort = new Map(existing.map((item) => [item.port, item]));
+      const nextList: DetectedRemotePort[] = [];
+
+      for (const item of existing) {
+        const match = incomingByPort.get(item.port);
+        if (match) {
+          nextList.push({
+            ...item,
+            processName: match.processName ?? item.processName,
+          });
+        } else if (item.source !== 'helper') {
+          nextList.push(item);
+        }
+      }
+
+      const added: DetectedRemotePort[] = [];
+      for (const entry of incomingByPort.values()) {
+        if (existingByPort.has(entry.port) || dismissed.includes(entry.port)) continue;
+        const isBaseline = baselineSet.has(entry.port);
+        const record: DetectedRemotePort = {
+          ...entry,
+          source: 'helper',
+          isBaseline,
+        };
+        nextList.push(record);
+        if (!isBaseline) {
+          added.push(record);
+        }
+      }
+      newlyAppeared = added;
+
+      return {
+        detectedPortsBySession: {
+          ...state.detectedPortsBySession,
+          [sessionId]: nextList.slice(-24),
+        },
+      };
+    });
+    return newlyAppeared;
+  },
   dismissDetectedRemotePort: (sessionId, port) =>
     set((state) => {
       const existing = state.detectedPortsBySession[sessionId] ?? [];
@@ -575,7 +676,14 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       const activeSessionId = pickNextActiveSessionId(state, sessionId, sessions);
       const { [sessionId]: _removedPorts, ...detectedPortsBySession } = state.detectedPortsBySession;
       const { [sessionId]: _removedDismissed, ...dismissedPortsBySession } = state.dismissedPortsBySession;
-      return { sessions, activeSessionId, detectedPortsBySession, dismissedPortsBySession };
+      const { [sessionId]: _removedBaseline, ...helperPortBaselineBySession } = state.helperPortBaselineBySession;
+      return {
+        sessions,
+        activeSessionId,
+        detectedPortsBySession,
+        dismissedPortsBySession,
+        helperPortBaselineBySession,
+      };
     }),
   reconnectSession: (oldSessionId, summary, profileId) =>
     set((state) => {
@@ -621,6 +729,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       sessions.splice(oldIndex, 0, newSession);
       const { [oldSessionId]: _droppedPorts, ...detectedPortsBySession } = state.detectedPortsBySession;
       const { [oldSessionId]: oldDismissed, ...restDismissed } = state.dismissedPortsBySession;
+      const { [oldSessionId]: _droppedBaseline, ...helperPortBaselineBySession } = state.helperPortBaselineBySession;
       const dismissedPortsBySession = oldDismissed
         ? { ...restDismissed, [summary.sessionId]: oldDismissed }
         : restDismissed;
@@ -631,6 +740,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           : state.activeSessionId,
         detectedPortsBySession,
         dismissedPortsBySession,
+        helperPortBaselineBySession,
       };
     }),
   setActiveSession: (sessionId) => set((state) => (
