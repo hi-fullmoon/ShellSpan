@@ -150,25 +150,27 @@ function lookupBaseline(map: ReadonlyMap<string, string>, path: string, aliases:
 const MAX_TOTAL_TRACKED_BASELINE_BYTES = 16 * 1024 * 1024;
 
 function trimBaselineMapToBudget(map: Map<string, string>, maxBytes: number): void {
-  const seen = new Set<string>();
+  const refCounts = new Map<string, number>();
   let totalBytes = 0;
   for (const value of map.values()) {
-    if (seen.has(value)) continue;
-    seen.add(value);
-    totalBytes += value.length * 2;
+    const count = refCounts.get(value) ?? 0;
+    refCounts.set(value, count + 1);
+    if (count === 0) {
+      totalBytes += value.length * 2;
+    }
   }
   if (totalBytes <= maxBytes) return;
 
   for (const [key, value] of [...map.entries()]) {
     if (totalBytes <= maxBytes || map.size <= 1) break;
-    if (!map.has(key)) continue;
-    // Remove all path aliases referencing the evicted file content together.
-    for (const [candidateKey, candidateValue] of [...map.entries()]) {
-      if (candidateValue === value) {
-        map.delete(candidateKey);
-      }
+    map.delete(key);
+    const remaining = (refCounts.get(value) ?? 1) - 1;
+    if (remaining <= 0) {
+      refCounts.delete(value);
+      totalBytes = Math.max(0, totalBytes - value.length * 2);
+    } else {
+      refCounts.set(value, remaining);
     }
-    totalBytes = Math.max(0, totalBytes - value.length * 2);
   }
 }
 

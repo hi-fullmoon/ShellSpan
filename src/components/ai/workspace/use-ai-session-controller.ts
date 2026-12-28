@@ -534,10 +534,8 @@ export function useAiSessionController({
     return entry?.location.kind === 'remote' ? entry.location : null;
   });
   const [view, setView] = useState<AiSessionView | null>(null);
-  const [hibernated, setHibernated] = useState(false);
-  if (active && hibernated) {
-    setHibernated(false);
-  }
+  const [hibernatedSessionId, setHibernatedSessionId] = useState<string | null>(null);
+  const resumeAfterHibernateSessionIdRef = useRef<string | null>(null);
   const activeProjectRemoteTarget = projectAgentWorkspaceMode
     && view?.snapshot.value.header.target?.kind === 'remote'
     ? view.snapshot.value.header.target
@@ -1774,14 +1772,26 @@ export function useAiSessionController({
       : visit?.navigation ?? createAiWorkspaceNavigationState());
   }, [activeTerminal?.sessionId, adapter, claimWorkspace, agentWorkspaceMode, initialAgentWorkspaceSessionId, predecessorTerminalIds, resetComposer, saveCurrentDraft, scope, submissionMemory, workspaceScopeKey]);
 
+  const activeSessionId = openedSessionId ?? view?.summary.id ?? null;
+  const hibernated = !active
+    && hibernatedSessionId !== null
+    && (openedSessionId === null || openedSessionId === hibernatedSessionId);
+  if (
+    hibernatedSessionId !== null
+    && (active || (openedSessionId !== null && openedSessionId !== hibernatedSessionId))
+  ) {
+    setHibernatedSessionId(null);
+  }
+
   useEffect(() => {
-    if (active || hibernated || !openedSessionId) return;
+    if (active || hibernated || !activeSessionId) return;
     if (idleHibernationMs <= 0) return;
+    const targetSessionId = activeSessionId;
     const timer = window.setTimeout(() => {
       const current = viewRef.current;
       if (current) {
         if (current.status === 'running' || current.status === 'waiting') return;
-        if (current.pendingApproval) return;
+        if (current.pendingApproval || current.inbox.length > 0) return;
       }
       const composer = composerRef.current;
       if (
@@ -1791,20 +1801,27 @@ export function useAiSessionController({
       ) {
         return;
       }
+      if (imageDraft.busy || Boolean(imageDraft.draft?.images.length)) {
+        return;
+      }
+      resumeAfterHibernateSessionIdRef.current = targetSessionId;
       recordMemoryBreadcrumb('agent.session_hibernate', {
         scope,
         agentWorkspaceMode,
       });
-      setHibernated(true);
+      setHibernatedSessionId(targetSessionId);
     }, idleHibernationMs);
     return () => window.clearTimeout(timer);
   }, [
     active,
+    activeSessionId,
     agentWorkspaceMode,
     hibernated,
     idleHibernationMs,
-    openedSessionId,
+    imageDraft.busy,
+    imageDraft.draft?.images.length,
     scope,
+    view?.inbox.length,
     view?.pendingApproval,
     view?.status,
   ]);
@@ -1824,10 +1841,12 @@ export function useAiSessionController({
     let unsubscribe = (): void => undefined;
     const restore = automaticRestore.current;
     const context = submissionContextRef.current;
-    const retainedConversation = scope === 'terminal' && !agentWorkspaceMode && activeTerminalId && !openedSessionId
+    const resumeSessionId = resumeAfterHibernateSessionIdRef.current;
+    resumeAfterHibernateSessionIdRef.current = null;
+    const retainedConversation = scope === 'terminal' && !agentWorkspaceMode && activeTerminalId && !openedSessionId && !resumeSessionId
       ? useAgentPermissionStore.getState().conversationSurfaces[activeTerminalId] : undefined;
     let established = false;
-    const canPublish = (): boolean => alive && submissionContextRef.current === context && (Boolean(openedSessionId)
+    const canPublish = (): boolean => alive && submissionContextRef.current === context && (Boolean(openedSessionId || resumeSessionId)
       || (automaticRestore.current === restore && (established || restore.eligible)));
     const resetStaleRestoredSession = (staleSessionId: string): void => {
       initialPersistedRestoreRef.current = null;
@@ -1846,7 +1865,7 @@ export function useAiSessionController({
       }));
     };
     const open = async (): Promise<void> => {
-      let sessionId = openedSessionId;
+      let sessionId = openedSessionId ?? resumeSessionId;
       if (!sessionId && !agentWorkspaceMode && scope === 'terminal' && activeTerminal?.ptyInfo?.sandboxBinding?.agentSessionId) {
         sessionId = activeTerminal.ptyInfo.sandboxBinding.agentSessionId;
       }
