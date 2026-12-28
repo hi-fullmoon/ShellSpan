@@ -82,8 +82,8 @@ describe('ScrollArea', () => {
     );
   });
 
-  it('exposes the observed content container for dynamically sized content', () => {
-    const { container } = render(
+  it('defaults ScrollAreaContent minWidth to 0 for vertical-only scroll areas and preserves fit-content for horizontal ones', () => {
+    const { container, rerender } = render(
       <ScrollArea>
         <ScrollAreaContent className="flex flex-col gap-3">
           <div>Content</div>
@@ -91,7 +91,19 @@ describe('ScrollArea', () => {
       </ScrollArea>,
     );
 
-    expect(container.querySelector('[data-slot="scroll-area-content"]'))
-      .toHaveClass('flex', 'flex-col', 'gap-3');
+    const verticalContent = container.querySelector('[data-slot="scroll-area-content"]') as HTMLElement;
+    expect(verticalContent).toHaveClass('flex', 'flex-col', 'gap-3');
+    expect(verticalContent.style.minWidth).toBe('0px');
+
+    rerender(
+      <ScrollArea horizontal>
+        <ScrollAreaContent className="flex flex-col gap-3">
+          <div>Content</div>
+        </ScrollAreaContent>
+      </ScrollArea>,
+    );
+
+    const horizontalContent = container.querySelector('[data-slot="scroll-area-content"]') as HTMLElement;
+    expect(horizontalContent.style.minWidth).toBe('');
   });
 });

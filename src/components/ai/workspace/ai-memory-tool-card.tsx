@@ -4,6 +4,7 @@ import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
+import { documentMessageSummary } from '@/lib/ai/document-message';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { dispatchAppAction } from '@/lib/app-actions/registry';
 import {
@@ -552,7 +553,7 @@ export function RecallHostHistorySurface({
                   </Button>
                 </div>
                 <p className="min-w-0 [overflow-wrap:anywhere] text-[11px] text-muted-foreground">
-                  {item.userRequest}
+                  {documentMessageSummary(item.userRequest)}
                 </p>
                 <p className="min-w-0 leading-relaxed [overflow-wrap:anywhere] text-foreground">
                   {item.outcomeSummary}

@@ -126,15 +126,15 @@ export function ConnectionApprovalRulesDialog({
           )}
         />
 
-        <CompactDialogContent className="flex max-h-[82vh] flex-col sm:max-w-xl">
+        <CompactDialogContent className="flex h-[min(520px,calc(100vh-5rem))] max-h-[min(520px,calc(100vh-5rem))] flex-col sm:max-w-xl">
           <CompactDialogHeader
             title={t('connection.approvalRules.dialogTitle')}
             description={t('connection.approvalRules.dialogDescription')}
           />
 
-          <CompactDialogBody className="flex min-h-0 flex-1 flex-col gap-3">
-            <ScrollArea size="default" className="min-h-0 flex-1">
-              <ScrollAreaContent className="flex flex-col gap-2 p-1 group-data-[has-overflow-y]/scroll-area:pr-4">
+          <CompactDialogBody className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden px-0">
+            <ScrollArea size="default" className="min-h-0 min-w-0 flex-1">
+              <ScrollAreaContent className="flex min-h-full w-full min-w-0 select-text flex-col gap-2 px-4 pb-1">
                 {rules.map((rule) => {
                   const displayLabel = rule.ruleKind === 'tool'
                     ? (approvalToolShortLabel(rule.ruleKey, t) ?? rule.ruleKey)
@@ -146,7 +146,7 @@ export function ConnectionApprovalRulesDialog({
                     >
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <code className="min-w-0 truncate font-mono text-xs text-foreground">
+                          <code className="max-w-full min-w-0 truncate font-mono text-xs text-foreground">
                             {displayLabel}
                           </code>
                           <Badge
@@ -188,7 +188,7 @@ export function ConnectionApprovalRulesDialog({
                 })}
 
                 {!loading && rules.length === 0 && (
-                  <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
+                  <div className="my-auto flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
                     <p className="font-medium text-foreground">{t('connection.approvalRules.emptyTitle')}</p>
                     <p>{t('connection.approvalRules.emptyDescription')}</p>
                   </div>

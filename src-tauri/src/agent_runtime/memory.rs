@@ -350,6 +350,7 @@ fn execute_recall_host_history(
     let matches_json: Vec<Value> = rows
         .iter()
         .map(|row| {
+            let user_request = readable_digest_user_request(&row.user_request);
             json!({
                 "id": row.id,
                 "sessionId": row.session_id,
@@ -357,7 +358,7 @@ fn execute_recall_host_history(
                 "profileId": row.profile_id,
                 "hostLabel": row.host_label,
                 "sessionTitle": row.session_title,
-                "userRequest": row.user_request,
+                "userRequest": user_request.as_ref(),
                 "outcomeSummary": row.outcome_summary,
                 "commandsSummary": row.commands_summary,
                 "updatedAt": row.updated_at,
@@ -382,13 +383,14 @@ fn execute_recall_host_history(
                 .unwrap_or("Untitled session");
             let host = row.host_label.as_deref().unwrap_or(&row.target_kind);
             let age = format_relative_age(now_ms, row.updated_at);
+            let user_request = readable_digest_user_request(&row.user_request);
             lines.push(format!(
                 "{}. [{} | {} | {}] Request: {} | Outcome: {}{}",
                 idx + 1,
                 title,
                 host,
                 age,
-                row.user_request,
+                user_request,
                 row.outcome_summary,
                 if row.commands_summary.is_empty() {
                     String::new()
@@ -426,6 +428,24 @@ fn truncate_redacted_single_line(raw: &str, max_chars: usize) -> String {
     out
 }
 
+pub(crate) fn readable_digest_user_request(raw: &str) -> std::borrow::Cow<'_, str> {
+    let summary = crate::ai_attachment::user_prompt_summary(raw);
+    if let std::borrow::Cow::Owned(text) = summary {
+        return std::borrow::Cow::Owned(text);
+    }
+    const TRUNCATED_PREFIX: &str = "{\"shellspanDocumentMessage\":1,\"text\":";
+    if let Some(rest) = raw.strip_prefix(TRUNCATED_PREFIX) {
+        let mut de = serde_json::Deserializer::from_str(rest);
+        if let Ok(text) = String::deserialize(&mut de) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return std::borrow::Cow::Owned(trimmed.to_string());
+            }
+        }
+    }
+    std::borrow::Cow::Borrowed(raw)
+}
+
 pub(crate) fn index_completed_turn_digest(
     database: &Database,
     header: &AgentSessionHeader,
@@ -448,7 +468,8 @@ pub(crate) fn index_completed_turn_digest(
             AgentSessionEventPayload::UserMessage { message }
                 if message.source.kind == AgentMessageSourceKind::User =>
             {
-                let trimmed = message.content.trim();
+                let summary = crate::ai_attachment::user_prompt_summary(&message.content);
+                let trimmed = summary.trim();
                 if !trimmed.is_empty() {
                     user_parts.push(trimmed.to_string());
                 }
@@ -1593,5 +1614,114 @@ mod tests {
             err,
             "propose_memory mode='update' requires 'targetMemoryId' and 'content'"
         );
+    }
+
+    #[test]
+    fn digest_indexing_and_recall_unwrap_document_message_envelopes() {
+        use crate::agent_runtime::{
+            AgentAssistantContentBlock, AgentExecutionSurface, AgentInboxMessage,
+            AgentMessageSource, AgentStopReason, AgentTokenUsage, AGENT_SESSION_EVENT_VERSION,
+        };
+
+        let (_dir, db, target) = sample_db_with_profile();
+        let header = AgentSessionHeader {
+            model_selection: None,
+            session_id: "sess-skill".into(),
+            task_id: "task-skill".into(),
+            goal: "Check System Status".into(),
+            title: Some("Check System Status".into()),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(target.clone()),
+            permission_mode: None,
+            execution_surface: AgentExecutionSurface::BoundTerminal,
+            success_criteria: Vec::new(),
+            capability_scope: None,
+            subagent: None,
+            created_at_unix_ms: 100,
+        };
+        let events = vec![
+            AgentSessionEvent {
+                version: AGENT_SESSION_EVENT_VERSION,
+                session_id: "sess-skill".into(),
+                seq: 1,
+                time_unix_ms: 101,
+                turn_id: Some("turn-1".into()),
+                step_id: None,
+                payload: AgentSessionEventPayload::UserMessage {
+                    message: AgentInboxMessage {
+                        images: Vec::new(),
+                        message_id: "msg-u1".into(),
+                        client_submission_id: None,
+                        content: r#"{"shellspanDocumentMessage":1,"text":"/system-status ","documents":[],"skills":["system-status"]}"#.into(),
+                        source: AgentMessageSource {
+                            kind: AgentMessageSourceKind::User,
+                            label: "User".into(),
+                            producer_id: "user".into(),
+                            metadata: std::collections::BTreeMap::new(),
+                        },
+                        terminal_context: None,
+                    },
+                },
+            },
+            AgentSessionEvent {
+                version: AGENT_SESSION_EVENT_VERSION,
+                session_id: "sess-skill".into(),
+                seq: 2,
+                time_unix_ms: 102,
+                turn_id: Some("turn-1".into()),
+                step_id: None,
+                payload: AgentSessionEventPayload::AssistantMessage {
+                    message_id: "msg-a1".into(),
+                    content: vec![AgentAssistantContentBlock::Text {
+                        text: "Root disk usage is 56% and load average is 0.08.".into(),
+                    }],
+                    usage: AgentTokenUsage::default(),
+                    stop_reason: AgentStopReason::Stop,
+                    interrupted: false,
+                    replay: None,
+                },
+            },
+        ];
+
+        assert!(index_completed_turn_digest(&db, &header, "turn-1", &events).unwrap());
+
+        let indexed = db
+            .list_profile_session_digests("prof-prod", None, 10)
+            .unwrap();
+        assert_eq!(indexed.len(), 1);
+        assert_eq!(indexed[0].user_request, "/system-status");
+        assert!(!indexed[0].user_request.contains("shellspanDocumentMessage"));
+
+        // Legacy stored rows (both complete and truncated mid-documents) are cleaned on read/recall.
+        db.upsert_agent_session_digest(&AgentSessionDigestRow {
+            id: "sess-legacy:turn-1".into(),
+            session_id: "sess-legacy".into(),
+            turn_id: "turn-1".into(),
+            profile_id: Some("prof-prod".into()),
+            target_kind: "remote".into(),
+            host_label: Some("Prod API".into()),
+            session_title: Some("Legacy Disk Check".into()),
+            user_request: r#"{"shellspanDocumentMessage":1,"text":"分析磁盘告警","documents":[{"id":"d1","name":"df.txt","size":500,"text":"truncated..."#
+                .into(),
+            outcome_summary: "Found large /var/log/syslog archive taking 12G.".into(),
+            commands_summary: "du -sh /var/log/*".into(),
+            created_at: 200,
+            updated_at: 200,
+        })
+        .unwrap();
+
+        let recalled = execute_memory_tool(
+            &db,
+            "sess-current",
+            &target,
+            RECALL_HOST_HISTORY_TOOL,
+            json!({ "query": "syslog" }),
+        )
+        .unwrap();
+        let matches = recalled.data["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["userRequest"], "分析磁盘告警");
+        assert!(!recalled.content.contains("shellspanDocumentMessage"));
     }
 }

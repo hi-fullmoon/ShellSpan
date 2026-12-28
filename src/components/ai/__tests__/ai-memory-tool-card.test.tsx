@@ -162,7 +162,7 @@ describe('AI memory tool cards', () => {
           sessionId: 'sess-old',
           hostLabel: 'Prod API',
           sessionTitle: 'Nginx 502 Incident',
-          userRequest: 'Fix nginx 502 errors',
+          userRequest: '{"shellspanDocumentMessage":1,"text":"/system-status ","documents":[],"skills":["system-status"]}',
           outcomeSummary: 'Cleared full /var/log disk and reloaded nginx.',
           commandsSummary: 'df -h ; nginx -t ; systemctl reload nginx',
           updatedAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
@@ -174,6 +174,8 @@ describe('AI memory tool cards', () => {
 
     render(<RecallHostHistorySurface payload={payload!} />);
     expect(screen.getByText('Nginx 502 Incident')).toBeInTheDocument();
+    expect(screen.getByText('/system-status')).toBeInTheDocument();
+    expect(screen.queryByText(/shellspanDocumentMessage/)).toBeNull();
     expect(screen.getByText('Cleared full /var/log disk and reloaded nginx.')).toBeInTheDocument();
 
     const user = userEvent.setup();

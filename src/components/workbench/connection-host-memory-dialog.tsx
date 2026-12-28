@@ -32,6 +32,7 @@ import {
   formatLocalizedRelativeTime,
   notifyAgentMemoryUpdated,
 } from '@/components/ai/workspace/ai-memory-tool-card';
+import { documentMessageSummary } from '@/lib/ai/document-message';
 import type {
   AgentMemoryEntry,
   AgentSessionDigest,
@@ -273,14 +274,14 @@ export function ConnectionHostMemoryDialog({
           )}
         />
 
-        <CompactDialogContent className="flex max-h-[82vh] flex-col sm:max-w-xl">
+        <CompactDialogContent className="flex h-[min(560px,calc(100vh-5rem))] max-h-[min(560px,calc(100vh-5rem))] flex-col sm:max-w-xl">
           <CompactDialogHeader
             title={t('connection.memory.dialogTitle')}
             description={t('connection.memory.dialogDescription')}
           />
 
-          <CompactDialogBody className="flex min-h-0 flex-1 flex-col gap-2.5">
-            <div className="flex shrink-0 items-center justify-between gap-2 px-1">
+          <CompactDialogBody className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden px-0">
+            <div className="flex shrink-0 items-center justify-between gap-2 px-4">
               <ToggleGroup
                 variant="surface"
                 spacing={0.5}
@@ -302,7 +303,7 @@ export function ConnectionHostMemoryDialog({
             </div>
 
             {activeTab === 'entries' ? (
-              <form onSubmit={(event) => { void handleAddRule(event); }} className="-my-1 flex shrink-0 items-center gap-2 px-1 py-1">
+              <form onSubmit={(event) => { void handleAddRule(event); }} className="-my-1 flex shrink-0 items-center gap-2 px-4 py-1">
                 <Input
                   value={draftRule}
                   onChange={(event) => setDraftRule(event.target.value)}
@@ -320,7 +321,7 @@ export function ConnectionHostMemoryDialog({
                 </Button>
               </form>
             ) : (
-              <div className="-my-1 flex shrink-0 items-center gap-2 px-1 py-1">
+              <div className="-my-1 flex shrink-0 items-center gap-2 px-4 py-1">
                 <Input
                   value={digestQuery}
                   onChange={(event) => setDigestQuery(event.target.value)}
@@ -331,8 +332,11 @@ export function ConnectionHostMemoryDialog({
               </div>
             )}
 
-            <ScrollArea size="default" className="min-h-0 flex-1">
-              <ScrollAreaContent className="flex flex-col gap-3 px-1 pb-1 group-data-[has-overflow-y]/scroll-area:pr-4">
+            <ScrollArea size="default" className="min-h-0 min-w-0 flex-1">
+              <ScrollAreaContent
+                className="flex min-h-full w-full min-w-0 select-text flex-col gap-3 px-4 pb-1"
+                style={{ minWidth: 0 }}
+              >
                 {activeTab === 'digests' ? (
                   <>
                     {digests.map((digest) => {
@@ -340,51 +344,55 @@ export function ConnectionHostMemoryDialog({
                       return (
                         <div
                           key={digest.id}
-                          className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border bg-card px-3 py-2 text-xs"
+                          data-slot="host-memory-digest-card"
+                          className="flex min-w-0 flex-col gap-1.5 rounded-md border border-app-border bg-card px-3 py-2.5 text-xs"
                         >
-                          <div className="flex min-w-0 flex-1 flex-col gap-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium text-foreground">
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                              <span className="min-w-0 truncate font-medium text-foreground">
                                 {digest.sessionTitle ?? t('ai.workspace.tool.memory.recallUntitled')}
                               </span>
                               {timeLabel && (
-                                <span className="text-[11px] text-muted-foreground">{timeLabel}</span>
+                                <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                                  {timeLabel}
+                                </span>
                               )}
                             </div>
-                            <p className="min-w-0 [overflow-wrap:anywhere] text-muted-foreground">
-                              {digest.userRequest}
-                            </p>
-                            <p className="min-w-0 [overflow-wrap:anywhere] text-foreground">
-                              {digest.outcomeSummary}
-                            </p>
-                            {digest.commandsSummary && (
-                              <code className="block min-w-0 truncate rounded bg-muted/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">
-                                {digest.commandsSummary}
-                              </code>
-                            )}
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={(
+                                  <Button
+                                    type="button"
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground"
+                                    aria-label={t('common.delete')}
+                                    disabled={busyId === digest.id}
+                                    onClick={() => { void handleDeleteDigest(digest); }}
+                                  >
+                                    <Trash2Icon className="size-3.5" aria-hidden="true" />
+                                  </Button>
+                                )}
+                              />
+                              <TooltipContent>{t('common.delete')}</TooltipContent>
+                            </Tooltip>
                           </div>
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={(
-                                <Button
-                                  type="button"
-                                  size="icon-xs"
-                                  variant="ghost"
-                                  aria-label={t('common.delete')}
-                                  disabled={busyId === digest.id}
-                                  onClick={() => { void handleDeleteDigest(digest); }}
-                                >
-                                  <Trash2Icon className="size-3.5" aria-hidden="true" />
-                                </Button>
-                              )}
-                            />
-                            <TooltipContent>{t('common.delete')}</TooltipContent>
-                          </Tooltip>
+                          <p className="min-w-0 line-clamp-2 wrap-anywhere text-[11px] leading-4 text-muted-foreground">
+                            {documentMessageSummary(digest.userRequest)}
+                          </p>
+                          <p className="min-w-0 wrap-anywhere leading-relaxed text-foreground">
+                            {digest.outcomeSummary}
+                          </p>
+                          {digest.commandsSummary && (
+                            <code className="block min-w-0 max-w-full truncate rounded bg-muted/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+                              {digest.commandsSummary}
+                            </code>
+                          )}
                         </div>
                       );
                     })}
                     {!digestsLoading && digests.length === 0 && (
-                      <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
+                      <div className="my-auto flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
                         <p className="font-medium text-foreground">{t('connection.memory.digestsEmptyTitle')}</p>
                         <p>{t('connection.memory.digestsEmptyDescription')}</p>
                       </div>
@@ -500,23 +508,39 @@ export function ConnectionHostMemoryDialog({
                     {pinnedRules.map((entry) => (
                       <div
                         key={entry.id}
-                        className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border bg-card px-3 py-2 text-xs"
+                        className="flex min-w-0 flex-col gap-1 rounded-md border border-app-border bg-card px-3 py-2 text-xs"
                       >
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             {entry.factKey && (
-                              <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                              <span className="font-mono text-[11px] leading-4 font-medium text-foreground/75">
                                 {entry.factKey}
-                              </Badge>
+                              </span>
                             )}
                             <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
                               {t('ai.memory.badge.pinned')}
                             </Badge>
                           </div>
-                          <p className="min-w-0 [overflow-wrap:anywhere] text-foreground">{entry.content}</p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {entry.kind === 'fact' && (
+                          <div className="-mr-1 flex shrink-0 items-center gap-1">
+                            {entry.kind === 'fact' && (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={(
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      aria-label={t('ai.memory.action.unpin')}
+                                      disabled={busyId === entry.id}
+                                      onClick={() => { void handleTogglePin(entry); }}
+                                    >
+                                      <PinOffIcon className="size-3.5" aria-hidden="true" />
+                                    </Button>
+                                  )}
+                                />
+                                <TooltipContent>{t('ai.memory.action.unpin')}</TooltipContent>
+                              </Tooltip>
+                            )}
                             <Tooltip>
                               <TooltipTrigger
                                 render={(
@@ -524,35 +548,19 @@ export function ConnectionHostMemoryDialog({
                                     type="button"
                                     size="icon-xs"
                                     variant="ghost"
-                                    aria-label={t('ai.memory.action.unpin')}
+                                    aria-label={t('common.delete')}
                                     disabled={busyId === entry.id}
-                                    onClick={() => { void handleTogglePin(entry); }}
+                                    onClick={() => { void handleDelete(entry); }}
                                   >
-                                    <PinOffIcon className="size-3.5" aria-hidden="true" />
+                                    <Trash2Icon className="size-3.5" aria-hidden="true" />
                                   </Button>
                                 )}
                               />
-                              <TooltipContent>{t('ai.memory.action.unpin')}</TooltipContent>
+                              <TooltipContent>{t('common.delete')}</TooltipContent>
                             </Tooltip>
-                          )}
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={(
-                                <Button
-                                  type="button"
-                                  size="icon-xs"
-                                  variant="ghost"
-                                  aria-label={t('common.delete')}
-                                  disabled={busyId === entry.id}
-                                  onClick={() => { void handleDelete(entry); }}
-                                >
-                                  <Trash2Icon className="size-3.5" aria-hidden="true" />
-                                </Button>
-                              )}
-                            />
-                            <TooltipContent>{t('common.delete')}</TooltipContent>
-                          </Tooltip>
+                          </div>
                         </div>
+                        <p className="min-w-0 wrap-anywhere leading-relaxed text-foreground">{entry.content}</p>
                       </div>
                     ))}
                   </section>
@@ -563,22 +571,11 @@ export function ConnectionHostMemoryDialog({
                     <h4 className="text-xs font-medium text-foreground">
                       {t('connection.memory.section.facts', { count: observedFacts.length })}
                     </h4>
-                    {observedFacts.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border/80 bg-muted/30 px-3 py-2 text-xs"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                          {entry.factKey && (
-                            <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
-                              {entry.factKey}
-                            </Badge>
-                          )}
-                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-foreground">
-                            {entry.content}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
+                    {observedFacts.map((entry) => {
+                      const ageLabel = formatLocalizedRelativeTime(entry.verifiedAt, t);
+                      const hasMetaHeader = Boolean(entry.factKey || ageLabel);
+                      const actions = (
+                        <div className="-mr-1 flex shrink-0 items-center gap-1">
                           <Tooltip>
                             <TooltipTrigger
                               render={(
@@ -586,6 +583,7 @@ export function ConnectionHostMemoryDialog({
                                   type="button"
                                   size="icon-xs"
                                   variant="ghost"
+                                  className="text-muted-foreground hover:text-foreground"
                                   aria-label={t('ai.memory.action.pin')}
                                   disabled={busyId === entry.id}
                                   onClick={() => { void handleTogglePin(entry); }}
@@ -603,6 +601,7 @@ export function ConnectionHostMemoryDialog({
                                   type="button"
                                   size="icon-xs"
                                   variant="ghost"
+                                  className="text-muted-foreground hover:text-foreground"
                                   aria-label={t('common.delete')}
                                   disabled={busyId === entry.id}
                                   onClick={() => { void handleDelete(entry); }}
@@ -614,13 +613,50 @@ export function ConnectionHostMemoryDialog({
                             <TooltipContent>{t('common.delete')}</TooltipContent>
                           </Tooltip>
                         </div>
-                      </div>
-                    ))}
+                      );
+                      return hasMetaHeader ? (
+                        <div
+                          key={entry.id}
+                          data-slot="host-memory-fact-card"
+                          className="flex min-w-0 flex-col gap-1 rounded-md border border-app-border/80 bg-muted/30 px-3 py-2 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              {entry.factKey && (
+                                <span className="font-mono text-[11px] leading-4 font-medium text-foreground/75">
+                                  {entry.factKey}
+                                </span>
+                              )}
+                              {ageLabel && (
+                                <span className="text-[11px] leading-4 text-muted-foreground tabular-nums">
+                                  {ageLabel}
+                                </span>
+                              )}
+                            </div>
+                            {actions}
+                          </div>
+                          <p className="min-w-0 wrap-anywhere leading-relaxed text-foreground">
+                            {entry.content}
+                          </p>
+                        </div>
+                      ) : (
+                        <div
+                          key={entry.id}
+                          data-slot="host-memory-fact-card"
+                          className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border/80 bg-muted/30 px-3 py-2 text-xs"
+                        >
+                          <p className="min-w-0 flex-1 wrap-anywhere leading-relaxed text-foreground">
+                            {entry.content}
+                          </p>
+                          {actions}
+                        </div>
+                      );
+                    })}
                   </section>
                 )}
 
                 {!loading && entries.length === 0 && (
-                  <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
+                  <div className="my-auto flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
                     <p className="font-medium text-foreground">{t('connection.memory.emptyTitle')}</p>
                     <p>{t('connection.memory.emptyDescription')}</p>
                   </div>

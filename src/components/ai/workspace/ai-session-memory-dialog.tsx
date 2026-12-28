@@ -405,8 +405,8 @@ export function AiSessionMemoryDialog({
               </Button>
             </form>
 
-            <ScrollArea size="default" className="min-h-0 flex-1">
-              <ScrollAreaContent className="flex select-text flex-col gap-3 px-4 pb-1">
+            <ScrollArea size="default" className="min-h-0 min-w-0 flex-1">
+              <ScrollAreaContent className="flex min-h-full w-full min-w-0 select-text flex-col gap-3 px-4 pb-1">
                 {effectiveTab === 'host' ? (
                   <>
                     {hostSections.stale.length > 0 && (
@@ -517,92 +517,40 @@ export function AiSessionMemoryDialog({
                         {hostSections.rules.map((entry) => (
                           <div
                             key={entry.id}
-                            className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border bg-card px-3 py-2 text-xs"
+                            className="flex min-w-0 flex-col gap-1 rounded-md border border-app-border bg-card px-3 py-2 text-xs"
                           >
-                            <div className="flex min-w-0 flex-1 flex-col gap-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex min-w-0 items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                 {entry.factKey && (
-                                  <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                                  <span className="font-mono text-[11px] leading-4 font-medium text-foreground/75">
                                     {entry.factKey}
-                                  </Badge>
+                                  </span>
                                 )}
                                 <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
                                   {t('ai.memory.badge.pinned')}
                                 </Badge>
                               </div>
-                              <p className="min-w-0 wrap-anywhere text-foreground">{entry.content}</p>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {entry.kind === 'fact' && (
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={(
-                                      <Button
-                                        type="button"
-                                        size="icon-xs"
-                                        variant="ghost"
-                                        aria-label={t('ai.memory.action.unpin')}
-                                        disabled={busyId === entry.id}
-                                        onClick={() => { void handleTogglePin(entry); }}
-                                      >
-                                        <PinOffIcon className="size-3.5" aria-hidden="true" />
-                                      </Button>
-                                    )}
-                                  />
-                                  <TooltipContent>{t('ai.memory.action.unpin')}</TooltipContent>
-                                </Tooltip>
-                              )}
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={(
-                                    <Button
-                                      type="button"
-                                      size="icon-xs"
-                                      variant="ghost"
-                                      aria-label={t('common.delete')}
-                                      disabled={busyId === entry.id}
-                                      onClick={() => { void handleDelete(entry); }}
-                                    >
-                                      <Trash2Icon className="size-3.5" aria-hidden="true" />
-                                    </Button>
-                                  )}
-                                />
-                                <TooltipContent>{t('common.delete')}</TooltipContent>
-                              </Tooltip>
-                            </div>
-                          </div>
-                        ))}
-                      </section>
-                    )}
-
-                    {hostSections.facts.length > 0 && (
-                      <section className="flex flex-col gap-1.5">
-                        <h4 className="text-xs font-medium text-foreground">
-                          {t('connection.memory.section.facts', { count: hostSections.facts.length })}
-                        </h4>
-                        {hostSections.facts.map((entry) => {
-                          const ageLabel = formatLocalizedRelativeTime(entry.verifiedAt, t);
-                          return (
-                            <div
-                              key={entry.id}
-                              className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border/80 bg-muted/30 px-3 py-2 text-xs"
-                            >
-                              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                                {(entry.factKey || ageLabel) && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {entry.factKey && (
-                                      <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
-                                        {entry.factKey}
-                                      </Badge>
-                                    )}
-                                    {ageLabel && (
-                                      <span className="text-[11px] text-muted-foreground">{ageLabel}</span>
-                                    )}
-                                  </div>
+                              <div className="-mr-1 flex shrink-0 items-center gap-1">
+                                {entry.kind === 'fact' && (
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={(
+                                        <Button
+                                          type="button"
+                                          size="icon-xs"
+                                          variant="ghost"
+                                          className="text-muted-foreground hover:text-foreground"
+                                          aria-label={t('ai.memory.action.unpin')}
+                                          disabled={busyId === entry.id}
+                                          onClick={() => { void handleTogglePin(entry); }}
+                                        >
+                                          <PinOffIcon className="size-3.5" aria-hidden="true" />
+                                        </Button>
+                                      )}
+                                    />
+                                    <TooltipContent>{t('ai.memory.action.unpin')}</TooltipContent>
+                                  </Tooltip>
                                 )}
-                                <p className="min-w-0 wrap-anywhere text-foreground">{entry.content}</p>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1">
                                 <Tooltip>
                                   <TooltipTrigger
                                     render={(
@@ -610,23 +558,7 @@ export function AiSessionMemoryDialog({
                                         type="button"
                                         size="icon-xs"
                                         variant="ghost"
-                                        aria-label={t('ai.memory.action.pin')}
-                                        disabled={busyId === entry.id}
-                                        onClick={() => { void handleTogglePin(entry); }}
-                                      >
-                                        <PinIcon className="size-3.5" aria-hidden="true" />
-                                      </Button>
-                                    )}
-                                  />
-                                  <TooltipContent>{t('ai.memory.action.pin')}</TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={(
-                                      <Button
-                                        type="button"
-                                        size="icon-xs"
-                                        variant="ghost"
+                                        className="text-muted-foreground hover:text-foreground"
                                         aria-label={t('common.delete')}
                                         disabled={busyId === entry.id}
                                         onClick={() => { void handleDelete(entry); }}
@@ -639,13 +571,97 @@ export function AiSessionMemoryDialog({
                                 </Tooltip>
                               </div>
                             </div>
+                            <p className="min-w-0 wrap-anywhere leading-relaxed text-foreground">{entry.content}</p>
+                          </div>
+                        ))}
+                      </section>
+                    )}
+
+                    {hostSections.facts.length > 0 && (
+                      <section className="flex flex-col gap-1.5">
+                        <h4 className="text-xs font-medium text-foreground">
+                          {t('connection.memory.section.facts', { count: hostSections.facts.length })}
+                        </h4>
+                        {hostSections.facts.map((entry) => {
+                          const ageLabel = formatLocalizedRelativeTime(entry.verifiedAt, t);
+                          const hasMetaHeader = Boolean(entry.factKey || ageLabel);
+                          const actions = (
+                            <div className="-mr-1 flex shrink-0 items-center gap-1">
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={(
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      className="text-muted-foreground hover:text-foreground"
+                                      aria-label={t('ai.memory.action.pin')}
+                                      disabled={busyId === entry.id}
+                                      onClick={() => { void handleTogglePin(entry); }}
+                                    >
+                                      <PinIcon className="size-3.5" aria-hidden="true" />
+                                    </Button>
+                                  )}
+                                />
+                                <TooltipContent>{t('ai.memory.action.pin')}</TooltipContent>
+                              </Tooltip>
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={(
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      className="text-muted-foreground hover:text-foreground"
+                                      aria-label={t('common.delete')}
+                                      disabled={busyId === entry.id}
+                                      onClick={() => { void handleDelete(entry); }}
+                                    >
+                                      <Trash2Icon className="size-3.5" aria-hidden="true" />
+                                    </Button>
+                                  )}
+                                />
+                                <TooltipContent>{t('common.delete')}</TooltipContent>
+                              </Tooltip>
+                            </div>
+                          );
+                          return hasMetaHeader ? (
+                            <div
+                              key={entry.id}
+                              className="flex min-w-0 flex-col gap-1 rounded-md border border-app-border/80 bg-muted/30 px-3 py-2 text-xs"
+                            >
+                              <div className="flex min-w-0 items-center justify-between gap-2">
+                                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                  {entry.factKey && (
+                                    <span className="font-mono text-[11px] leading-4 font-medium text-foreground/75">
+                                      {entry.factKey}
+                                    </span>
+                                  )}
+                                  {ageLabel && (
+                                    <span className="text-[11px] leading-4 text-muted-foreground tabular-nums">
+                                      {ageLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                {actions}
+                              </div>
+                              <p className="min-w-0 wrap-anywhere leading-relaxed text-foreground">{entry.content}</p>
+                            </div>
+                          ) : (
+                            <div
+                              key={entry.id}
+                              className="flex min-w-0 items-start justify-between gap-2 rounded-md border border-app-border/80 bg-muted/30 px-3 py-2 text-xs"
+                            >
+                              <p className="min-w-0 flex-1 wrap-anywhere leading-relaxed text-foreground">{entry.content}</p>
+                              {actions}
+                            </div>
                           );
                         })}
                       </section>
                     )}
 
                     {!loading && hostEntries.length === 0 && (
-                      <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
+                      <div className="my-auto flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
                         <p className="font-medium text-foreground">{t('connection.memory.emptyTitle')}</p>
                         <p>{t('connection.memory.emptyDescription')}</p>
                       </div>
@@ -733,7 +749,7 @@ export function AiSessionMemoryDialog({
                     )}
 
                     {!loading && userEntries.length === 0 && (
-                      <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
+                      <div className="my-auto flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
                         <p className="font-medium text-foreground">{t('settings.ai.memory.emptyTitle')}</p>
                         <p>{t('settings.ai.memory.emptyDescription')}</p>
                       </div>

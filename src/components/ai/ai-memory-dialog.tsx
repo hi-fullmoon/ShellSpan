@@ -139,14 +139,14 @@ export function AiMemoryDialog({
   return (
     <>
       <Dialog open onOpenChange={onOpenChange} disablePointerDismissal>
-        <CompactDialogContent className="flex max-h-[82vh] flex-col sm:max-w-xl">
+        <CompactDialogContent className="flex h-[min(560px,calc(100vh-5rem))] max-h-[min(560px,calc(100vh-5rem))] flex-col sm:max-w-xl">
           <CompactDialogHeader
             title={t('settings.ai.memory.dialogTitle')}
             description={t('settings.ai.memory.dialogDescription')}
           />
 
-          <CompactDialogBody className="flex min-h-0 flex-1 flex-col gap-2.5">
-            <form onSubmit={(event) => { void handleAdd(event); }} className="-my-1 flex shrink-0 items-center gap-2 px-1 py-1">
+          <CompactDialogBody className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden px-0">
+            <form onSubmit={(event) => { void handleAdd(event); }} className="-my-1 flex shrink-0 items-center gap-2 px-4 py-1">
               <Input
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
@@ -160,8 +160,8 @@ export function AiMemoryDialog({
               </Button>
             </form>
 
-            <ScrollArea size="default" className="min-h-0 flex-1">
-              <ScrollAreaContent className="flex flex-col gap-3 px-1 pb-1 group-data-[has-overflow-y]/scroll-area:pr-4">
+            <ScrollArea size="default" className="min-h-0 min-w-0 flex-1">
+              <ScrollAreaContent className="flex min-h-full w-full min-w-0 select-text flex-col gap-3 px-4 pb-1">
                 {pending.length > 0 && (
                   <section className="flex flex-col gap-1.5">
                     <h4 className="text-xs font-medium text-foreground">
@@ -242,7 +242,7 @@ export function AiMemoryDialog({
                 )}
 
                 {!loading && entries.length === 0 && (
-                  <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
+                  <div className="my-auto flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-app-border bg-muted/30 px-4 py-8 text-center text-xs text-muted-foreground">
                     <p className="font-medium text-foreground">{t('settings.ai.memory.emptyTitle')}</p>
                     <p>{t('settings.ai.memory.emptyDescription')}</p>
                   </div>

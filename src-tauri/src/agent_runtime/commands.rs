@@ -2297,11 +2297,19 @@ pub(crate) fn agent_runtime_list_profile_session_digests(
     db: State<'_, crate::db::Database>,
     input: ListProfileSessionDigestsInput,
 ) -> Result<Vec<crate::db::AgentSessionDigestRow>, String> {
-    db.list_profile_session_digests(
+    let mut rows = db.list_profile_session_digests(
         &input.profile_id,
         input.query.as_deref(),
         input.limit.unwrap_or(25),
-    )
+    )?;
+    for row in &mut rows {
+        if let std::borrow::Cow::Owned(cleaned) =
+            super::memory::readable_digest_user_request(&row.user_request)
+        {
+            row.user_request = cleaned;
+        }
+    }
+    Ok(rows)
 }
 
 #[tauri::command]

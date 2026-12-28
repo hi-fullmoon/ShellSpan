@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils';
 
 type ScrollbarSize = 'default' | 'thin';
 
+const ScrollAreaHorizontalContext = React.createContext(false);
+
 interface ScrollAreaProps extends ScrollAreaPrimitive.Root.Props {
   viewportRef?: React.Ref<HTMLDivElement>;
   viewportRender?: ScrollAreaPrimitive.Viewport.Props['render'];
@@ -36,15 +38,17 @@ function ScrollArea({
       )}
       {...props}
     >
-      <ScrollAreaPrimitive.Viewport
-        ref={viewportRef}
-        render={viewportRender}
-        data-slot="scroll-area-viewport"
-        onWheel={onWheel}
-        className={cn('size-full rounded-[inherit] transition-[color,box-shadow] outline-none', viewportClassName)}
-      >
-        {children}
-      </ScrollAreaPrimitive.Viewport>
+      <ScrollAreaHorizontalContext.Provider value={horizontal}>
+        <ScrollAreaPrimitive.Viewport
+          ref={viewportRef}
+          render={viewportRender}
+          data-slot="scroll-area-viewport"
+          onWheel={onWheel}
+          className={cn('size-full rounded-[inherit] transition-[color,box-shadow] outline-none', viewportClassName)}
+        >
+          {children}
+        </ScrollAreaPrimitive.Viewport>
+      </ScrollAreaHorizontalContext.Provider>
       {vertical && <ScrollBar size={size} />}
       {horizontal && <ScrollBar orientation="horizontal" size={size} />}
       <ScrollAreaPrimitive.Corner className="bg-transparent" />
@@ -52,8 +56,10 @@ function ScrollArea({
   );
 }
 
-function ScrollAreaContent(props: ScrollAreaPrimitive.Content.Props) {
-  return <ScrollAreaPrimitive.Content {...props} data-slot="scroll-area-content" />;
+function ScrollAreaContent({ style, ...props }: ScrollAreaPrimitive.Content.Props) {
+  const horizontal = React.useContext(ScrollAreaHorizontalContext);
+  const resolvedStyle = horizontal ? style : { minWidth: 0, ...style };
+  return <ScrollAreaPrimitive.Content {...props} style={resolvedStyle} data-slot="scroll-area-content" />;
 }
 
 interface ScrollBarProps extends ScrollAreaPrimitive.Scrollbar.Props {

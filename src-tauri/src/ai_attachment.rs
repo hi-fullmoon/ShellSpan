@@ -94,6 +94,28 @@ pub(crate) fn user_prompt(content: &str) -> Cow<'_, str> {
     Cow::Owned(message.text)
 }
 
+/// Extracts the human-readable user prompt or attachment names from a document/skill envelope.
+pub(crate) fn user_prompt_summary(content: &str) -> Cow<'_, str> {
+    let Cow::Owned(prompt) = user_prompt(content) else {
+        return Cow::Borrowed(content);
+    };
+    let trimmed = prompt.trim();
+    if !trimmed.is_empty() {
+        return Cow::Owned(trimmed.to_string());
+    }
+    let names = serde_json::from_str::<DocumentMessage>(content)
+        .map(|message| {
+            message
+                .documents
+                .into_iter()
+                .map(|document| document.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    Cow::Owned(names)
+}
+
 /// Keep the durable envelope intact, but explain its reference semantics to the model.
 pub(crate) fn model_content(content: &str) -> String {
     let Cow::Owned(prompt) = user_prompt(content) else {
@@ -240,6 +262,10 @@ mod tests {
             r#"{"shellspanDocumentMessage":1,"text":"/review","documents":[],"skills":["review"]}"#;
         assert_eq!(model_content(skill), "/review");
         assert_eq!(selected_skills(skill), vec!["review"]);
+        assert_eq!(user_prompt_summary(skill), "/review");
+        assert_eq!(user_prompt_summary(file), "Summarize");
+        let file_only = r#"{"shellspanDocumentMessage":1,"text":"  ","documents":[{"id":"file","name":"notes.txt","size":5,"text":"Notes"}]}"#;
+        assert_eq!(user_prompt_summary(file_only), "notes.txt");
     }
 
     #[test]
