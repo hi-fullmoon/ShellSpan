@@ -349,7 +349,7 @@ const MemoryDetailDialog: React.FC<{
         bundle,
       );
       if (savedPath) {
-        addToast(t('workbench.monitor.memoryDetailsExported', { path: savedPath }), 'success');
+        addToast(t('workbench.monitor.memoryDetailsExported'), 'success', undefined, undefined, savedPath);
       }
     } catch {
       addToast(t('workbench.monitor.memoryDetailsExportFailed'), 'error');
@@ -440,32 +440,41 @@ const MemoryDetailDialog: React.FC<{
                     {t('workbench.monitor.memoryDetailsEmpty')}
                   </div>
                 ) : (
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full table-fixed border-collapse text-left text-xs">
+                    <colgroup>
+                      <col />
+                      <col className="w-[4.25rem]" />
+                      <col className="w-[5.5rem]" />
+                      {useFootprint && <col className="w-[5.25rem]" />}
+                      <col className="w-16" />
+                      <col className="w-[4.25rem]" />
+                      <col className="w-[4.25rem]" />
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-border/60 text-[11px] text-muted-foreground">
-                        <th className="px-3 py-2 font-medium">
+                        <th className="px-3 py-2 font-medium whitespace-nowrap">
                           {t('workbench.monitor.processColumn.role')}
                         </th>
-                        <th className="px-2 py-2 text-right font-medium">
+                        <th className="px-2 py-2 text-right font-medium whitespace-nowrap">
                           {t('workbench.monitor.processColumn.pid')}
                         </th>
-                        <th className="px-2 py-2 text-right font-medium">
+                        <th className="px-2 py-2 text-right font-medium whitespace-nowrap">
                           {t(useFootprint
                             ? 'workbench.monitor.processColumn.footprint'
                             : 'workbench.monitor.processColumn.rss')}
                         </th>
                         {useFootprint && (
-                          <th className="px-2 py-2 text-right font-medium">
+                          <th className="px-2 py-2 text-right font-medium whitespace-nowrap">
                             {t('workbench.monitor.processColumn.rss')}
                           </th>
                         )}
-                        <th className="px-2 py-2 text-right font-medium">
+                        <th className="px-2 py-2 text-right font-medium whitespace-nowrap">
                           {t('workbench.monitor.processColumn.share')}
                         </th>
-                        <th className="px-2 py-2 text-right font-medium">
+                        <th className="px-2 py-2 text-right font-medium whitespace-nowrap">
                           {t('workbench.monitor.processColumn.cpu')}
                         </th>
-                        <th className="px-3 py-2 text-right font-medium">
+                        <th className="px-3 py-2 text-right font-medium whitespace-nowrap">
                           {t('workbench.monitor.processColumn.threads')}
                         </th>
                       </tr>
@@ -478,7 +487,7 @@ const MemoryDetailDialog: React.FC<{
                             key={`${proc.role}-${proc.pid}`}
                             className="border-b border-border/50 last:border-b-0"
                           >
-                            <td className="max-w-[16rem] px-3 py-2">
+                            <td className="px-3 py-2">
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   aria-hidden
@@ -497,24 +506,24 @@ const MemoryDetailDialog: React.FC<{
                                 </div>
                               )}
                             </td>
-                            <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                            <td className="px-2 py-2 text-right font-mono text-muted-foreground whitespace-nowrap tabular-nums">
                               {proc.pid}
                             </td>
-                            <td className="px-2 py-2 text-right font-mono font-medium text-foreground tabular-nums">
+                            <td className="px-2 py-2 text-right font-mono font-medium text-foreground whitespace-nowrap tabular-nums">
                               {formatBytes(primaryBytes)}
                             </td>
                             {useFootprint && (
-                              <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                              <td className="px-2 py-2 text-right font-mono text-muted-foreground whitespace-nowrap tabular-nums">
                                 {formatBytes(proc.rssBytes)}
                               </td>
                             )}
-                            <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                            <td className="px-2 py-2 text-right font-mono text-muted-foreground whitespace-nowrap tabular-nums">
                               {usageRatio(primaryBytes, totalPrimaryBytes).toFixed(1)}%
                             </td>
-                            <td className="px-2 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                            <td className="px-2 py-2 text-right font-mono text-muted-foreground whitespace-nowrap tabular-nums">
                               {proc.cpuPercent.toFixed(1)}%
                             </td>
-                            <td className="px-3 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                            <td className="px-3 py-2 text-right font-mono text-muted-foreground whitespace-nowrap tabular-nums">
                               {proc.threads != null ? proc.threads : '—'}
                             </td>
                           </tr>
@@ -530,7 +539,10 @@ const MemoryDetailDialog: React.FC<{
                   data-slot="memory-module-inventory"
                   className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/25 p-3"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div
+                    data-slot="memory-module-inventory-header"
+                    className="flex min-h-5 items-center justify-between gap-2"
+                  >
                     <span className="text-xs font-medium text-foreground">
                       {t('workbench.monitor.memoryInventoryTitle')}
                     </span>
@@ -1009,6 +1021,7 @@ export const MonitorPanel: React.FC = () => {
     lastUpdatedAt,
     paused,
     setPaused,
+    setForegroundPolling,
     refresh,
     disconnectEvents,
   } = useMonitorStore();
@@ -1018,11 +1031,18 @@ export const MonitorPanel: React.FC = () => {
   const [memoryDetailOpen, setMemoryDetailOpen] = useState(false);
 
   useEffect(() => {
-    if (activeSection !== 'workbench' || paused) return;
+    if (activeSection !== 'workbench' || paused) {
+      setForegroundPolling(false);
+      return;
+    }
+    setForegroundPolling(true);
     void refresh();
     const timer = setInterval(() => void refresh(), MONITOR_POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [activeSection, paused, refresh]);
+    return () => {
+      clearInterval(timer);
+      setForegroundPolling(false);
+    };
+  }, [activeSection, paused, refresh, setForegroundPolling]);
 
   useEffect(() => {
     if (!snapshot && memoryDetailOpen) {
@@ -1128,7 +1148,7 @@ export const MonitorPanel: React.FC = () => {
           actions={(
             <>
               <Button
-                variant="outline"
+                variant="soft"
                 size="sm"
                 onClick={() => setPaused(!paused)}
               >
@@ -1138,7 +1158,7 @@ export const MonitorPanel: React.FC = () => {
                 {t(paused ? 'workbench.monitor.resume' : 'workbench.monitor.pause')}
               </Button>
               <Button
-                variant="outline"
+                variant="soft"
                 size="sm"
                 onClick={() => void refresh()}
                 disabled={paused}

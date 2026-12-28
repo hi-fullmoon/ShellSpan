@@ -343,7 +343,7 @@ export function RemoteHealthSection(): React.JSX.Element {
                 >
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant="soft"
                     onClick={() => {
                       if (entry?.phase === 'collecting') {
                         void cancel(selectedProfile.id);

@@ -557,7 +557,7 @@ export const PortForwardPanel: React.FC = () => {
               />
               {hasFinishedHistory && (
                 <Button
-                  variant="outline"
+                  variant="soft"
                   size="sm"
                   onClick={() => usePortForwardStore.getState().clearFinished(
                     effectiveProfileFilter === 'all' ? undefined : effectiveProfileFilter,

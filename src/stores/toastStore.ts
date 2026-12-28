@@ -5,6 +5,7 @@ export type ToastVariant = 'info' | 'success' | 'error';
 export interface ToastItem {
   id: string;
   message: string;
+  description?: string;
   variant: ToastVariant;
   duration: number;
   action?: {
@@ -20,6 +21,7 @@ interface ToastState {
     variant: ToastVariant,
     duration?: number,
     action?: ToastItem['action'],
+    description?: string,
   ) => string;
   removeToast: (id: string) => void;
 }
@@ -28,10 +30,10 @@ const DEFAULT_DURATION = 3000;
 
 export const useToastStore = create<ToastState>((set) => ({
   toasts: [],
-  addToast: (message, variant, duration = DEFAULT_DURATION, action) => {
+  addToast: (message, variant, duration = DEFAULT_DURATION, action, description) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     set((state) => ({
-      toasts: [...state.toasts, { id, message, variant, duration, action }],
+      toasts: [...state.toasts, { id, message, description, variant, duration, action }],
     }));
     return id;
   },

@@ -32,6 +32,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       const options = {
         id: t.id,
         testId: t.id,
+        description: t.description,
         duration: t.duration,
         onDismiss: dismissToast,
         onAutoClose: dismissToast,
@@ -99,8 +100,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
           classNames: {
             toast:
               'w-fit! min-w-48! max-w-[var(--width)]! gap-1! px-4! py-1.5! text-sm! shadow-[var(--shadow-toast)]!',
+            content: 'min-w-0! flex-1!',
             icon: 'mx-0! mt-[3px]! self-start!',
-            title: 'font-normal!',
+            title: 'font-normal! wrap-anywhere!',
+            description: 'mt-0.5! text-xs! text-muted-foreground! wrap-anywhere!',
             actionButton:
               'ml-2! rounded-sm! bg-foreground/[0.06]! text-foreground! hover:bg-foreground/[0.11]! active:bg-foreground/[0.14]! transition-colors! focus-visible:shadow-none! focus-visible:ring-2! focus-visible:ring-ring/50!',
           },

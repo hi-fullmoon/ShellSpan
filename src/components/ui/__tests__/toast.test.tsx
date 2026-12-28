@@ -166,6 +166,23 @@ describe('Toaster', () => {
     );
   });
 
+  it('renders long path descriptions on a dedicated wrap-anywhere line', async () => {
+    const savedPath = '/Users/zhengbiwen/Downloads/shellspan-memory-diagnostic-2026-12-28T09-36-01-632Z.json';
+    const id = useToastStore
+      .getState()
+      .addToast('Memory diagnostics exported', 'success', 3000, undefined, savedPath);
+    render(<Toaster />);
+
+    const toastEl = await screen.findByTestId(id);
+    const title = toastEl.querySelector('[data-title]');
+    const description = toastEl.querySelector('[data-description]');
+    expect(title).toHaveTextContent('Memory diagnostics exported');
+    expect(title).toHaveClass('wrap-anywhere!');
+    expect(description).not.toBeNull();
+    expect(description).toHaveTextContent(savedPath);
+    expect(description).toHaveClass('wrap-anywhere!', 'text-xs!', 'text-muted-foreground!');
+  });
+
   it('generates unique ids for each toast', () => {
     const id1 = useToastStore.getState().addToast('One', 'info', 1000);
     const id2 = useToastStore.getState().addToast('Two', 'info', 1000);

@@ -539,7 +539,7 @@ export const LogPanel: React.FC = () => {
     const defaultName = activeFileName ?? 'shellspan-logs.txt';
     try {
       const savedPath = await invokeExportLogFile(defaultName, content);
-      if (savedPath) success(t('workbench.logs.exported', { path: savedPath }));
+      if (savedPath) success(t('workbench.logs.exported'), { description: savedPath });
     } catch {
       showError(t('workbench.logs.exportFailed'));
     }
@@ -586,7 +586,7 @@ export const LogPanel: React.FC = () => {
         `shellspan-diagnostic-${stamp}.json`,
         bundle,
       );
-      if (savedPath) success(t('workbench.logs.diagnosticExported', { path: savedPath }));
+      if (savedPath) success(t('workbench.logs.diagnosticExported'), { description: savedPath });
     } catch {
       showError(t('workbench.logs.diagnosticFailed'));
     }
@@ -647,7 +647,7 @@ export const LogPanel: React.FC = () => {
                 </ToggleGroupItem>
               </ToggleGroup>
               <div className="flex shrink-0 items-center gap-2">
-                <Button variant="outline" size="sm" onClick={handleRefresh}>
+                <Button variant="soft" size="sm" onClick={handleRefresh}>
                   <RefreshCwIcon data-icon="inline-start" />
                   {t('common.refresh')}
                 </Button>
