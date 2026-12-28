@@ -26,10 +26,12 @@ interface MonitorState {
   error?: string;
   lastUpdatedAt?: number;
   paused: boolean;
+  foregroundPolling: boolean;
   /** Bounded history of non-local terminal disconnects, newest last. */
   disconnectEvents: DisconnectEvent[];
   recordDisconnect: (event: DisconnectEvent) => void;
   setPaused: (paused: boolean) => void;
+  setForegroundPolling: (active: boolean) => void;
   refresh: (options?: { readonly background?: boolean }) => Promise<void>;
   clear: () => void;
 }
@@ -42,6 +44,7 @@ export const useMonitorStore = create<MonitorState>()((set, get) => ({
   error: undefined,
   lastUpdatedAt: undefined,
   paused: false,
+  foregroundPolling: false,
   disconnectEvents: [],
 
   recordDisconnect: (event) =>
@@ -55,6 +58,8 @@ export const useMonitorStore = create<MonitorState>()((set, get) => ({
     }),
 
   setPaused: (paused) => set({ paused }),
+
+  setForegroundPolling: (foregroundPolling) => set({ foregroundPolling }),
 
   refresh: async (options) => {
     if (get().paused) {

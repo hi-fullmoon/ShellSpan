@@ -52,9 +52,8 @@ export function useMonitorEvents(): void {
     if (isTauriRuntime()) {
       timer = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return;
-        if (useAppStore.getState().activeSection === 'workbench') return;
         const monitor = useMonitorStore.getState();
-        if (monitor.paused) return;
+        if (monitor.foregroundPolling || monitor.paused) return;
         void monitor.refresh({ background: true });
       }, MONITOR_BACKGROUND_POLL_INTERVAL_MS);
     }
