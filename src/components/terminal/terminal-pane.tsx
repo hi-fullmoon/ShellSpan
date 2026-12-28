@@ -669,7 +669,7 @@ const TerminalPromptIndicator: React.FC<{
 );
 
 export const TERMINAL_TOP_STATUS_BAR_CLASS =
-  'flex h-8 shrink-0 items-center justify-between gap-1 border-b-[0.5px] border-border/50 bg-app-surface px-2.5 text-xs text-app-text';
+  'flex h-8 shrink-0 items-center justify-between gap-1 border-b-[0.5px] border-border/50 bg-app-surface pl-3 pr-1 text-xs text-app-text';
 
 function TerminalStatusBarText({ text }: { readonly text: string }) {
   return (

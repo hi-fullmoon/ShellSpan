@@ -268,6 +268,7 @@ describe('TerminalPane', () => {
     const driftedSandboxSession = makeSession({
       host: 'local',
       port: 0,
+      profileId: 'p-1',
       readOnly: true,
       nativeRecoveryRequired: true,
       ptyInfo: {
@@ -281,15 +282,25 @@ describe('TerminalPane', () => {
         },
       },
     });
+    useTerminalStore.getState().addDetectedRemotePort(driftedSandboxSession.sessionId, {
+      port: 18080,
+      scheme: 'http',
+      processName: 'python3',
+      detectedAt: 1,
+    });
+    onTestFinished(() => {
+      useTerminalStore.setState({ detectedPortsBySession: {}, dismissedPortsBySession: {} });
+    });
     const view = render(<TerminalPane activeSession={driftedSandboxSession} />);
     const sandboxBar = view.container.querySelector<HTMLElement>('[data-terminal-sandbox-bar]');
     const readOnlyBar = view.container.querySelector<HTMLElement>('[data-terminal-readonly-bar]');
     const recoveryBar = view.container.querySelector<HTMLElement>('[data-terminal-recovery-bar]');
+    const detectedPortBar = view.container.querySelector<HTMLElement>('[data-terminal-detected-port-bar]');
 
-    for (const bar of [sandboxBar, readOnlyBar, recoveryBar]) {
+    for (const bar of [sandboxBar, readOnlyBar, recoveryBar, detectedPortBar]) {
       expect(bar).not.toBeNull();
-      expect(bar).toHaveClass('h-8', 'shrink-0', 'border-b-[0.5px]', 'border-border/50');
-      expect(bar).not.toHaveClass('py-1', 'flex-wrap');
+      expect(bar).toHaveClass('h-8', 'shrink-0', 'border-b-[0.5px]', 'border-border/50', 'pl-3', 'pr-1');
+      expect(bar).not.toHaveClass('py-1', 'flex-wrap', 'px-2.5');
       expect(bar?.querySelector('[title]')).toBeNull();
     }
 
