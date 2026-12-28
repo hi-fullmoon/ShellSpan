@@ -26,7 +26,7 @@ import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import type { AppSection, ShortcutAction, ShortcutBindings } from '@/types';
 
-export type ShortcutHintPlacement = 'bottom-end' | 'center' | 'center-end' | 'top-end';
+export type ShortcutHintPlacement = 'bottom' | 'bottom-end' | 'center' | 'center-end' | 'top-end';
 
 interface ParsedHoldKey {
   keys: string[];
@@ -130,6 +130,8 @@ const AGENT_WORKSPACE_VISIBLE_TERMINAL_ONLY_ACTIONS = new Set<ShortcutAction>([
 ]);
 
 const VIEWPORT_PADDING = 10;
+const EDGE_PADDING = 6;
+const BADGE_HALF_HEIGHT = 9;
 
 export function isActionAvailableInContext(
   action: ShortcutAction,
@@ -212,21 +214,52 @@ function isElementVisibleInViewport(el: HTMLElement): boolean {
 }
 
 function resolvePlacement(value: string | undefined): ShortcutHintPlacement {
-  if (value === 'center' || value === 'center-end' || value === 'top-end' || value === 'bottom-end') {
+  if (
+    value === 'bottom'
+    || value === 'bottom-end'
+    || value === 'center'
+    || value === 'center-end'
+    || value === 'top-end'
+  ) {
     return value;
   }
-  return 'bottom-end';
+  return 'bottom';
+}
+
+function estimateBadgeHalfWidth(keys: string[], platform: Platform): number {
+  const textLength = keys.reduce(
+    (sum, key, index) => sum + key.length + (platform !== 'macos' && index > 0 ? 1 : 0),
+    0,
+  );
+  const horizontalPadding = keys.length > 1 ? 12 : 8;
+  const gapWidth = Math.max(0, keys.length - 1) * 2;
+  const estimatedWidth = Math.max(18, textLength * 7 + horizontalPadding + gapWidth + 2);
+  return Math.ceil(estimatedWidth / 2);
 }
 
 function computeAnchorCoords(
   rect: DOMRect,
   placement: ShortcutHintPlacement,
+  badgeHalfWidth: number,
 ): { x: number; y: number } {
-  const clampX = (raw: number): number =>
-    Math.min(Math.max(raw, VIEWPORT_PADDING), Math.max(VIEWPORT_PADDING, window.innerWidth - VIEWPORT_PADDING));
+  const minX = EDGE_PADDING + badgeHalfWidth;
+  const maxX = Math.max(minX, window.innerWidth - EDGE_PADDING - badgeHalfWidth);
+  const clampX = (raw: number): number => Math.min(Math.max(raw, minX), maxX);
   const clampY = (raw: number): number =>
     Math.min(Math.max(raw, VIEWPORT_PADDING), Math.max(VIEWPORT_PADDING, window.innerHeight - VIEWPORT_PADDING));
 
+  if (placement === 'bottom') {
+    const x = clampX(rect.left + rect.width / 2);
+    const minY = EDGE_PADDING + BADGE_HALF_HEIGHT;
+    const maxY = Math.max(minY, window.innerHeight - EDGE_PADDING - BADGE_HALF_HEIGHT);
+    if (rect.bottom <= maxY) {
+      return { x, y: Math.max(minY, rect.bottom) };
+    }
+    if (rect.top >= minY) {
+      return { x, y: Math.min(maxY, rect.top) };
+    }
+    return { x, y: Math.min(Math.max(rect.bottom, minY), maxY) };
+  }
   if (placement === 'center') {
     return {
       x: clampX(rect.left + rect.width / 2),
@@ -304,7 +337,11 @@ function collectVisibleAnchors(
     }
 
     const placement = resolvePlacement(chosen.dataset.shortcutHintPlacement);
-    const { x, y } = computeAnchorCoords(chosen.getBoundingClientRect(), placement);
+    const { x, y } = computeAnchorCoords(
+      chosen.getBoundingClientRect(),
+      placement,
+      estimateBadgeHalfWidth(parsed.keys, platform),
+    );
     anchors.push({
       action,
       keys: parsed.keys,
@@ -542,6 +579,7 @@ export const ShortcutHintOverlay: React.FC = () => {
                 key={anchor.action}
                 data-slot="shortcut-hint-badge"
                 data-shortcut-hint-action={anchor.action}
+                data-shortcut-hint-placement={anchor.placement}
                 data-shortcut-hint-matched={anchor.matchesSecondary ? 'true' : 'false'}
                 style={{ left: `${anchor.x}px`, top: `${anchor.y}px` }}
                 className={cn(

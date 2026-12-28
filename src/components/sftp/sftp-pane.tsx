@@ -869,7 +869,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   )}
                   aria-label={showSearch ? t('sftp.hideFilter') : t('sftp.showFilter')}
                   data-shortcut-action="findSftp"
-                  data-shortcut-hint-placement="center"
                 >
                   <SearchIcon />
                 </Button>
@@ -1122,7 +1121,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                     disabled={connecting || restorePending}
                     aria-label={t('common.refresh')}
                     data-shortcut-action="sftpRefresh"
-                    data-shortcut-hint-placement="center"
                   />
                 }
               >

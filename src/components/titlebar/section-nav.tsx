@@ -46,7 +46,6 @@ const NavItem: React.FC<NavItemProps> = ({ section, label, icon: Icon }) => {
       onFocus={handlePreload}
       aria-current={active ? 'page' : undefined}
       data-shortcut-action={SECTION_SHORTCUT_ACTION[section]}
-      data-shortcut-hint-placement="bottom-end"
       className={cn(
         'flex min-h-7 min-w-20 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-normal transition-colors',
         active

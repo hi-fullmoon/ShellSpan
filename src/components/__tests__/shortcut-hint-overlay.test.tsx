@@ -92,15 +92,21 @@ describe('ShortcutHintOverlay', () => {
       vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
     });
 
-    const terminalBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openTerminal"]');
-    const aiBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="toggleAiPanel"]');
+    const terminalBadge = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openTerminal"]');
+    const aiBadge = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="toggleAiPanel"]');
     const sftpFindBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="findSftp"]');
     const hiddenBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openSftp"]');
 
     expect(terminalBadge?.textContent).toBe('2');
     expect(terminalBadge?.getAttribute('data-shortcut-hint-matched')).toBe('true');
+    expect(terminalBadge?.getAttribute('data-shortcut-hint-placement')).toBe('bottom');
+    expect(terminalBadge?.style.left).toBe('140px');
+    expect(terminalBadge?.style.top).toBe('36px');
     expect(aiBadge?.textContent).toBe('⇧A');
     expect(aiBadge?.getAttribute('data-shortcut-hint-matched')).toBe('true');
+    expect(aiBadge?.getAttribute('data-shortcut-hint-placement')).toBe('center');
+    expect(aiBadge?.style.left).toBe('514px');
+    expect(aiBadge?.style.top).toBe('22px');
     expect(sftpFindBadge).toBeNull();
     expect(hiddenBadge).toBeNull();
 
@@ -370,6 +376,54 @@ describe('ShortcutHintOverlay', () => {
     expect(split).toHaveBeenCalledTimes(2);
 
     document.removeEventListener('shellspan:split-terminal-pane', split);
+  });
+
+  it('flips bottom-placed badges above anchors near the bottom edge and clamps wide badges horizontally', () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 300, configurable: true });
+
+    try {
+      useAppStore.getState().setShortcut('toggleAiPanel', 'mod+alt+shift+a');
+
+      const { container } = render(
+        <>
+          <button type="button" data-shortcut-action="openTerminal">Bottom Edge</button>
+          <button type="button" data-shortcut-action="toggleAiPanel">Right Edge</button>
+          <ShortcutHintOverlay />
+        </>,
+      );
+
+      const bottomBtn = container.querySelector<HTMLElement>('[data-shortcut-action="openTerminal"]')!;
+      const rightBtn = container.querySelector<HTMLElement>('[data-shortcut-action="toggleAiPanel"]')!;
+
+      mockRect(bottomBtn, { left: 100, top: 268, width: 80, height: 24 });
+      mockRect(rightBtn, { left: 376, top: 6, width: 20, height: 28 });
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
+        vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
+      });
+
+      const bottomBadge = document.querySelector<HTMLElement>(
+        '[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openTerminal"]',
+      );
+      expect(bottomBadge?.getAttribute('data-shortcut-hint-placement')).toBe('bottom');
+      expect(bottomBadge?.style.left).toBe('140px');
+      expect(bottomBadge?.style.top).toBe('268px');
+
+      const rightBadge = document.querySelector<HTMLElement>(
+        '[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="toggleAiPanel"]',
+      );
+      expect(rightBadge?.getAttribute('data-shortcut-hint-placement')).toBe('bottom');
+      expect(rightBadge?.style.top).toBe('34px');
+      // Center of rightBtn is 386, but wide 3-key badge (⌥⇧A) must pull inward from the 400px right edge.
+      expect(Number.parseFloat(rightBadge?.style.left ?? '0')).toBeLessThan(386);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: originalHeight, configurable: true });
+    }
   });
 
   it('gates Focus Mode terminal actions by right-pane open state and terminal tab visibility', () => {

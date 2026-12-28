@@ -352,7 +352,6 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           type="button"
           data-slot="session-tab-action"
           data-shortcut-action={active && !canUnpin ? 'closeTerminalTab' : undefined}
-          data-shortcut-hint-placement={active && !canUnpin ? 'center' : undefined}
           aria-label={canCancel ? t('terminal.tab.cancelConnection') : t(canUnpin ? 'sessionTab.unpin' : 'sessionTab.close', { title: session.title })}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -1451,7 +1450,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                           className="shrink-0"
                           aria-label={t('terminal.newSession.title')}
                           data-shortcut-action="newTerminalTab"
-                          data-shortcut-hint-placement="center"
                           onClick={() => onNewTabClick()}
                         />
                       )}
@@ -1628,7 +1626,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                       size="icon-xs"
                       aria-label={t('terminal.newSession.title')}
                       data-shortcut-action="newTerminalTab"
-                      data-shortcut-hint-placement="center"
                       onClick={() => onNewTabClick()}
                     />
                   )}
