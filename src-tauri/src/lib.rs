@@ -35,6 +35,7 @@ mod port_forward;
 mod redaction;
 mod remote_fs;
 mod remote_health;
+mod remote_helper;
 mod remote_runtime_dir;
 mod remote_sandbox;
 mod runbook;
@@ -558,6 +559,9 @@ pub fn run() {
             if let Some(pool) = app.try_state::<SftpPool>() {
                 pool.spawn_reaper();
             }
+            if let Ok(resource_dir) = app.path().resource_dir() {
+                remote_helper::RemoteHelperManager::global().set_resource_dir(resource_dir);
+            }
             Ok(())
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -565,6 +569,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(SessionManager::default())
         .manage(system_ssh::ControlMasterManager::global().clone())
+        .manage(remote_helper::RemoteHelperManager::global().clone())
         .manage(terminal_recorder::TerminalRecorder::default())
         .manage(terminal_display_origin::DisplayOriginRegistry::default())
         .manage(agent_runtime::AgentRuntime::default())
@@ -819,6 +824,9 @@ pub fn run() {
             commands::read_text_file,
             commands::read_openssh_config,
             commands::get_system_openssh_status,
+            commands::get_remote_helper_status,
+            commands::deploy_remote_helper,
+            commands::uninstall_remote_helper,
             commands::start_port_forward,
             commands::stop_port_forward,
             commands::stop_all_port_forwards,
@@ -976,6 +984,9 @@ pub fn run() {
             if let Some(masters) = app.try_state::<system_ssh::ControlMasterManager>() {
                 system_ssh::sftp::clear_system_sftp_pool();
                 masters.close_all();
+            }
+            if let Some(helpers) = app.try_state::<remote_helper::RemoteHelperManager>() {
+                helpers.close_all();
             }
             if let (Some(runtime), Some(sessions)) = (
                 app.try_state::<agent_runtime::AgentRuntime>(),

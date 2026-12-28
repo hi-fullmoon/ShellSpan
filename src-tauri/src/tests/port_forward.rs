@@ -18,6 +18,7 @@ fn request(operation_id: &str, config_id: &str) -> PortForwardStartRequest {
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         },
         forward: PortForwardConfig {
             id: config_id.to_string(),
@@ -275,6 +276,7 @@ fn assert_isolated_local_port_forward(kind: PortForwardKind) {
         jump_host: None,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     let (_known_hosts_temp, known_hosts_path) =
         crate::connection::trusted_known_hosts_fixture(&connection.host, connection.port);
@@ -397,6 +399,7 @@ fn isolated_ssh_sftp_end_to_end_remote_port_forward() {
         jump_host: None,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     let (_known_hosts_temp, known_hosts_path) =
         crate::connection::trusted_known_hosts_fixture(&connection.host, connection.port);

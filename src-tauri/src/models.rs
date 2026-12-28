@@ -207,6 +207,8 @@ pub(crate) struct SessionCreateRequest {
     #[serde(default)]
     pub(crate) openssh_alias: Option<String>,
     #[serde(default)]
+    pub(crate) remote_helper_mode: RemoteHelperMode,
+    #[serde(default)]
     pub(crate) persistent_session: bool,
     #[serde(default)]
     pub(crate) persistent_session_name: Option<String>,
@@ -235,6 +237,8 @@ pub(crate) struct RemoteConnectionRequest {
     pub(crate) transport_mode: SshTransportMode,
     #[serde(default)]
     pub(crate) openssh_alias: Option<String>,
+    #[serde(default)]
+    pub(crate) remote_helper_mode: RemoteHelperMode,
 }
 
 #[derive(Deserialize)]
@@ -313,6 +317,7 @@ impl fmt::Debug for RemoteConnectionRequest {
             .field("jump_host", &self.jump_host)
             .field("transport_mode", &self.transport_mode)
             .field("openssh_alias", &self.openssh_alias)
+            .field("remote_helper_mode", &self.remote_helper_mode)
             .finish()
     }
 }
@@ -1033,6 +1038,83 @@ pub(crate) struct SystemOpenSshStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) version: Option<String>,
     pub(crate) supports_control_master: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RemoteHelperMode {
+    #[default]
+    Off,
+    Enabled,
+}
+
+impl RemoteHelperMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            RemoteHelperMode::Off => "off",
+            RemoteHelperMode::Enabled => "enabled",
+        }
+    }
+
+    pub(crate) fn from_db_str(value: &str) -> Option<Self> {
+        match value {
+            "off" => Some(Self::Off),
+            "enabled" => Some(Self::Enabled),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RemoteHelperState {
+    Disabled,
+    NotInstalled,
+    Deploying,
+    Ready,
+    Unsupported,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteHelperStatus {
+    pub(crate) state: RemoteHelperState,
+    pub(crate) protocol_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) arch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) remote_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) capabilities: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) message: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteHelperListenPort {
+    pub(crate) port: u16,
+    pub(crate) bind_addr: String,
+    pub(crate) protocol: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) process_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteHelperPortsEvent {
+    pub(crate) connection_key: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: String,
+    pub(crate) ports: Vec<RemoteHelperListenPort>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -3099,6 +3181,7 @@ mod tests {
             }),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         let debug = format!("{request:?}");
@@ -3342,6 +3425,8 @@ pub(crate) struct ProfileRow {
     pub(crate) transport_mode: SshTransportMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) openssh_alias: Option<String>,
+    #[serde(default)]
+    pub(crate) remote_helper_mode: RemoteHelperMode,
     #[serde(default)]
     pub(crate) organization_json: Option<String>,
     pub(crate) created_at: i64,

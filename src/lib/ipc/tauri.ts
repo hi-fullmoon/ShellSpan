@@ -67,6 +67,8 @@ import type {
   AuthMethod,
   OpenSshConfigSnapshot,
   SystemOpenSshStatus,
+  RemoteHelperStatus,
+  RemoteHelperPortsEvent,
   ClosedEvent,
   ConnectionPreflightRequest,
   ConnectionPreflightResult,
@@ -1416,6 +1418,30 @@ export async function invokeGetSystemOpenSshStatus(): Promise<SystemOpenSshStatu
   return invokeLogged<SystemOpenSshStatus>('get_system_openssh_status');
 }
 
+export async function invokeGetRemoteHelperStatus(
+  connection: RemoteConnectionRequest,
+): Promise<RemoteHelperStatus> {
+  return invokeLogged<RemoteHelperStatus>('get_remote_helper_status', { connection });
+}
+
+export async function invokeDeployRemoteHelper(
+  connection: RemoteConnectionRequest,
+): Promise<RemoteHelperStatus> {
+  return invokeLogged<RemoteHelperStatus>('deploy_remote_helper', { connection });
+}
+
+export async function invokeUninstallRemoteHelper(
+  connection: RemoteConnectionRequest,
+): Promise<RemoteHelperStatus> {
+  return invokeLogged<RemoteHelperStatus>('uninstall_remote_helper', { connection });
+}
+
+export function listenToRemoteHelperPorts(
+  callback: EventCallback<RemoteHelperPortsEvent>,
+): Promise<UnlistenFn> {
+  return listen('remote-helper-ports', callback);
+}
+
 export function buildRemoteConnectionRequest(
   profile: ConnectionProfile,
 ): RemoteConnectionRequest {
@@ -1438,6 +1464,7 @@ export function buildRemoteConnectionRequest(
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,
     ...(profile.transportMode ? { transportMode: profile.transportMode } : {}),
     ...(opensshAlias ? { opensshAlias } : {}),
+    ...(profile.remoteHelperMode ? { remoteHelperMode: profile.remoteHelperMode } : {}),
   };
 }
 
@@ -1472,6 +1499,7 @@ export function buildSessionCreateRequest(
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,
     ...(profile.transportMode ? { transportMode: profile.transportMode } : {}),
     ...(opensshAlias ? { opensshAlias } : {}),
+    ...(profile.remoteHelperMode ? { remoteHelperMode: profile.remoteHelperMode } : {}),
     ...(profile.persistentSession ? { persistentSession: true } : {}),
     ...(profile.persistentSession && persistentSessionName ? { persistentSessionName } : {}),
     ...(replacesSessionId ? { replacesSessionId } : {}),

@@ -23,6 +23,24 @@ const tauriMocks = vi.hoisted(() => ({
     version: 'OpenSSH_9.9p1',
     supportsControlMaster: true,
   })),
+  getRemoteHelperStatus: vi.fn(() => Promise.resolve({
+    state: 'notInstalled' as const,
+    protocolVersion: 1,
+    capabilities: [],
+  })),
+  deployRemoteHelper: vi.fn(() => Promise.resolve({
+    state: 'ready' as const,
+    protocolVersion: 1,
+    version: '0.1.0',
+    arch: 'x86_64',
+    remotePath: '/root/.cache/shellspan-helper/0.1.0-abc/shellspan-helper',
+    capabilities: ['fs.search', 'proc.listen_ports', 'proc.health_snapshot'],
+  })),
+  uninstallRemoteHelper: vi.fn(() => Promise.resolve({
+    state: 'notInstalled' as const,
+    protocolVersion: 1,
+    capabilities: [],
+  })),
   pickPrivateKey: vi.fn<() => Promise<string | null>>(() => Promise.resolve(null)),
   preflight: vi.fn(() => Promise.resolve({
     operationId: 'connection-preflight-test',
@@ -57,8 +75,22 @@ const tauriMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
+  buildRemoteConnectionRequest: (p: ConnectionProfile) => ({
+    profileId: p.id,
+    host: p.host,
+    port: p.port,
+    username: p.username,
+    authMethod: p.authMethod,
+    password: p.password,
+    transportMode: p.transportMode ?? 'builtin',
+    opensshAlias: p.opensshAlias,
+    remoteHelperMode: p.remoteHelperMode ?? 'off',
+  }),
   invokeCancelConnectionPreflight: tauriMocks.cancelPreflight,
   invokeGetSystemOpenSshStatus: tauriMocks.getSystemOpenSshStatus,
+  invokeGetRemoteHelperStatus: tauriMocks.getRemoteHelperStatus,
+  invokeDeployRemoteHelper: tauriMocks.deployRemoteHelper,
+  invokeUninstallRemoteHelper: tauriMocks.uninstallRemoteHelper,
   invokePickPrivateKeyFile: tauriMocks.pickPrivateKey,
   invokePreflightConnection: tauriMocks.preflight,
   invokeReadTextFile: tauriMocks.readTextFile,
@@ -740,5 +772,43 @@ describe('ConnectionFormDrawer', () => {
     const submitted = onSubmit.mock.calls[0]?.[0];
     expect(submitted?.jumpHost).toBeUndefined();
     expect(submitted?.opensshAlias).toBe('corp-bastion');
+  });
+
+  it('persists remoteHelperMode and requires explicit confirmation before deploying or uninstalling', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={noop}
+        onSubmit={onSubmit}
+        onConnect={noop}
+        initial={profile}
+      />,
+    );
+
+    const helperSwitch = screen.getByRole('switch', {
+      name: 'connection.form.transport.remoteHelper',
+    });
+    expect(helperSwitch).not.toBeChecked();
+    fireEvent.click(helperSwitch);
+    expect(helperSwitch).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.form.transport.remoteHelperDeploy' }));
+    expect(await screen.findByText('connection.form.transport.remoteHelperDeployTitle')).toBeInTheDocument();
+    expect(tauriMocks.deployRemoteHelper).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.form.transport.remoteHelperDeployConfirm' }));
+    await waitFor(() => {
+      expect(tauriMocks.deployRemoteHelper).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText('connection.form.transport.remoteHelperStatusReady')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'connection.form.transport.remoteHelperUninstall' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        remoteHelperMode: 'enabled',
+      }));
+    });
   });
 });

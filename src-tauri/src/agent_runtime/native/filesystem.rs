@@ -2706,6 +2706,19 @@ fn search_target(
             root_path: Some(root),
             ..
         } => {
+            if matches!(arguments.mode, SearchModeNative::Content) {
+                if let Some(fast_result) = try_remote_helper_search(
+                    target,
+                    root,
+                    arguments,
+                    database,
+                    credentials,
+                    known_hosts_path,
+                    operation,
+                ) {
+                    return Ok(fast_result);
+                }
+            }
             let connected = operation.connect(target, database, credentials, known_hosts_path)?;
             connected.set_host_timeout_ms(60_000);
             let sftp = connected.sftp();
@@ -2783,6 +2796,90 @@ fn search_target(
         }
         _ => Err("search_text requires a path-scoped host target".into()),
     }
+}
+
+fn try_remote_helper_search(
+    target: &AgentToolTargetNative,
+    root: &str,
+    arguments: &SearchTextArgumentsNative,
+    database: &Database,
+    credentials: &CredentialManager,
+    known_hosts_path: &Path,
+    operation: &FileOperationGuardNative,
+) -> Option<(String, Vec<SearchMatchNative>, bool)> {
+    operation.ensure_active().ok()?;
+    // Never bypass Bubblewrap sandbox boundaries when a sandbox binding is configured.
+    if operation.sandbox.is_some()
+        || crate::remote_sandbox::binding_for_target(target, database, known_hosts_path)
+            .ok()?
+            .is_some()
+    {
+        return None;
+    }
+    let connection = connection_for_remote_target(target, database, credentials).ok()?;
+    if connection.remote_helper_mode != crate::models::RemoteHelperMode::Enabled {
+        return None;
+    }
+    let clean_root = root.trim_end_matches('/');
+    let search_root = if arguments.path.trim().is_empty() || arguments.path == "." {
+        if clean_root.is_empty() {
+            "/".to_string()
+        } else {
+            clean_root.to_string()
+        }
+    } else if arguments.path.starts_with('/') {
+        if !remote_path_within(root, &arguments.path) {
+            return None;
+        }
+        arguments.path.clone()
+    } else {
+        if arguments.path.split('/').any(|seg| seg == "..") {
+            return None;
+        }
+        format!("{clean_root}/{}", arguments.path.trim_start_matches("./"))
+    };
+    let client = crate::remote_helper::RemoteHelperManager::global()
+        .ensure_connected(&connection, known_hosts_path, None, false)
+        .ok()?;
+    let max_matches = usize::from(arguments.max_results.unwrap_or(100)).clamp(1, 500);
+    let context_lines = usize::from(arguments.context_lines.unwrap_or(0)).min(10);
+    let helper_res = client
+        .search_text(
+            &search_root,
+            &arguments.query,
+            arguments.regex.unwrap_or(false),
+            arguments.case_sensitive.unwrap_or(false),
+            context_lines,
+            max_matches,
+            false,
+        )
+        .ok()?;
+
+    let mut matches = Vec::with_capacity(helper_res.matches.len());
+    for item in helper_res.matches {
+        if !remote_path_within(root, &item.path) || !matches_globs(&item.path, &arguments.globs) {
+            continue;
+        }
+        let sensitive = path_is_sensitive(&item.path);
+        matches.push(SearchMatchNative {
+            path: item.path,
+            line: u64::try_from(item.line).ok(),
+            column: u64::try_from(item.column).ok(),
+            preview: if sensitive { None } else { Some(item.text) },
+            before_lines: if sensitive {
+                Vec::new()
+            } else {
+                item.context_before
+            },
+            after_lines: if sensitive {
+                Vec::new()
+            } else {
+                item.context_after
+            },
+            sensitive,
+        });
+    }
+    Some((search_root, matches, helper_res.truncated))
 }
 
 fn append_content_matches(

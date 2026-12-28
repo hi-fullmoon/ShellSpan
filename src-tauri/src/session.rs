@@ -1129,9 +1129,10 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
             crate::persistent_session::fallback_persistent_session_name(session_id)
         });
         Some(
-            crate::persistent_session::build_persistent_tmux_command(
+            crate::persistent_session::build_persistent_session_command(
                 &name,
                 request.initial_directory.as_deref(),
+                request.remote_helper_mode == crate::models::RemoteHelperMode::Enabled,
             )
             .map_err(|message| ConnectionError::Other { message })?,
         )

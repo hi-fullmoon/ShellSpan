@@ -347,7 +347,21 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       const dismissed = state.dismissedPortsBySession[sessionId];
       if (dismissed?.includes(detected.port)) return state;
       const existing = state.detectedPortsBySession[sessionId] ?? [];
-      if (existing.some((item) => item.port === detected.port)) return state;
+      const existingIdx = existing.findIndex((item) => item.port === detected.port);
+      if (existingIdx !== -1) {
+        const current = existing[existingIdx];
+        if (!detected.processName || current.processName === detected.processName) {
+          return state;
+        }
+        const updated = existing.slice();
+        updated[existingIdx] = { ...current, processName: detected.processName };
+        return {
+          detectedPortsBySession: {
+            ...state.detectedPortsBySession,
+            [sessionId]: updated,
+          },
+        };
+      }
       return {
         detectedPortsBySession: {
           ...state.detectedPortsBySession,

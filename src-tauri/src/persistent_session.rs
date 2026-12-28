@@ -52,6 +52,43 @@ fn posix_single_quote(value: &str) -> String {
     quoted
 }
 
+pub(crate) fn build_persistent_session_command(
+    session_name: &str,
+    initial_directory: Option<&str>,
+    prefer_remote_helper: bool,
+) -> Result<String, String> {
+    let tmux_fallback = build_persistent_tmux_command(session_name, initial_directory)?;
+    if !prefer_remote_helper {
+        return Ok(tmux_fallback);
+    }
+    let validated_name = validate_persistent_session_name(session_name)?;
+    let quoted_name = posix_single_quote(validated_name);
+    let cwd_flag = match initial_directory {
+        Some(dir) if !dir.is_empty() => {
+            if dir.chars().any(char::is_control) {
+                return Err("invalid initial terminal directory".to_string());
+            }
+            format!(" --cwd {}", posix_single_quote(dir))
+        }
+        _ => String::new(),
+    };
+    Ok(format!(
+        "SS_HELPER=''; \
+         for p in \"$HOME/.cache/shellspan-helper\"/*/shellspan-helper; do \
+           if [ -x \"$p\" ]; then SS_HELPER=\"$p\"; fi; \
+         done; \
+         if [ -z \"$SS_HELPER\" ] && [ -n \"${{XDG_RUNTIME_DIR:-}}\" ] && [ \"${{XDG_RUNTIME_DIR#/tmp}}\" = \"$XDG_RUNTIME_DIR\" ]; then \
+           for p in \"$XDG_RUNTIME_DIR/shellspan-helper\"/*/shellspan-helper; do \
+             if [ -x \"$p\" ]; then SS_HELPER=\"$p\"; fi; \
+           done; \
+         fi; \
+         if [ -n \"$SS_HELPER\" ]; then \
+           exec \"$SS_HELPER\" pty-attach --name {quoted_name}{cwd_flag}; \
+         fi; \
+         {tmux_fallback}"
+    ))
+}
+
 pub(crate) fn build_persistent_tmux_command(
     session_name: &str,
     initial_directory: Option<&str>,
@@ -126,5 +163,19 @@ mod tests {
 
         let from_short = fallback_persistent_session_name("local-1");
         assert!(validate_persistent_session_name(&from_short).is_ok());
+    }
+
+    #[test]
+    fn builds_three_tier_helper_then_tmux_then_shell_bootstrap() {
+        let cmd = build_persistent_session_command("ss-a1b2c3d4e5f6", Some("/srv/work dir"), true)
+            .unwrap();
+        assert!(cmd.contains("shellspan-helper"));
+        assert!(cmd.contains("pty-attach --name 'ss-a1b2c3d4e5f6' --cwd '/srv/work dir'"));
+        assert!(cmd.contains("command -v tmux"));
+        assert!(cmd.contains("exec \"${SHELL:-/bin/sh}\" -l"));
+
+        let tmux_only = build_persistent_session_command("ss-a1b2c3d4e5f6", None, false).unwrap();
+        assert!(!tmux_only.contains("pty-attach"));
+        assert!(tmux_only.contains("command -v tmux"));
     }
 }

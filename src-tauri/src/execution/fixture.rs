@@ -56,6 +56,7 @@ fn isolated_restricted_sudo_runner_enforces_its_own_policy() {
         updated_at: 1,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     db.insert_profile(&profile).unwrap();
     let blank = db.profile_sudo_policy(&profile.id).unwrap();
@@ -286,6 +287,7 @@ pub(crate) fn isolated_ssh_connection() -> RemoteConnectionRequest {
         jump_host: None,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     }
 }
 
@@ -344,6 +346,7 @@ fn profile_for_connection(profile_id: &str, connection: &RemoteConnectionRequest
         updated_at: 1,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     }
 }
 
@@ -506,6 +509,7 @@ impl ReviewedExecutionFixture {
             }),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let (known_hosts_directory, known_hosts_path) =
             trusted_known_hosts_for_jump(&connection, &direct_target);
@@ -973,6 +977,7 @@ fn frozen_profile_drift_never_opens_target_or_jump_tcp_connection() {
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         if variant == "jump" {
             connection.jump_host = Some(JumpHostConfig {

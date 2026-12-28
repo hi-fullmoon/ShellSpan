@@ -572,6 +572,7 @@ mod tests {
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         assert!(supports_background_orphan_reconnect(&base));
 

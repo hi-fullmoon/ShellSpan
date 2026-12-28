@@ -1788,14 +1788,219 @@ pub(crate) fn download_remote_paths_blocking(
     cancel_flag: Arc<AtomicBool>,
     _pool: Option<&SftpPool>,
 ) -> Result<TransferBatchResult, RemoteFsError> {
+    let known_hosts = crate::known_hosts::known_hosts_path(&app)
+        .map_err(|message| RemoteFsError::Other { message })?;
+    if request.connection.remote_helper_mode == crate::models::RemoteHelperMode::Enabled
+        && request.remote_paths.len() == 1
+    {
+        if let Some(result) =
+            try_helper_zstd_download(app.clone(), &request, &known_hosts, cancel_flag.clone())
+        {
+            return result;
+        }
+    }
     if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
         return system_openssh_download_remote_paths(app, request, cancel_flag);
     }
-    let known_hosts = crate::known_hosts::known_hosts_path(&app)
-        .map_err(|message| RemoteFsError::Other { message })?;
     // Download uses a dedicated connection (`pool: None`), so a transfer error
     // or timeout must not evict an unrelated healthy browsing session from `pool`.
     download_remote_paths_inner(app, request, cancel_flag, Some(&known_hosts))
+}
+
+fn try_helper_zstd_download<E: TransferEventEmitter>(
+    emitter: E,
+    request: &DownloadRemotePathsRequest,
+    known_hosts: &Path,
+    cancel_flag: Arc<AtomicBool>,
+) -> Option<Result<TransferBatchResult, RemoteFsError>> {
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return Some(Err(RemoteFsError::Other {
+            message: "download cancelled".to_string(),
+        }));
+    }
+    if !request.conflict_policies.is_empty()
+        && request.conflict_policies.len() != request.remote_paths.len()
+    {
+        return Some(Err(RemoteFsError::Other {
+            message: "download conflict policy count does not match remote paths".to_string(),
+        }));
+    }
+    if request.save_destination.is_some()
+        && (!request.remote_paths[0].starts_with('/') || !request.conflict_policies.is_empty())
+    {
+        return Some(Err(RemoteFsError::Other {
+            message: "save as requires one absolute remote file path".into(),
+        }));
+    }
+
+    let client = crate::remote_helper::RemoteHelperManager::global()
+        .ensure_connected(&request.connection, known_hosts, None, false)
+        .ok()?;
+    let remote_path_str = &request.remote_paths[0];
+    let stat = client
+        .fs_stat(remote_path_str, request.save_destination.is_some())
+        .ok()?;
+    // Only accelerate regular files; directories/symlinks fall back to standard SFTP.
+    if !stat.exists || stat.kind.as_deref() != Some("file") {
+        return None;
+    }
+
+    let total_bytes = stat.size.unwrap_or(0);
+    let mut progress = DownloadProgressTracker::new(
+        emitter,
+        request.operation_id.clone(),
+        cancel_flag.clone(),
+        DownloadScanStats {
+            total_bytes,
+            total_files: 1,
+            total_steps: 1,
+        },
+    );
+    let _ = progress.set_current_path(Some(remote_path_str.clone()));
+
+    if let Some(approved) = request.save_destination.as_ref() {
+        let dest_str = path_to_string(Path::new(&approved.path));
+        let outcome = (|| -> Result<(), RemoteFsError> {
+            let mut staging = approved
+                .create_staging_file()
+                .map_err(|message| RemoteFsError::Other { message })?;
+            client
+                .download_file_zstd(
+                    remote_path_str,
+                    staging.as_file_mut(),
+                    &cancel_flag,
+                    &mut |chunk| {
+                        let _ = progress.advance_bytes(chunk);
+                    },
+                )
+                .map_err(|message| RemoteFsError::Other { message })?;
+            if cancel_flag.load(AtomicOrdering::SeqCst) {
+                return Err(RemoteFsError::Other {
+                    message: "download cancelled".to_string(),
+                });
+            }
+            staging
+                .persist()
+                .map_err(|message| RemoteFsError::Other { message })
+        })();
+        let _ = progress.finish_step();
+        let _ = progress.set_current_path(None);
+        return Some(Ok(TransferBatchResult {
+            items: vec![match outcome {
+                Ok(()) => TransferItemResult {
+                    source_path: remote_path_str.clone(),
+                    destination_path: Some(dest_str),
+                    status: TransferItemStatus::Completed,
+                    error: None,
+                    warnings: Vec::new(),
+                },
+                Err(error) => TransferItemResult {
+                    source_path: remote_path_str.clone(),
+                    destination_path: Some(dest_str),
+                    status: TransferItemStatus::Failed,
+                    error: Some(remote_fs_error_message(&error)),
+                    warnings: Vec::new(),
+                },
+            }],
+        }));
+    }
+
+    let file_name = Path::new(remote_path_str)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|name| crate::system_ssh::sftp::is_safe_sftp_entry_name(name))?;
+    let dest_dir = Path::new(&request.destination_directory);
+    if fs::create_dir_all(dest_dir).is_err() {
+        return None;
+    }
+    let local_target = dest_dir.join(file_name);
+    let policy = request.conflict_policies.first().copied();
+    if local_target.exists() {
+        match policy {
+            None => {
+                // Preserve default SFTP auto-rename / no-clobber semantics when no
+                // explicit conflict policy was supplied by the caller.
+                return None;
+            }
+            Some(UploadConflictPolicy::Skip) => {
+                let _ = progress.finish_step();
+                let _ = progress.set_current_path(None);
+                return Some(Ok(TransferBatchResult {
+                    items: vec![TransferItemResult {
+                        source_path: remote_path_str.clone(),
+                        destination_path: Some(path_to_string(&local_target)),
+                        status: TransferItemStatus::Skipped,
+                        error: None,
+                        warnings: Vec::new(),
+                    }],
+                }));
+            }
+            Some(UploadConflictPolicy::Fail) => {
+                let _ = progress.finish_step();
+                let _ = progress.set_current_path(None);
+                return Some(Ok(TransferBatchResult {
+                    items: vec![TransferItemResult {
+                        source_path: remote_path_str.clone(),
+                        destination_path: Some(path_to_string(&local_target)),
+                        status: TransferItemStatus::Failed,
+                        error: Some(format!(
+                            "local path already exists: {}",
+                            path_to_string(&local_target)
+                        )),
+                        warnings: Vec::new(),
+                    }],
+                }));
+            }
+            Some(UploadConflictPolicy::Replace | UploadConflictPolicy::Overwrite) => {}
+        }
+    }
+
+    let tmp_path = dest_dir.join(format!(
+        ".{file_name}.shellspan-dl.{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let outcome = (|| -> Result<(), RemoteFsError> {
+        let mut tmp_file = fs::File::create(&tmp_path).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to create local staging file: {error}"),
+        })?;
+        client
+            .download_file_zstd(remote_path_str, &mut tmp_file, &cancel_flag, &mut |chunk| {
+                let _ = progress.advance_bytes(chunk);
+            })
+            .map_err(|message| RemoteFsError::Other { message })?;
+        drop(tmp_file);
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            return Err(RemoteFsError::Other {
+                message: "download cancelled".to_string(),
+            });
+        }
+        fs::rename(&tmp_path, &local_target).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to publish downloaded file: {error}"),
+        })
+    })();
+    if outcome.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    let _ = progress.finish_step();
+    let _ = progress.set_current_path(None);
+    Some(Ok(TransferBatchResult {
+        items: vec![match outcome {
+            Ok(()) => TransferItemResult {
+                source_path: remote_path_str.clone(),
+                destination_path: Some(path_to_string(&local_target)),
+                status: TransferItemStatus::Completed,
+                error: None,
+                warnings: Vec::new(),
+            },
+            Err(error) => TransferItemResult {
+                source_path: remote_path_str.clone(),
+                destination_path: Some(path_to_string(&local_target)),
+                status: TransferItemStatus::Failed,
+                error: Some(remote_fs_error_message(&error)),
+                warnings: Vec::new(),
+            },
+        }],
+    }))
 }
 
 fn download_remote_paths_inner<E: TransferEventEmitter>(

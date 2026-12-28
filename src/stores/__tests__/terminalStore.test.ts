@@ -1074,4 +1074,31 @@ describe('terminalStore', () => {
     expect(next.dismissedPortsBySession['s-old']).toBeUndefined();
     expect(next.dismissedPortsBySession['s-new']).toEqual([3000]);
   });
+
+  it('enriches detected remote ports with processName without duplicating entries', () => {
+    const store = useTerminalStore.getState();
+    store.addSession({
+      sessionId: 's-proc',
+      title: 'Dev',
+      host: '10.0.0.8',
+      port: 22,
+      username: 'dev',
+    });
+    store.addDetectedRemotePort('s-proc', {
+      port: 5173,
+      scheme: 'http',
+      detectedAt: 1000,
+    });
+    store.addDetectedRemotePort('s-proc', {
+      port: 5173,
+      scheme: 'http',
+      detectedAt: 2000,
+      processName: 'vite',
+    });
+
+    const ports = useTerminalStore.getState().detectedPortsBySession['s-proc'] ?? [];
+    expect(ports).toHaveLength(1);
+    expect(ports[0]?.port).toBe(5173);
+    expect(ports[0]?.processName).toBe('vite');
+  });
 });

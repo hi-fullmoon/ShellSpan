@@ -201,6 +201,51 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-remote-helper:
+    name: Build static Linux Remote Helper (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Setup Rust musl toolchain
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+          targets: ${{ matrix.rust_target }}
+      - name: Install musl-tools and zstd
+        run: sudo apt-get update && sudo apt-get install -y musl-tools zstd
+      - name: Build static Linux musl remote-helper
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: node scripts/remote-helper/build.mjs --target ${{ matrix.rust_target }} --zstd
+      - name: Upload static remote-helper artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: remote-helper-linux-${{ matrix.arch }}
+          path: |
+            src-tauri/target/remote-helper/generated/shellspan-helper-linux-*.zst
+            src-tauri/target/remote-helper/generated/manifest-linux-*.json
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -209,6 +254,7 @@ jobs:
       - build-frontend
       - build-native-bash
       - build-native-macos-editor
+      - build-remote-helper
     # Build concurrently with quality checks; publication still requires both.
     strategy:
       fail-fast: false
@@ -304,6 +350,21 @@ jobs:
         with:
           name: native-macos-editor
           path: src-tauri/target/native-input
+
+      - name: Download Linux x86_64 remote-helper
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: remote-helper-linux-amd64
+          path: src-tauri/target/remote-helper/generated
+
+      - name: Download Linux ARM64 remote-helper
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: remote-helper-linux-arm64
+          path: src-tauri/target/remote-helper/generated
+
+      - name: Merge remote-helper manifest
+        run: node scripts/remote-helper/build.mjs --merge-dir src-tauri/target/remote-helper/generated
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts

@@ -118,6 +118,7 @@ mod tests {
             jump_host_config,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
             organization_json: None,
             created_at: 1,
             updated_at: 1,
@@ -138,6 +139,7 @@ mod tests {
             jump_host,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         }
     }
 

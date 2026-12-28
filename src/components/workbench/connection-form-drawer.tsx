@@ -11,6 +11,17 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
@@ -34,12 +45,16 @@ import { FieldDescription, FieldGroup } from '@/components/ui/field';
 import { FormRow } from './shared';
 import { ConnectionAgentSecurityPanel } from './connection-agent-security-panel';
 import {
+  buildRemoteConnectionRequest,
   invokeCancelConnectionPreflight,
+  invokeDeployRemoteHelper,
+  invokeGetRemoteHelperStatus,
   invokeGetSystemOpenSshStatus,
   invokePickPrivateKeyFile,
   invokePreflightConnection,
   invokeReadTextFile,
   invokeTrustHost,
+  invokeUninstallRemoteHelper,
 } from '@/lib/ipc/tauri';
 import { createLogger } from '@/lib/logger';
 import { createOperationId } from '@/lib/operation-id';
@@ -49,6 +64,8 @@ import type {
   ConnectionPreflightResult,
   ConnectionProfile,
   JumpHostConfig,
+  RemoteHelperMode,
+  RemoteHelperStatus,
   SshTransportMode,
   SystemOpenSshStatus,
 } from '@/types';
@@ -91,6 +108,7 @@ interface FormState {
   username: string;
   transportMode: SshTransportMode;
   opensshAlias: string;
+  remoteHelperMode: RemoteHelperMode;
   persistentSession: boolean;
   authMethod: AuthMethod;
   password: string;
@@ -113,6 +131,7 @@ const EMPTY_FORM: FormState = {
   username: '',
   transportMode: 'builtin',
   opensshAlias: '',
+  remoteHelperMode: 'off',
   persistentSession: false,
   authMethod: 'password',
   password: '',
@@ -145,6 +164,7 @@ function profileToForm(profile: ConnectionProfile): FormState {
     username: profile.username,
     transportMode: profile.transportMode ?? 'builtin',
     opensshAlias: profile.opensshAlias ?? '',
+    remoteHelperMode: profile.remoteHelperMode ?? 'off',
     persistentSession: Boolean(profile.persistentSession),
     authMethod: profile.authMethod,
     password: profile.password ?? '',
@@ -215,7 +235,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
   initialTab = 'general',
 }) => {
   const { t } = useI18n();
-  const { error: showError } = useToast();
+  const { error: showError, success: showSuccess } = useToast();
   const { keys, initialized, hydrate, addKey } = useKeychainStore();
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [savedFormSnapshot, setSavedFormSnapshot] = useState<FormState | null>(null);
@@ -229,6 +249,10 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
   const [preflightResult, setPreflightResult] = useState<ConnectionPreflightResult>();
   const [preflightError, setPreflightError] = useState<string>();
   const [systemOpenSshStatus, setSystemOpenSshStatus] = useState<SystemOpenSshStatus | null>(null);
+  const [remoteHelperStatus, setRemoteHelperStatus] = useState<RemoteHelperStatus | null>(null);
+  const [remoteHelperBusy, setRemoteHelperBusy] = useState<'check' | 'deploy' | 'uninstall' | null>(null);
+  const [remoteHelperConfirmOpen, setRemoteHelperConfirmOpen] = useState(false);
+  const [remoteHelperConfirmAction, setRemoteHelperConfirmAction] = useState<'deploy' | 'uninstall'>('deploy');
   const submissionInFlightRef = useRef(false);
   const preflightOperationIdRef = useRef<string | undefined>(undefined);
   const preflightRunRef = useRef(0);
@@ -256,6 +280,9 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       setPreflightOperationId(undefined);
       setPreflightResult(undefined);
       setPreflightError(undefined);
+      setRemoteHelperStatus(null);
+      setRemoteHelperBusy(null);
+      setRemoteHelperConfirmOpen(false);
       preflightOperationIdRef.current = undefined;
       preflightRunRef.current += 1;
     }
@@ -492,6 +519,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       username: form.username.trim(),
       transportMode: form.transportMode,
       ...(trimmedAlias ? { opensshAlias: trimmedAlias } : {}),
+      remoteHelperMode: form.remoteHelperMode,
       ...(form.persistentSession ? { persistentSession: true } : {}),
       authMethod: form.transportMode === 'systemOpenSsh' ? 'auto' : form.authMethod,
       password:
@@ -551,6 +579,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       username: form.username.trim(),
       transportMode: form.transportMode,
       ...(trimmedAlias ? { opensshAlias: trimmedAlias } : {}),
+      remoteHelperMode: form.remoteHelperMode,
       ...(form.persistentSession ? { persistentSession: true } : {}),
       authMethod: form.transportMode === 'systemOpenSsh' ? 'auto' : form.authMethod,
       password: form.transportMode === 'systemOpenSsh'
@@ -925,6 +954,136 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                   aria-label={t('connection.form.transport.persistentSession')}
                 />
               </div>
+              <div className={cn('flex flex-col rounded-lg border border-app-border transition-colors', form.remoteHelperMode === 'enabled' && 'bg-muted/30')}>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-sm font-medium text-app-text">
+                      {t('connection.form.transport.remoteHelper')}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t('connection.form.transport.remoteHelperHint')}
+                    </span>
+                  </div>
+                  <Switch
+                    id="connection-remote-helper"
+                    checked={form.remoteHelperMode === 'enabled'}
+                    onCheckedChange={(checked) => {
+                      updateField('remoteHelperMode', checked ? 'enabled' : 'off');
+                      if (!checked) setRemoteHelperStatus(null);
+                    }}
+                    aria-label={t('connection.form.transport.remoteHelper')}
+                  />
+                </div>
+                {form.remoteHelperMode === 'enabled' && initial && (
+                  <div className="flex flex-col gap-2 border-t border-app-border px-3.5 py-2.5">
+                    {remoteHelperStatus && (
+                      remoteHelperStatus.state === 'ready' ? (
+                        <Alert surface="soft" size="sm">
+                          <AlertDescription className="wrap-anywhere">
+                            {t('connection.form.transport.remoteHelperStatusReady', {
+                              version: remoteHelperStatus.version ?? '0.1.0',
+                              arch: remoteHelperStatus.arch ?? 'linux',
+                              path: remoteHelperStatus.remotePath ?? '~/.cache/shellspan-helper',
+                            })}
+                          </AlertDescription>
+                        </Alert>
+                      ) : remoteHelperStatus.state === 'unsupported' || remoteHelperStatus.state === 'error' ? (
+                        <Alert variant="destructiveSubtle" surface="soft" size="sm">
+                          <TriangleAlertIcon aria-hidden="true" />
+                          <AlertDescription className="wrap-anywhere">
+                            {t(
+                              remoteHelperStatus.state === 'unsupported'
+                                ? 'connection.form.transport.remoteHelperStatusUnsupported'
+                                : 'connection.form.transport.remoteHelperStatusError',
+                              { reason: remoteHelperStatus.message ?? '' },
+                            )}
+                          </AlertDescription>
+                        </Alert>
+                      ) : (
+                        <FieldDescription>
+                          {t('connection.form.transport.remoteHelperStatusNotInstalled')}
+                        </FieldDescription>
+                      )
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={remoteHelperBusy !== null}
+                        onClick={() => {
+                          if (!initial) return;
+                          setRemoteHelperBusy('check');
+                          const trimmedAlias = form.transportMode === 'systemOpenSsh'
+                            ? form.opensshAlias.trim() || undefined
+                            : undefined;
+                          const req = buildRemoteConnectionRequest({
+                            ...initial,
+                            host: form.host.trim() || trimmedAlias || initial.host,
+                            port: Number(form.port) || initial.port,
+                            username: form.username.trim() || initial.username,
+                            authMethod: form.transportMode === 'systemOpenSsh' ? 'auto' : form.authMethod,
+                            keychainKeyId: form.transportMode === 'systemOpenSsh'
+                              ? undefined
+                              : form.keychainKeyId.trim() || undefined,
+                            passphrase: form.transportMode === 'systemOpenSsh'
+                              ? undefined
+                              : form.passphrase.trim() || undefined,
+                            jumpHost: form.useJumpHost && !trimmedAlias ? form.jumpHost : undefined,
+                            transportMode: form.transportMode,
+                            opensshAlias: trimmedAlias,
+                            remoteHelperMode: 'enabled',
+                            password: form.transportMode === 'systemOpenSsh'
+                              ? undefined
+                              : form.password.trim() || initial.password,
+                          });
+                          void invokeGetRemoteHelperStatus(req)
+                            .then((status) => setRemoteHelperStatus(status))
+                            .catch((error) => {
+                              showError(error instanceof Error ? error.message : String(error));
+                            })
+                            .finally(() => setRemoteHelperBusy(null));
+                        }}
+                      >
+                        {remoteHelperBusy === 'check' && <Spinner className="size-3.5" />}
+                        {t('connection.form.transport.remoteHelperCheck')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={remoteHelperBusy !== null}
+                        onClick={() => {
+                          setRemoteHelperConfirmAction('deploy');
+                          setRemoteHelperConfirmOpen(true);
+                        }}
+                      >
+                        {remoteHelperBusy === 'deploy' && <Spinner className="size-3.5" />}
+                        {t(
+                          remoteHelperStatus?.state === 'ready'
+                            ? 'connection.form.transport.remoteHelperRedeploy'
+                            : 'connection.form.transport.remoteHelperDeploy',
+                        )}
+                      </Button>
+                      {remoteHelperStatus?.state === 'ready' && (
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          disabled={remoteHelperBusy !== null}
+                          onClick={() => {
+                            setRemoteHelperConfirmAction('uninstall');
+                            setRemoteHelperConfirmOpen(true);
+                          }}
+                        >
+                          {remoteHelperBusy === 'uninstall' && <Spinner className="size-3.5" />}
+                          {t('connection.form.transport.remoteHelperUninstall')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </FormSection>
 
             {form.transportMode === 'systemOpenSsh' ? (
@@ -1173,6 +1332,92 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
           void trustPreflightHost(host, port, fingerprint)
         }
       />
+      <AlertDialog
+        open={remoteHelperConfirmOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && remoteHelperBusy === null) {
+            setRemoteHelperConfirmOpen(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {remoteHelperConfirmAction === 'uninstall'
+                ? t('connection.form.transport.remoteHelperUninstallTitle')
+                : t('connection.form.transport.remoteHelperDeployTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {remoteHelperConfirmAction === 'uninstall'
+                ? t('connection.form.transport.remoteHelperUninstallDescription')
+                : t('connection.form.transport.remoteHelperDeployDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm" disabled={remoteHelperBusy !== null}>
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              variant={remoteHelperConfirmAction === 'uninstall' ? 'destructive' : 'default'}
+              disabled={remoteHelperBusy !== null}
+              onClick={(event) => {
+                event.preventDefault();
+                if (!initial) return;
+                const action = remoteHelperConfirmAction;
+                setRemoteHelperBusy(action);
+                const trimmedAlias = form.transportMode === 'systemOpenSsh'
+                  ? form.opensshAlias.trim() || undefined
+                  : undefined;
+                const req = buildRemoteConnectionRequest({
+                  ...initial,
+                  host: form.host.trim() || trimmedAlias || initial.host,
+                  port: Number(form.port) || initial.port,
+                  username: form.username.trim() || initial.username,
+                  authMethod: form.transportMode === 'systemOpenSsh' ? 'auto' : form.authMethod,
+                  keychainKeyId: form.transportMode === 'systemOpenSsh'
+                    ? undefined
+                    : form.keychainKeyId.trim() || undefined,
+                  passphrase: form.transportMode === 'systemOpenSsh'
+                    ? undefined
+                    : form.passphrase.trim() || undefined,
+                  jumpHost: form.useJumpHost && !trimmedAlias ? form.jumpHost : undefined,
+                  transportMode: form.transportMode,
+                  opensshAlias: trimmedAlias,
+                  remoteHelperMode: 'enabled',
+                  password: form.transportMode === 'systemOpenSsh'
+                    ? undefined
+                    : form.password.trim() || initial.password,
+                });
+                const task = action === 'uninstall'
+                  ? invokeUninstallRemoteHelper(req)
+                  : invokeDeployRemoteHelper(req);
+                void task
+                  .then((status) => {
+                    setRemoteHelperStatus(status);
+                    setRemoteHelperConfirmOpen(false);
+                    showSuccess(
+                      t(
+                        action === 'uninstall'
+                          ? 'connection.form.transport.remoteHelperUninstallSuccess'
+                          : 'connection.form.transport.remoteHelperDeploySuccess',
+                      ),
+                    );
+                  })
+                  .catch((error) => {
+                    showError(error instanceof Error ? error.message : String(error));
+                  })
+                  .finally(() => setRemoteHelperBusy(null));
+              }}
+            >
+              {remoteHelperBusy !== null && <Spinner className="size-3.5" />}
+              {remoteHelperConfirmAction === 'uninstall'
+                ? t('connection.form.transport.remoteHelperUninstallConfirm')
+                : t('connection.form.transport.remoteHelperDeployConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 };

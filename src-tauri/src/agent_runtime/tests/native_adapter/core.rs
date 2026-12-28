@@ -120,6 +120,7 @@
             updated_at: 1,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         database.insert_profile(&profile).unwrap();
         let other = ProfileRow {
@@ -214,6 +215,7 @@
             updated_at: 1,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let sibling = ProfileRow {
             id: "profile-sibling".into(),

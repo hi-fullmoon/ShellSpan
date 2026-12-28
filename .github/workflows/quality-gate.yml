@@ -64,12 +64,17 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
           toolchain: 1.95.0
-          components: rustfmt
+          components: rustfmt, clippy
       - name: Install ripgrep
         run: command -v rg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ripgrep)
 
       - name: Run static checks
         run: pnpm check:ci:static
+      - name: Verify remote-helper crate
+        run: |
+          cargo fmt --manifest-path remote-helper/Cargo.toml -- --check
+          cargo test --manifest-path remote-helper/Cargo.toml
+          cargo clippy --manifest-path remote-helper/Cargo.toml --all-targets -- -D warnings
       - name: Run frontend tests
         run: pnpm test
 

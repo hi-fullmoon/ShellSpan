@@ -297,6 +297,7 @@ function profileToRow(profile: ConnectionProfile): ProfileRow {
     jumpHostConfig: scrubbedJumpHost ? JSON.stringify(scrubbedJumpHost) : undefined,
     transportMode: profile.transportMode ?? 'builtin',
     opensshAlias: profile.opensshAlias?.trim() || undefined,
+    remoteHelperMode: profile.remoteHelperMode ?? 'off',
     organizationJson: JSON.stringify({
       group: profile.group?.trim() || undefined,
       tags: [...new Set((profile.tags ?? []).map((tag) => tag.trim()).filter(Boolean))],
@@ -452,6 +453,7 @@ function rowToProfile(row: ProfileRow): ConnectionProfile {
     jumpHost,
     transportMode: row.transportMode ?? 'builtin',
     opensshAlias: row.opensshAlias?.trim() || undefined,
+    remoteHelperMode: row.remoteHelperMode ?? 'off',
     password: undefined,
     ...parseOrganizationMetadata(row.organizationJson),
     createdAt: row.createdAt,

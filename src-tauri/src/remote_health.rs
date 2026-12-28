@@ -473,6 +473,53 @@ fn parse_macos_snapshot(output: &str) -> Result<RemoteHealthSnapshot, String> {
     })
 }
 
+fn snapshot_from_remote_helper(
+    raw: crate::remote_helper::client::HelperHealthSnapshot,
+) -> RemoteHealthSnapshot {
+    let mem_pct = if raw.memory_total_bytes > 0 {
+        (raw.memory_used_bytes as f64 / raw.memory_total_bytes as f64) * 100.0
+    } else {
+        0.0
+    };
+    let disk_pct = if raw.disk_total_bytes > 0 {
+        (raw.disk_used_bytes as f64 / raw.disk_total_bytes as f64) * 100.0
+    } else {
+        0.0
+    };
+    RemoteHealthSnapshot {
+        system: RemoteSystemInfo {
+            os_family: raw.platform,
+            os_version: None,
+            hostname: raw.hostname,
+            kernel_version: String::new(),
+            architecture: String::new(),
+            cpu_count: 1,
+            uptime_secs: raw.uptime_seconds,
+        },
+        cpu: RemoteCpuInfo {
+            usage_percent: raw.cpu_usage_percent,
+        },
+        memory: RemoteMemoryInfo {
+            total_bytes: raw.memory_total_bytes,
+            used_bytes: raw.memory_used_bytes,
+            available_bytes: raw.memory_available_bytes,
+            usage_percent: mem_pct,
+        },
+        disk: RemoteDiskInfo {
+            total_bytes: raw.disk_total_bytes,
+            used_bytes: raw.disk_used_bytes,
+            available_bytes: raw.disk_available_bytes,
+            usage_percent: disk_pct,
+            mount_point: raw.disk_mount,
+        },
+        load: RemoteLoadInfo {
+            one_minute: raw.load_average[0],
+            five_minutes: raw.load_average[1],
+            fifteen_minutes: raw.load_average[2],
+        },
+    }
+}
+
 fn collect_blocking(
     request: RemoteHealthSnapshotRequest,
     known_hosts_path: String,
@@ -480,6 +527,21 @@ fn collect_blocking(
 ) -> CollectionOutcome {
     if cancelled(&cancel_flag) {
         return CollectionOutcome::Cancelled;
+    }
+    if request.connection.remote_helper_mode == crate::models::RemoteHelperMode::Enabled {
+        if let Ok(client) = crate::remote_helper::RemoteHelperManager::global().ensure_connected(
+            &request.connection,
+            Path::new(&known_hosts_path),
+            None,
+            false,
+        ) {
+            if cancelled(&cancel_flag) {
+                return CollectionOutcome::Cancelled;
+            }
+            if let Ok(raw) = client.health_snapshot() {
+                return CollectionOutcome::Success(Box::new(snapshot_from_remote_helper(raw)));
+            }
+        }
     }
     if request.connection.transport_mode == crate::models::SshTransportMode::SystemOpenSsh {
         let timeout = Duration::from_millis(request.timeout_ms);
@@ -803,6 +865,7 @@ mod tests {
                 jump_host: None,
                 transport_mode: crate::models::SshTransportMode::Builtin,
                 openssh_alias: None,
+                remote_helper_mode: crate::models::RemoteHelperMode::Off,
             },
         }
     }
@@ -1004,6 +1067,7 @@ TB_DISK=1000000 250000 750000 25% /\n";
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let (_known_hosts_temp, known_hosts_path) =
             crate::connection::trusted_known_hosts_fixture(&connection.host, connection.port);

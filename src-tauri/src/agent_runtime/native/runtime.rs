@@ -2303,6 +2303,7 @@ pub(crate) fn connection_for_saved_profile(
         jump_host,
         transport_mode: profile.transport_mode,
         openssh_alias: profile.openssh_alias,
+        remote_helper_mode: profile.remote_helper_mode,
     };
     if auth_method == AuthMethod::Password && connection.password.is_none() {
         return Err("Remote profile password is unavailable".into());
@@ -4061,6 +4062,7 @@ mod tests {
             updated_at: 1,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         database.insert_profile(&profile).unwrap();
 

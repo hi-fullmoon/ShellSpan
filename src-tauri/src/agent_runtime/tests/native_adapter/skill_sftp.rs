@@ -30,6 +30,7 @@
                 updated_at: 1,
                 transport_mode: crate::models::SshTransportMode::Builtin,
                 openssh_alias: None,
+                remote_helper_mode: crate::models::RemoteHelperMode::Off,
             })
             .unwrap();
         let connected =

@@ -7,6 +7,9 @@ fn main() {
     let native_resources = manifest_dir.join("target/native-input/generated");
     std::fs::create_dir_all(&native_resources)
         .expect("failed to create native resource staging directory");
+    let remote_helper_resources = manifest_dir.join("target/remote-helper/generated");
+    std::fs::create_dir_all(&remote_helper_resources)
+        .expect("failed to create remote-helper resource staging directory");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let sandbox_dir = native_resources.join("sandbox");
         let launcher_manifest = sandbox_dir.join("launcher-manifest.json");

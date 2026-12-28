@@ -1357,7 +1357,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                     port: latestDetectedPort.port,
                     localPort: latestDetectedPort.port,
                   })
-                : t('terminal.detectedPort.label', { port: latestDetectedPort.port })}
+                : latestDetectedPort.processName
+                  ? t('terminal.detectedPort.labelWithProcess', {
+                      port: latestDetectedPort.port,
+                      process: latestDetectedPort.processName,
+                    })
+                  : t('terminal.detectedPort.label', { port: latestDetectedPort.port })}
             />
           </span>
           <div className="flex shrink-0 items-center gap-1">

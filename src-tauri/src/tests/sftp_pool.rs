@@ -15,6 +15,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         }
     }
 
@@ -64,6 +65,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         pool.invalidate(&request);
@@ -519,6 +521,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         assert_eq!(connection_key(&request), connection_key(&request));
@@ -540,6 +543,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let mut other = base.clone();
         other.username = "bob".to_string();
@@ -563,6 +567,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let with_none = RemoteConnectionRequest {
             password: None,
@@ -592,6 +597,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let with_none_password = RemoteConnectionRequest {
             password: None,
@@ -621,6 +627,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         let key = connection_key(&request);
@@ -666,6 +673,7 @@
             }),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         let key = connection_key(&request);
@@ -709,6 +717,7 @@
             }),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let identical = base.clone();
 
@@ -733,6 +742,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let second = RemoteConnectionRequest {
             host: "example.com".to_string(),
@@ -748,6 +758,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         assert_ne!(connection_key(&first), connection_key(&second));
@@ -766,6 +777,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let fourth = RemoteConnectionRequest {
             host: "example.com".to_string(),
@@ -781,6 +793,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         assert_ne!(connection_key(&third), connection_key(&fourth));
@@ -815,6 +828,7 @@
             }),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let second = RemoteConnectionRequest {
             host: "example.com".to_string(),
@@ -840,6 +854,7 @@
             }),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         assert_ne!(connection_key(&first), connection_key(&second));

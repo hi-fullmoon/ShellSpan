@@ -869,6 +869,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let pool = SftpPool::default();
         let request = CopyRemoteToRemoteRequest {

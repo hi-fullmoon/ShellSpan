@@ -507,6 +507,124 @@ pub(crate) async fn get_system_openssh_status() -> Result<crate::models::SystemO
 }
 
 #[tauri::command]
+pub(crate) async fn get_remote_helper_status(
+    app: AppHandle,
+    credentials: State<'_, crate::keychain::CredentialManager>,
+    mut connection: RemoteConnectionRequest,
+) -> Result<crate::models::RemoteHelperStatus, String> {
+    if connection.transport_mode == crate::models::SshTransportMode::Builtin {
+        resolve_keychain_key_for_remote(credentials.inner(), &mut connection)?;
+    }
+    let known_hosts = crate::known_hosts::known_hosts_path(&app)?;
+    let resource_dir = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::remote_helper::probe_remote_helper_status(
+            &connection,
+            &known_hosts,
+            resource_dir.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("failed to probe remote helper status: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn deploy_remote_helper(
+    app: AppHandle,
+    credentials: State<'_, crate::keychain::CredentialManager>,
+    helpers: State<'_, crate::remote_helper::RemoteHelperManager>,
+    mut connection: RemoteConnectionRequest,
+) -> Result<crate::models::RemoteHelperStatus, String> {
+    if connection.transport_mode == crate::models::SshTransportMode::Builtin {
+        resolve_keychain_key_for_remote(credentials.inner(), &mut connection)?;
+    }
+    connection.remote_helper_mode = crate::models::RemoteHelperMode::Enabled;
+    let known_hosts = crate::known_hosts::known_hosts_path(&app)?;
+    let resource_dir = app.path().resource_dir().ok();
+    let helpers = helpers.inner().clone();
+    let app_for_events = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        helpers.close_for_connection(&connection);
+        let status = crate::remote_helper::deploy_remote_helper(
+            &connection,
+            &known_hosts,
+            resource_dir.as_deref(),
+        )?;
+        if let Ok(client) =
+            helpers.ensure_connected(&connection, &known_hosts, resource_dir.as_deref(), false)
+        {
+            attach_helper_port_listener(&app_for_events, &connection, &client);
+        }
+        Ok(status)
+    })
+    .await
+    .map_err(|error| format!("failed to deploy remote helper: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn uninstall_remote_helper(
+    app: AppHandle,
+    credentials: State<'_, crate::keychain::CredentialManager>,
+    helpers: State<'_, crate::remote_helper::RemoteHelperManager>,
+    mut connection: RemoteConnectionRequest,
+) -> Result<crate::models::RemoteHelperStatus, String> {
+    if connection.transport_mode == crate::models::SshTransportMode::Builtin {
+        resolve_keychain_key_for_remote(credentials.inner(), &mut connection)?;
+    }
+    let known_hosts = crate::known_hosts::known_hosts_path(&app)?;
+    let helpers = helpers.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        helpers.close_for_connection(&connection);
+        crate::remote_helper::uninstall_remote_helper(&connection, &known_hosts)
+    })
+    .await
+    .map_err(|error| format!("failed to uninstall remote helper: {error}"))?
+}
+
+pub(crate) fn attach_helper_port_listener(
+    app: &AppHandle,
+    connection: &RemoteConnectionRequest,
+    client: &std::sync::Arc<crate::remote_helper::client::RemoteHelperClient>,
+) {
+    let event_app = app.clone();
+    let connection_key = crate::remote_helper::helper_connection_key(connection);
+    let host = connection.host.clone();
+    let port = connection.port;
+    let username = connection.username.clone();
+    client.set_port_event_handler(std::sync::Arc::new(move |ports| {
+        let payload = crate::models::RemoteHelperPortsEvent {
+            connection_key: connection_key.clone(),
+            host: host.clone(),
+            port,
+            username: username.clone(),
+            ports,
+        };
+        let _ = event_app.emit("remote-helper-ports", payload);
+    }));
+    let _ = client.subscribe_ports(2000);
+}
+
+fn spawn_helper_port_listener_if_ready(app: AppHandle, connection: RemoteConnectionRequest) {
+    if connection.remote_helper_mode != crate::models::RemoteHelperMode::Enabled {
+        return;
+    }
+    thread::spawn(move || {
+        let Ok(known_hosts) = crate::known_hosts::known_hosts_path(&app) else {
+            return;
+        };
+        let resource_dir = app.path().resource_dir().ok();
+        if let Ok(client) = crate::remote_helper::RemoteHelperManager::global().ensure_connected(
+            &connection,
+            &known_hosts,
+            resource_dir.as_deref(),
+            false,
+        ) {
+            attach_helper_port_listener(&app, &connection, &client);
+        }
+    });
+}
+
+#[tauri::command]
 pub(crate) async fn create_session(
     app: AppHandle,
     webview: tauri::Webview,
@@ -657,6 +775,9 @@ async fn create_remote_terminal_session(
         session_id, summary.title, summary.host, summary.port, summary.username
     );
     let connection_request = remote_connection_request_from_session(&request);
+    let helper_connection = (request.remote_helper_mode
+        == crate::models::RemoteHelperMode::Enabled)
+        .then(|| connection_request.clone());
     let interactive = request.auth_method == AuthMethod::KeyboardInteractive
         || request
             .jump_host
@@ -762,6 +883,9 @@ async fn create_remote_terminal_session(
                     });
                 }
             }
+            if let Some(helper_conn) = helper_connection {
+                spawn_helper_port_listener_if_ready(app.clone(), helper_conn);
+            }
             Ok(summary)
         }
         Err(create_error) => {
@@ -798,9 +922,10 @@ fn create_system_openssh_session_blocking(
             .clone()
             .unwrap_or_else(|| format!("ss-{}", &Uuid::new_v4().simple().to_string()[..16]));
         Some(
-            crate::persistent_session::build_persistent_tmux_command(
+            crate::persistent_session::build_persistent_session_command(
                 &name,
                 request.initial_directory.as_deref(),
+                request.remote_helper_mode == crate::models::RemoteHelperMode::Enabled,
             )
             .map_err(|message| CreateSessionError::Other { message })?,
         )
@@ -1022,6 +1147,7 @@ fn create_system_openssh_session_blocking(
     let binary_for_exit = binary.path.clone();
     let target_for_exit = target.clone();
     let socket_for_exit = control_socket.clone();
+    let app_for_helper = app.clone();
 
     thread::spawn(move || {
         let mut input_pump = {
@@ -1291,6 +1417,12 @@ fn create_system_openssh_session_blocking(
         let _ = worker_shutdown.send(());
     });
 
+    if request.remote_helper_mode == crate::models::RemoteHelperMode::Enabled {
+        spawn_helper_port_listener_if_ready(
+            app_for_helper,
+            remote_connection_request_from_session(&request),
+        );
+    }
     info!(
         "Created system OpenSSH session session_id={} host={} binary={}",
         session_id,
@@ -5855,6 +5987,7 @@ fn remote_connection_request_from_session(
         jump_host: request.jump_host.clone(),
         transport_mode: request.transport_mode,
         openssh_alias: request.openssh_alias.clone(),
+        remote_helper_mode: request.remote_helper_mode,
     }
 }
 

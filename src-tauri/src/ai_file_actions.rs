@@ -403,6 +403,7 @@ mod tests {
             updated_at: 1,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         database.insert_profile(&profile).unwrap();
 
@@ -419,6 +420,7 @@ mod tests {
             jump_host: Some(jump.clone()),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
 
         assert!(matches_direct_profile_route(

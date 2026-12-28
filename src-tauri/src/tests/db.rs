@@ -27,6 +27,7 @@ fn test_profile(id: &str, name: &str) -> ProfileRow {
         updated_at: 2000,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     }
 }
 
@@ -587,6 +588,7 @@ fn auth_method_serialization_roundtrip() {
         updated_at: 2000,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     db.insert_profile(&profile).unwrap();
 
@@ -618,6 +620,7 @@ fn jump_host_config_stored_as_json() {
         updated_at: 2000,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     db.insert_profile(&profile).unwrap();
 
@@ -724,6 +727,7 @@ fn profile_password_is_listed_with_password_kind_and_profile_key_type() {
         updated_at: 1,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     db.insert_profile(&profile).unwrap();
     db.upsert_key_credential(
@@ -767,6 +771,7 @@ fn clear_keychain_key_id_references_updates_matching_profiles() {
         updated_at: 1,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     db.insert_profile(&profile).unwrap();
 
@@ -807,6 +812,7 @@ fn key_reference_cleanup_includes_jump_hosts() {
             updated_at: 1,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
     db.insert_profile(&profile).unwrap();
 
@@ -968,8 +974,13 @@ fn migrates_legacy_profiles_table_and_revokes_identity_policies_on_transport_cha
     .unwrap();
 
     let mut updated = migrated;
+    assert_eq!(
+        updated.remote_helper_mode,
+        crate::models::RemoteHelperMode::Off
+    );
     updated.transport_mode = crate::models::SshTransportMode::SystemOpenSsh;
     updated.openssh_alias = Some("corp-bastion".to_string());
+    updated.remote_helper_mode = crate::models::RemoteHelperMode::Enabled;
     db.update_profile("legacy-1", &updated).unwrap();
 
     let reloaded = db.get_profile("legacy-1").unwrap().unwrap();
@@ -978,6 +989,10 @@ fn migrates_legacy_profiles_table_and_revokes_identity_policies_on_transport_cha
         crate::models::SshTransportMode::SystemOpenSsh
     );
     assert_eq!(reloaded.openssh_alias.as_deref(), Some("corp-bastion"));
+    assert_eq!(
+        reloaded.remote_helper_mode,
+        crate::models::RemoteHelperMode::Enabled
+    );
 
     let (sudo_count, sandbox_revision): (i64, String) = db
         .with_connection(|conn| {

@@ -27,6 +27,7 @@ fn profile(port: u16) -> ProfileRow {
         updated_at: 1,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     }
 }
 
@@ -286,6 +287,7 @@ fn linux_ssh_bubblewrap_acceptance() {
         jump_host: None,
         transport_mode: crate::models::SshTransportMode::Builtin,
         openssh_alias: None,
+        remote_helper_mode: crate::models::RemoteHelperMode::Off,
     };
     let (_trust, known_hosts) =
         crate::connection::trusted_known_hosts_fixture(&profile.host, profile.port);

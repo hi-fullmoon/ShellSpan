@@ -96,6 +96,7 @@ fn real_ssh_bash_startup_fallback_preserves_predecessor_until_attachment() {
             replaces_session_id: predecessor.map(str::to_owned),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
             persistent_session: false,
             persistent_session_name: None,
         };

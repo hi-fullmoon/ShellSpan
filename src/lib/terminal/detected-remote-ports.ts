@@ -2,6 +2,7 @@ export interface DetectedRemotePort {
   port: number;
   scheme: 'http' | 'https';
   detectedAt: number;
+  processName?: string;
 }
 
 // eslint-disable-next-line no-control-regex

@@ -238,6 +238,7 @@ fn diagnostic_ssh_handshake_obeys_total_deadline_and_cancellation() {
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let mut call = call(
             "inspect_host",

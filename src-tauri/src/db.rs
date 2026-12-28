@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     jump_host_config TEXT,
     transport_mode TEXT NOT NULL DEFAULT 'builtin' CHECK(transport_mode IN ('builtin', 'systemOpenSsh')),
     openssh_alias TEXT,
+    remote_helper_mode TEXT NOT NULL DEFAULT 'off' CHECK(remote_helper_mode IN ('off', 'enabled')),
     organization_json TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -560,6 +561,14 @@ impl Database {
             conn.execute("ALTER TABLE profiles ADD COLUMN openssh_alias TEXT", [])
                 .map_err(|e| format!("failed to add openssh_alias column: {e}"))?;
         }
+        if !columns.contains("remote_helper_mode") {
+            conn.execute(
+                "ALTER TABLE profiles ADD COLUMN remote_helper_mode TEXT NOT NULL DEFAULT 'off' \
+                 CHECK(remote_helper_mode IN ('off', 'enabled'))",
+                [],
+            )
+            .map_err(|e| format!("failed to add remote_helper_mode column: {e}"))?;
+        }
         Ok(())
     }
 
@@ -926,7 +935,7 @@ impl Database {
             .prepare(
                 "SELECT id, name, host, port, username, auth_method, \
                  keychain_key_id, jump_host_config, transport_mode, openssh_alias, \
-                 organization_json, created_at, updated_at \
+                 remote_helper_mode, organization_json, created_at, updated_at \
                  FROM profiles ORDER BY name",
             )
             .map_err(|e| format!("failed to prepare list_profiles: {e}"))?;
@@ -968,6 +977,18 @@ impl Database {
                     )),
                 )
             })?;
+        let remote_helper_str: String = row.get(10)?;
+        let remote_helper_mode = crate::models::RemoteHelperMode::from_db_str(&remote_helper_str)
+            .ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                10,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unknown remote_helper_mode: {remote_helper_str}"),
+                )),
+            )
+        })?;
         Ok(crate::models::ProfileRow {
             id: row.get(0)?,
             name: row.get(1)?,
@@ -979,9 +1000,10 @@ impl Database {
             jump_host_config: row.get(7)?,
             transport_mode,
             openssh_alias: row.get(9)?,
-            organization_json: row.get(10)?,
-            created_at: row.get(11)?,
-            updated_at: row.get(12)?,
+            remote_helper_mode,
+            organization_json: row.get(11)?,
+            created_at: row.get(12)?,
+            updated_at: row.get(13)?,
         })
     }
 
@@ -997,7 +1019,7 @@ impl Database {
             .query_row(
                 "SELECT id, name, host, port, username, auth_method, \
                  keychain_key_id, jump_host_config, transport_mode, openssh_alias, \
-                 organization_json, created_at, updated_at \
+                 remote_helper_mode, organization_json, created_at, updated_at \
                  FROM profiles WHERE id = ?1",
                 params![id],
                 Self::map_profile_row,
@@ -1015,8 +1037,8 @@ impl Database {
         conn.execute(
             "INSERT INTO profiles (id, name, host, port, username, auth_method, \
              keychain_key_id, jump_host_config, transport_mode, openssh_alias, \
-             organization_json, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             remote_helper_mode, organization_json, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 profile.id,
                 profile.name,
@@ -1028,6 +1050,7 @@ impl Database {
                 profile.jump_host_config,
                 profile.transport_mode.as_str(),
                 profile.openssh_alias,
+                profile.remote_helper_mode.as_str(),
                 profile.organization_json,
                 profile.created_at,
                 profile.updated_at,
@@ -1050,7 +1073,7 @@ impl Database {
             .execute(
                 "UPDATE profiles SET name=?2, host=?3, port=?4, username=?5, auth_method=?6, \
                  keychain_key_id=?7, jump_host_config=?8, transport_mode=?9, openssh_alias=?10, \
-                 organization_json=?11, created_at=?12, updated_at=?13 WHERE id=?1",
+                 remote_helper_mode=?11, organization_json=?12, created_at=?13, updated_at=?14 WHERE id=?1",
                 params![
                     id,
                     profile.name,
@@ -1062,6 +1085,7 @@ impl Database {
                     profile.jump_host_config,
                     profile.transport_mode.as_str(),
                     profile.openssh_alias,
+                    profile.remote_helper_mode.as_str(),
                     profile.organization_json,
                     profile.created_at,
                     profile.updated_at,

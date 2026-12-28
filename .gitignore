@@ -16,3 +16,4 @@ src-tauri/target
 /scripts/native-input/acceptance/credential-cleanup/target/
 /scripts/agent-sandbox/target/
 /src-tauri/resources/native-input*/generated/
+/remote-helper/target/

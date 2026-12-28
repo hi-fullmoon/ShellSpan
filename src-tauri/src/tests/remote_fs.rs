@@ -1545,6 +1545,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         }
     }
 
@@ -1775,6 +1776,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let (_known_hosts_temp, known_hosts) =
             crate::connection::trusted_known_hosts_fixture(&host, port);
@@ -1919,6 +1921,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let alias = RemoteConnectionRequest {
             host: "localhost".into(),
@@ -2226,6 +2229,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let (_known_hosts_temp, known_hosts) =
             crate::connection::trusted_known_hosts_fixture(&host, port);
@@ -2482,6 +2486,7 @@
             jump_host: None,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let other_host_connection = RemoteConnectionRequest {
             jump_host: Some(JumpHostConfig {

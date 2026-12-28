@@ -30,6 +30,7 @@ fn file_reference_isolated_ssh_production_listing() {
             updated_at: 1,
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         })
         .unwrap();
     let connected = crate::connection::connect_sftp(&connection, None, Some(&known_hosts)).unwrap();

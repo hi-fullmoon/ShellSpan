@@ -298,6 +298,43 @@ export interface SystemOpenSshStatus {
   supportsControlMaster: boolean;
 }
 
+export type RemoteHelperMode = 'off' | 'enabled';
+
+export type RemoteHelperState =
+  | 'disabled'
+  | 'notInstalled'
+  | 'deploying'
+  | 'ready'
+  | 'unsupported'
+  | 'error';
+
+export interface RemoteHelperStatus {
+  state: RemoteHelperState;
+  protocolVersion: number;
+  version?: string;
+  arch?: string;
+  remotePath?: string;
+  sha256?: string;
+  capabilities: string[];
+  message?: string;
+}
+
+export interface RemoteHelperListenPort {
+  port: number;
+  bindAddr: string;
+  protocol: string;
+  pid?: number;
+  processName?: string;
+}
+
+export interface RemoteHelperPortsEvent {
+  connectionKey: string;
+  host: string;
+  port: number;
+  username: string;
+  ports: RemoteHelperListenPort[];
+}
+
 export interface OpenSshConfigJumpHost {
   host: string;
   port: number;
@@ -337,6 +374,7 @@ export interface ConnectionProfile {
   jumpHost?: JumpHostConfig;
   transportMode?: SshTransportMode;
   opensshAlias?: string;
+  remoteHelperMode?: RemoteHelperMode;
   persistentSession?: boolean;
   group?: string;
   tags?: string[];
@@ -440,6 +478,7 @@ export interface SessionCreateRequest {
   jumpHost?: JumpHostConfig;
   transportMode?: SshTransportMode;
   opensshAlias?: string;
+  remoteHelperMode?: RemoteHelperMode;
   persistentSession?: boolean;
   persistentSessionName?: string;
   /** Ephemeral predecessor transport used for broker generation rollover. */
@@ -706,6 +745,7 @@ export interface RemoteConnectionRequest {
   jumpHost?: JumpHostConfig;
   transportMode?: SshTransportMode;
   opensshAlias?: string;
+  remoteHelperMode?: RemoteHelperMode;
 }
 
 export interface PortForwardStartRequest {
@@ -1248,6 +1288,7 @@ export interface ProfileRow {
   jumpHostConfig?: string; // JSON serialized JumpHostConfig
   transportMode?: SshTransportMode;
   opensshAlias?: string;
+  remoteHelperMode?: RemoteHelperMode;
   organizationJson?: string; // JSON serialized non-secret organization metadata
   createdAt: number;
   updatedAt: number;

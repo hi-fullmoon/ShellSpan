@@ -576,6 +576,7 @@ mod tests {
             jump_host: Some(jump.clone()),
             transport_mode: crate::models::SshTransportMode::Builtin,
             openssh_alias: None,
+            remote_helper_mode: crate::models::RemoteHelperMode::Off,
         };
         let error = connect_sftp(&connection, None, Some(&known_hosts))
             .err()

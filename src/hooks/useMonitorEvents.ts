@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { listen, type Event, type UnlistenFn } from '@tauri-apps/api/event';
 import { useMonitorStore } from '@/stores/monitorStore';
 import { useTerminalStore } from '@/stores/terminalStore';
-import type { ClosedEvent, DisconnectEvent } from '@/types';
+import type { ClosedEvent, DisconnectEvent, RemoteHelperPortsEvent } from '@/types';
 import { createLogger } from '@/lib/logger';
 import { usePortForwardStore } from '@/stores/portForwardStore';
 
@@ -24,6 +24,7 @@ export function useMonitorEvents(): void {
   useEffect(() => {
     let disposed = false;
     let unlistenClosed: UnlistenFn | undefined;
+    let unlistenHelperPorts: UnlistenFn | undefined;
 
     const handleClosed = (event: Event<ClosedEvent>): void => {
       const payload = event.payload;
@@ -64,9 +65,44 @@ export function useMonitorEvents(): void {
         logger.error('Failed to register ssh-closed listener', error);
       });
 
+    listen<RemoteHelperPortsEvent>('remote-helper-ports', (event) => {
+      const payload = event.payload;
+      const store = useTerminalStore.getState();
+      const now = Date.now();
+      for (const session of store.sessions) {
+        if (
+          session.status !== 'connected'
+          || session.host !== payload.host
+          || session.port !== payload.port
+          || session.username !== payload.username
+        ) {
+          continue;
+        }
+        for (const entry of payload.ports) {
+          store.addDetectedRemotePort(session.sessionId, {
+            port: entry.port,
+            scheme: entry.port === 443 || entry.port === 8443 ? 'https' : 'http',
+            detectedAt: now,
+            processName: entry.processName,
+          });
+        }
+      }
+    })
+      .then((unlistenFn) => {
+        if (disposed) {
+          unlistenFn();
+          return;
+        }
+        unlistenHelperPorts = unlistenFn;
+      })
+      .catch((error) => {
+        logger.error('Failed to register remote-helper-ports listener', error);
+      });
+
     return () => {
       disposed = true;
       unlistenClosed?.();
+      unlistenHelperPorts?.();
     };
   }, []);
 }
