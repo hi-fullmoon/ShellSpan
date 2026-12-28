@@ -14,9 +14,15 @@ use crate::remote_helper::assets::{
     EXPECTED_PROTOCOL_VERSION,
 };
 
-const REMOTE_CACHE_SUBDIR: &str = ".cache/shellspan-helper";
 const SHORT_EXEC_TIMEOUT: Duration = Duration::from_secs(15);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn remote_helper_subdir() -> String {
+    format!(
+        "{}/helper",
+        crate::path_utils::remote_server_directory_name()
+    )
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct RemoteHostProbe {
@@ -262,7 +268,7 @@ pub(crate) fn probe_remote_helper_status(
     }
 
     let target_path = install_path_for(
-        &format!("{}/{REMOTE_CACHE_SUBDIR}", probe.home),
+        &format!("{}/{}", probe.home, remote_helper_subdir()),
         &asset.version,
         &asset.sha256,
     );
@@ -335,9 +341,11 @@ pub(crate) fn uninstall_remote_helper(
     known_hosts: &Path,
 ) -> Result<RemoteHelperStatus, String> {
     let probe = probe_remote_host(connection, known_hosts)?;
+    let expected_suffix = format!("/{}", remote_helper_subdir());
     for root in candidate_install_roots(&probe) {
-        // Safety guard: only ever delete a directory ending with /shellspan-helper.
-        if !root.ends_with("/shellspan-helper") {
+        // Safety guard: only ever delete the managed `helper` subdirectory under
+        // `.shellspan[-dev]-server`, never touching sibling runtime directories.
+        if !root.ends_with(&expected_suffix) {
             continue;
         }
         let cmd = format!("rm -rf -- {}", shell_quote(&root));
@@ -362,11 +370,12 @@ pub(crate) fn uninstall_remote_helper(
 }
 
 fn candidate_install_roots(probe: &RemoteHostProbe) -> Vec<String> {
-    let mut roots = vec![format!("{}/{REMOTE_CACHE_SUBDIR}", probe.home)];
+    let subdir = remote_helper_subdir();
+    let mut roots = vec![format!("{}/{subdir}", probe.home)];
     if let Some(xdg) = probe.xdg_runtime_dir.as_deref() {
         // Only allow owner-scoped XDG_RUNTIME_DIR, never global /tmp.
         if xdg != "/tmp" && !xdg.starts_with("/tmp/") {
-            roots.push(format!("{xdg}/shellspan-helper"));
+            roots.push(format!("{xdg}/{subdir}"));
         }
     }
     roots
@@ -388,6 +397,10 @@ fn deploy_to_root(
         }
     }
 
+    let server_dir = Path::new(install_root)
+        .parent()
+        .and_then(|p| p.to_str())
+        .unwrap_or(install_root);
     let version_dir = Path::new(&final_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -396,7 +409,8 @@ fn deploy_to_root(
 
     // Stream binary directly over SSH stdin -> temp file (zero remote internet needed).
     let upload_cmd = format!(
-        "umask 077 && mkdir -p -- {root} {vdir} && chmod 700 -- {root} {vdir} && cat > {tmp}",
+        "umask 077 && mkdir -p -- {sdir} {root} {vdir} && chmod 700 -- {sdir} {root} {vdir} && cat > {tmp}",
+        sdir = shell_quote(server_dir),
         root = shell_quote(install_root),
         vdir = shell_quote(version_dir),
         tmp = shell_quote(&tmp_path),
@@ -682,6 +696,7 @@ mod tests {
 
     #[test]
     fn parses_probe_output_and_excludes_global_tmp_from_install_roots() {
+        let subdir = remote_helper_subdir();
         let probe = parse_probe_stdout("Linux\nx86_64\n/home/deploy\n/run/user/1000\n").unwrap();
         assert_eq!(probe.os, "Linux");
         assert_eq!(probe.arch, "x86_64");
@@ -690,15 +705,15 @@ mod tests {
         assert_eq!(
             candidate_install_roots(&probe),
             vec![
-                "/home/deploy/.cache/shellspan-helper",
-                "/run/user/1000/shellspan-helper",
+                format!("/home/deploy/{subdir}"),
+                format!("/run/user/1000/{subdir}"),
             ]
         );
 
         let tmp_probe = parse_probe_stdout("Linux\naarch64\n/root\n/tmp/xdg\n").unwrap();
         assert_eq!(
             candidate_install_roots(&tmp_probe),
-            vec!["/root/.cache/shellspan-helper"]
+            vec![format!("/root/{subdir}")]
         );
 
         assert!(parse_probe_stdout("Linux\nx86_64\nrelative/path\n").is_err());
@@ -707,13 +722,13 @@ mod tests {
     #[test]
     fn builds_deterministic_install_path_and_safe_shell_quoting() {
         let p = install_path_for(
-            "/home/dev/.cache/shellspan-helper",
+            "/home/dev/.shellspan-server/helper",
             "0.1.0",
             "abcdef0123456789ffff",
         );
         assert_eq!(
             p,
-            "/home/dev/.cache/shellspan-helper/0.1.0-abcdef012345/shellspan-helper"
+            "/home/dev/.shellspan-server/helper/0.1.0-abcdef012345/shellspan-helper"
         );
         assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
     }

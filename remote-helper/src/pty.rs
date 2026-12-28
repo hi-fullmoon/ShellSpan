@@ -111,20 +111,27 @@ fn default_socket_path() -> io::Result<PathBuf> {
         }
     }
     if let Ok(exe) = std::env::current_exe() {
-        // Binary lives at <install_root>/<version>-<hash>/shellspan-helper.
+        // Binary lives at <server_dir>/helper/<version>-<hash>/shellspan-helper.
         if let Some(install_root) = exe.parent().and_then(|p| p.parent()) {
-            if install_root
+            let is_managed_helper_root = install_root
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|name| name == "shellspan-helper")
-            {
+                .is_some_and(|name| name == "helper")
+                && install_root
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| {
+                        name == ".shellspan-server" || name == ".shellspan-dev-server"
+                    });
+            if is_managed_helper_root {
                 return Ok(install_root.join("run/pty.sock"));
             }
         }
     }
     let home = std::env::var("HOME")
         .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "HOME environment variable unset"))?;
-    Ok(PathBuf::from(home).join(".cache/shellspan-helper/run/pty.sock"))
+    Ok(PathBuf::from(home).join(".shellspan-server/helper/run/pty.sock"))
 }
 
 pub fn validate_session_name(name: &str) -> Result<(), String> {
@@ -258,7 +265,7 @@ impl ManagedPty {
                 libc::setsid();
                 #[cfg(target_os = "linux")]
                 {
-                    let _ = libc::ioctl(slave, libc::TIOCSCTTY as libc::c_ulong, 0);
+                    let _ = libc::ioctl(slave, libc::TIOCSCTTY as _, 0);
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -377,7 +384,7 @@ impl ManagedPty {
             ws_ypixel: 0,
         };
         unsafe {
-            let _ = libc::ioctl(self.master_fd, libc::TIOCSWINSZ as libc::c_ulong, &ws);
+            let _ = libc::ioctl(self.master_fd, libc::TIOCSWINSZ as _, &ws);
         }
     }
 
@@ -629,13 +636,7 @@ fn ensure_daemon_connected(socket_path: &Path) -> io::Result<UnixStream> {
 
 fn current_terminal_size() -> (u16, u16) {
     let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    let rc = unsafe {
-        libc::ioctl(
-            libc::STDIN_FILENO,
-            libc::TIOCGWINSZ as libc::c_ulong,
-            &mut ws,
-        )
-    };
+    let rc = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCGWINSZ as _, &mut ws) };
     if rc == 0 && ws.ws_col > 0 && ws.ws_row > 0 {
         (ws.ws_col, ws.ws_row)
     } else {

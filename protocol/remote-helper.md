@@ -103,12 +103,12 @@ On failure:
 
 When a profile enables both **Remote Helper** and **Persistent Session**, ShellSpan launches a 3-tier progressive session bootstrap:
 
-1. `shellspan-helper pty-attach --name ss-<hex> [--cwd <dir>]`: connects to `~/.cache/shellspan-helper/run/pty.sock` (`0600`), spawning `shellspan-helper pty-daemon` on demand. Maintains a `256 KiB` scrollback ring buffer per session, preserves processes across network drops, forwards `SIGWINCH` resizes, and exits automatically 60 seconds after the last PTY exits.
+1. `shellspan-helper pty-attach --name ss-<hex> [--cwd <dir>]`: connects to `~/.shellspan[-dev]-server/helper/run/pty.sock` (`0600`), spawning `shellspan-helper pty-daemon` on demand. Maintains a `256 KiB` scrollback ring buffer per session, preserves processes across network drops, forwards `SIGWINCH` resizes, and exits automatically 60 seconds after the last PTY exits.
 2. Fallback to managed `tmux` (`ss-<hex>`) if `shellspan-helper` is not installed yet.
 3. Fallback to standard login shell (`exec "${SHELL:-/bin/sh}" -l`) if neither is installed.
 
 ## 6. Deployment & Integrity
 
-- Default remote install root: `$HOME/.cache/shellspan-helper/<version>-<sha256_prefix12>/shellspan-helper` (`0700` dir & executable).
+- Default remote install root: `$HOME/.shellspan-server/helper/<version>-<sha256_prefix12>/shellspan-helper` (development builds use `$HOME/.shellspan-dev-server/helper/...`; `0700` dir & executable).
 - Binaries are written to a sibling `.tmp` file, SHA-256 verified against the local manifest, `chmod 0700`, atomically renamed, and validated via `shellspan-helper self-check`.
 - Never installs to world-writable `/tmp`. If `$HOME` is mounted `noexec`, deployment fails closed (or uses an owner-only `0700` `$XDG_RUNTIME_DIR` fallback when permitted).

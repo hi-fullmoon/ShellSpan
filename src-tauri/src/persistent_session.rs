@@ -72,13 +72,14 @@ pub(crate) fn build_persistent_session_command(
         }
         _ => String::new(),
     };
+    let server_dir = crate::path_utils::remote_server_directory_name();
     Ok(format!(
         "SS_HELPER=''; \
-         for p in \"$HOME/.cache/shellspan-helper\"/*/shellspan-helper; do \
+         for p in \"$HOME/{server_dir}/helper\"/*/shellspan-helper; do \
            if [ -x \"$p\" ]; then SS_HELPER=\"$p\"; fi; \
          done; \
          if [ -z \"$SS_HELPER\" ] && [ -n \"${{XDG_RUNTIME_DIR:-}}\" ] && [ \"${{XDG_RUNTIME_DIR#/tmp}}\" = \"$XDG_RUNTIME_DIR\" ]; then \
-           for p in \"$XDG_RUNTIME_DIR/shellspan-helper\"/*/shellspan-helper; do \
+           for p in \"$XDG_RUNTIME_DIR/{server_dir}/helper\"/*/shellspan-helper; do \
              if [ -x \"$p\" ]; then SS_HELPER=\"$p\"; fi; \
            done; \
          fi; \
