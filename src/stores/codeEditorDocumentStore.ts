@@ -1,5 +1,8 @@
 import type { EditorState } from '@codemirror/state';
 import { create } from 'zustand';
+import { recordMemoryBreadcrumb } from '@/lib/host/memory-breadcrumbs';
+import { registerMemoryInventoryProvider } from '@/lib/host/memory-inventory';
+import { registerMemoryPressureHandler } from '@/lib/host/memory-pressure';
 import type {
   FileEditReadOnlyReason,
   ReadEditableFileResponse,
@@ -78,6 +81,48 @@ export function clearCachedEditorState(key: string): void {
 
 export function clearAllCachedEditorStates(): void {
   editorStateCache.clear();
+}
+
+export interface CodeEditorMemoryStats {
+  readonly documentCount: number;
+  readonly dirtyDocumentCount: number;
+  readonly cachedEditorStates: number;
+  readonly estimatedTextBytes: number;
+}
+
+export function getCodeEditorMemoryStats(): CodeEditorMemoryStats {
+  const documents = useCodeEditorDocumentStore.getState().documents;
+  let documentCount = 0;
+  let dirtyDocumentCount = 0;
+  let estimatedTextBytes = 0;
+  for (const doc of Object.values(documents)) {
+    documentCount += 1;
+    if (doc.dirty) dirtyDocumentCount += 1;
+    // UTF-16 string storage approximation; draftContent shares the same string
+    // reference as baseContent when clean, so only count it separately when dirty.
+    estimatedTextBytes += doc.baseContent.length * 2;
+    if (doc.draftContent !== doc.baseContent) {
+      estimatedTextBytes += doc.draftContent.length * 2;
+    }
+  }
+  return {
+    documentCount,
+    dirtyDocumentCount,
+    cachedEditorStates: editorStateCache.size,
+    estimatedTextBytes,
+  };
+}
+
+/** Evicts cached CodeMirror EditorState instances for clean documents outside `keepKeys`. */
+export function pruneCleanCachedEditorStates(keepKeys?: ReadonlySet<string>): number {
+  const dirtyKeys = buildDirtyKeySet(useCodeEditorDocumentStore.getState().documents);
+  let evicted = 0;
+  for (const key of [...editorStateCache.keys()]) {
+    if (dirtyKeys.has(key) || keepKeys?.has(key)) continue;
+    editorStateCache.delete(key);
+    evicted += 1;
+  }
+  return evicted;
 }
 
 export interface CodeEditorDocumentStoreState {
@@ -178,6 +223,12 @@ export const useCodeEditorDocumentStore = create<CodeEditorDocumentStoreState>()
     set((state) => ({
       documents: { ...state.documents, [key]: nextRecord },
     }));
+    if (!existing) {
+      recordMemoryBreadcrumb('editor.open', {
+        bytes: loaded.size,
+        largeFileMode: loaded.largeFileMode,
+      });
+    }
     return nextRecord;
   },
 
@@ -298,12 +349,17 @@ export const useCodeEditorDocumentStore = create<CodeEditorDocumentStoreState>()
 
   closeDocument: (key) => {
     editorStateCache.delete(key);
+    let removed = false;
     set((state) => {
       if (!(key in state.documents)) return state;
+      removed = true;
       const next = { ...state.documents };
       delete next[key];
       return { documents: next };
     });
+    if (removed) {
+      recordMemoryBreadcrumb('editor.close', { count: 1 });
+    }
   },
 
   closeDocuments: (keys) => {
@@ -311,6 +367,7 @@ export const useCodeEditorDocumentStore = create<CodeEditorDocumentStoreState>()
     for (const key of keys) {
       editorStateCache.delete(key);
     }
+    let removedCount = 0;
     set((state) => {
       let changed = false;
       const next = { ...state.documents };
@@ -318,10 +375,14 @@ export const useCodeEditorDocumentStore = create<CodeEditorDocumentStoreState>()
         if (key in next) {
           delete next[key];
           changed = true;
+          removedCount += 1;
         }
       }
       return changed ? { documents: next } : state;
     });
+    if (removedCount > 0) {
+      recordMemoryBreadcrumb('editor.close', { count: removedCount });
+    }
   },
 
   resetAll: () => {
@@ -329,3 +390,6 @@ export const useCodeEditorDocumentStore = create<CodeEditorDocumentStoreState>()
     set({ documents: {} });
   },
 }));
+
+registerMemoryInventoryProvider('editor', getCodeEditorMemoryStats);
+registerMemoryPressureHandler('editor', () => pruneCleanCachedEditorStates());

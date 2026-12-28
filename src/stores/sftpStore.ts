@@ -5,7 +5,11 @@ import {
   clearDirectoryListRequestIdsForConnection,
   nextDirectoryListRequestId,
 } from '@/hooks/utils';
-import { invalidateDirectoryListingCacheByConnectionId } from '@/lib/sftp/directory-listing-cache';
+import {
+  getDirectoryListingCacheStats,
+  invalidateDirectoryListingCacheByConnectionId,
+} from '@/lib/sftp/directory-listing-cache';
+import { registerMemoryInventoryProvider } from '@/lib/host/memory-inventory';
 import type {
   ConnectionProfile,
   LocalFileEntry,
@@ -1100,3 +1104,18 @@ export const useSftpStore = create<SftpState>()((set) => ({
       })),
     })),
 }));
+
+registerMemoryInventoryProvider('sftp', () => {
+  const connections = useSftpStore.getState().connections;
+  let totalLoadedEntries = 0;
+  for (const conn of connections) {
+    totalLoadedEntries += conn.localEntries.length + conn.remoteEntries.length;
+  }
+  const cacheStats = getDirectoryListingCacheStats();
+  return {
+    connectionTabs: connections.length,
+    totalLoadedEntries,
+    cachedDirectories: cacheStats.cachedDirectories,
+    cachedEntries: cacheStats.totalCachedEntries,
+  };
+});

@@ -468,6 +468,27 @@ function decodeBufferChunks(buffer: TerminalOutputBuffer, startIndex: number): s
   return parts.join('');
 }
 
+export interface TerminalOutputBufferMemoryStats {
+  readonly bufferCount: number;
+  readonly totalBytes: number;
+  readonly listenerGroups: number;
+}
+
+export function getTerminalOutputBufferMemoryStats(): TerminalOutputBufferMemoryStats {
+  let totalBytes = 0;
+  for (const buffer of buffers.values()) {
+    totalBytes += buffer.byteLength;
+    if (buffer.contextCache) {
+      totalBytes += buffer.contextCache.snapshot.content.length * 2;
+    }
+  }
+  return {
+    bufferCount: buffers.size,
+    totalBytes,
+    listenerGroups: outputListeners.size,
+  };
+}
+
 function isIncrementalAppendBoundarySafe(raw: string, normalized: string): boolean {
   return raw.endsWith('\n')
     && !hasIncompleteAnsiSequence(raw)

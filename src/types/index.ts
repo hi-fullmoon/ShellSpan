@@ -1316,11 +1316,14 @@ export type AppProcessRole =
   | 'networking'
   | 'other';
 
+export type AppMemoryMetric = 'footprint' | 'rss';
+
 export interface AppProcessDetail {
   pid: number;
   role: AppProcessRole;
   name?: string;
   rssBytes: number;
+  footprintBytes?: number;
   vszBytes: number;
   cpuPercent: number;
   threads?: number;
@@ -1329,12 +1332,16 @@ export interface AppProcessDetail {
 export interface AppProcessInfo {
   pid: number;
   rssBytes: number;
+  footprintBytes?: number;
+  memoryMetric?: AppMemoryMetric;
   vszBytes: number;
   cpuPercent: number;
   threads?: number;
   uptimeSecs: number;
   mainRssBytes?: number;
   webviewRssBytes?: number;
+  mainFootprintBytes?: number;
+  webviewFootprintBytes?: number;
   processes?: AppProcessDetail[];
 }
 

@@ -1,15 +1,20 @@
 import { create } from 'zustand';
-import type { DisconnectEvent, HealthStatus, SystemHealth } from '@/types';
+import type { AppMemoryMetric, DisconnectEvent, HealthStatus, SystemHealth } from '@/types';
 import { invokeGetSystemHealth } from '@/lib/ipc/tauri';
 import { deriveHealthStatus } from '@/lib/host/monitor';
+import { registerMemoryWatermarkReader } from '@/lib/host/memory-breadcrumbs';
+import { memoryFlightRecorder, resolveAppMemoryBytes } from '@/lib/host/memory-flight-recorder';
 
 export const MONITOR_POLL_INTERVAL_MS = 2000;
+export const MONITOR_BACKGROUND_POLL_INTERVAL_MS = 15_000;
 export const MONITOR_HISTORY_LIMIT = 60;
 export const MONITOR_DISCONNECT_LIMIT = 20;
 
 export interface MonitorSample {
   ts: number;
   rssBytes: number;
+  footprintBytes?: number;
+  metric?: AppMemoryMetric;
   cpuPercent: number;
 }
 
@@ -25,7 +30,7 @@ interface MonitorState {
   disconnectEvents: DisconnectEvent[];
   recordDisconnect: (event: DisconnectEvent) => void;
   setPaused: (paused: boolean) => void;
-  refresh: () => Promise<void>;
+  refresh: (options?: { readonly background?: boolean }) => Promise<void>;
   clear: () => void;
 }
 
@@ -51,19 +56,23 @@ export const useMonitorStore = create<MonitorState>()((set, get) => ({
 
   setPaused: (paused) => set({ paused }),
 
-  refresh: async () => {
+  refresh: async (options) => {
     if (get().paused) {
       return;
     }
-    if (get().snapshot === undefined) {
+    if (!options?.background && get().snapshot === undefined) {
       set({ loading: true });
     }
     try {
       const snapshot = await invokeGetSystemHealth();
       const ts = Date.now();
+      const resolved = resolveAppMemoryBytes(snapshot);
+      memoryFlightRecorder.observe(snapshot, ts);
       const sample: MonitorSample = {
         ts,
         rssBytes: snapshot.app.rssBytes,
+        ...(resolved.metric === 'footprint' ? { footprintBytes: resolved.totalBytes } : {}),
+        metric: resolved.metric,
         cpuPercent: snapshot.app.cpuPercent,
       };
       set((state) => {
@@ -82,6 +91,9 @@ export const useMonitorStore = create<MonitorState>()((set, get) => ({
         };
       });
     } catch (error) {
+      if (options?.background) {
+        return;
+      }
       set({
         error: error instanceof Error ? error.message : String(error),
         status: 'error',
@@ -90,7 +102,8 @@ export const useMonitorStore = create<MonitorState>()((set, get) => ({
     }
   },
 
-  clear: () =>
+  clear: () => {
+    memoryFlightRecorder.reset();
     set({
       snapshot: undefined,
       history: [],
@@ -98,5 +111,16 @@ export const useMonitorStore = create<MonitorState>()((set, get) => ({
       error: undefined,
       lastUpdatedAt: undefined,
       disconnectEvents: [],
-    }),
+    });
+  },
 }));
+
+registerMemoryWatermarkReader(() => {
+  const snapshot = useMonitorStore.getState().snapshot;
+  if (!snapshot) return {};
+  const resolved = resolveAppMemoryBytes(snapshot);
+  return {
+    rssBytes: snapshot.app.rssBytes,
+    ...(resolved.metric === 'footprint' ? { footprintBytes: resolved.totalBytes } : {}),
+  };
+});

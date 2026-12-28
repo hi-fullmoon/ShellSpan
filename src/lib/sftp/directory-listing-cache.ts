@@ -1,4 +1,5 @@
 import type { RemoteDirectoryListing } from '@/types';
+import { registerMemoryPressureHandler } from '@/lib/host/memory-pressure';
 
 // Short-lived cache of remote directory listings so back/forward navigation
 // and revisiting a folder render instantly; the caller always revalidates
@@ -130,9 +131,27 @@ export function invalidateDirectoryListingCacheByConnectionId(
   }
 }
 
+export interface DirectoryListingCacheStats {
+  readonly cachedDirectories: number;
+  readonly totalCachedEntries: number;
+}
+
+export function getDirectoryListingCacheStats(): DirectoryListingCacheStats {
+  return {
+    cachedDirectories: cache.size,
+    totalCachedEntries,
+  };
+}
+
 // Test isolation: the cache is module-level, so without an explicit reset
 // one test's listing would leak into the next test sharing a connection id.
 export function clearDirectoryListingCache(): void {
   cache.clear();
   totalCachedEntries = 0;
 }
+
+registerMemoryPressureHandler('sftp', () => {
+  const cleared = cache.size;
+  clearDirectoryListingCache();
+  return cleared;
+});
