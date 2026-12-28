@@ -160,7 +160,7 @@ export function PreflightStepRow({
         <div className="pt-1 pl-4.5">
           <Button
             size="sm"
-            variant="outline"
+            variant="soft"
             disabled={trustDisabled}
             onClick={() => onTrust(step.host!, step.port!, step.fingerprint)}
           >

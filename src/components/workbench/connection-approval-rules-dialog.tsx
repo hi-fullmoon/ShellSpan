@@ -116,7 +116,7 @@ export function ConnectionApprovalRulesDialog({
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant="soft"
               disabled={disabled}
               aria-label={triggerAriaLabel}
               className={triggerClassName}

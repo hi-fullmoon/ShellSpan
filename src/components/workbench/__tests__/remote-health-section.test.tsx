@@ -46,8 +46,8 @@ describe('RemoteHealthSection authorization', () => {
       'flex', 'flex-col', 'gap-3', '@min-[640px]/remote-health:flex-row', '@min-[640px]/remote-health:items-center',
     );
     const button = screen.getByRole('button', { name: 'remoteHealth.collect' });
-    expect(button).toHaveAttribute('data-variant', 'secondary');
-    expect(button).toHaveClass('h-8', 'bg-secondary', 'gap-1');
+    expect(button).toHaveAttribute('data-variant', 'soft');
+    expect(button).toHaveClass('h-8', 'rounded-lg', 'gap-1');
     expect(button).not.toHaveClass('border');
     expect(button.closest('[data-slot="card-action"]')).toHaveClass(
       'shrink-0',

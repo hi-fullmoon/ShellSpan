@@ -449,7 +449,7 @@ export function ConnectionSudoPolicyDialog({
         <DialogTrigger
           render={
             <Button
-              variant="outline"
+              variant="soft"
               size="sm"
               disabled={disabled}
               aria-label={triggerAriaLabel}
@@ -732,7 +732,7 @@ export function ConnectionSudoPolicyDialog({
                               key={preset.baseId}
                               type="button"
                               size="xs"
-                              variant="secondary"
+                              variant="soft"
                               disabled={saving}
                               onClick={() => addPreset(preset)}
                             >

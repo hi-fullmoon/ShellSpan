@@ -91,7 +91,7 @@ function TextCopyButton({ text, label, errorLabel, size = 'sm' }: {
   return (
     <Button
       type="button"
-      variant="outline"
+      variant="soft"
       size={size}
       aria-label={activeLabel}
       onClick={() => { void copy(text); }}
@@ -732,7 +732,7 @@ export function ConnectionSandboxDialog({
           <DialogTrigger
             render={
               <Button
-                variant="outline"
+                variant="soft"
                 size="sm"
                 disabled={disabled}
                 aria-label={triggerAriaLabel}
@@ -891,7 +891,7 @@ export function ConnectionSandboxDialog({
                           key={preset}
                           type="button"
                           size="xs"
-                          variant={selectedPath === preset ? 'secondary' : 'outline'}
+                          variant={selectedPath === preset ? 'default' : 'soft'}
                           disabled={!ready}
                           className="h-6 px-2 font-mono text-[11px]"
                           onClick={() => {
@@ -916,7 +916,7 @@ export function ConnectionSandboxDialog({
                           key={preset}
                           type="button"
                           size="xs"
-                          variant={selectedPath === preset ? 'secondary' : 'outline'}
+                          variant={selectedPath === preset ? 'default' : 'soft'}
                           disabled={!ready}
                           className="h-6 px-2 font-mono text-[11px]"
                           onClick={() => {
@@ -964,7 +964,7 @@ export function ConnectionSandboxDialog({
                       {effectiveStrictL3 && (
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="soft"
                           size="xs"
                           disabled={!ready}
                           className="self-start"
@@ -1280,7 +1280,7 @@ export function ConnectionSandboxDialog({
                           {profile && report?.deployScript ? (
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="xs"
                               disabled={!ready || !effectiveStrictL3 || !valid}
                               data-testid="connection-sandbox-deploy-open-terminal"
@@ -1293,7 +1293,7 @@ export function ConnectionSandboxDialog({
                           ) : profile ? (
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="xs"
                               disabled={!ready}
                               data-testid="connection-sandbox-deploy-open-terminal"
@@ -1433,7 +1433,7 @@ export function ConnectionSandboxDialog({
                                 <CopyButton
                                   key={report.installCommand}
                                   text={report.installCommand}
-                                  variant="outline"
+                                  variant="soft"
                                   size="sm"
                                   label={t('connection.sandbox.copyInstall')}
                                   errorLabel={t('connection.sandbox.copyFailed')}
@@ -1441,7 +1441,7 @@ export function ConnectionSandboxDialog({
                                 {profile && (
                                   <Button
                                     type="button"
-                                    variant="outline"
+                                    variant="soft"
                                     size="sm"
                                     disabled={!ready}
                                     data-testid="connection-sandbox-install-open-terminal"
@@ -1511,7 +1511,7 @@ export function ConnectionSandboxDialog({
                             {workspaceWriteOnlyFailed && (
                               <Button
                                 type="button"
-                                variant={suggestedLightweightHome && selectedPath !== suggestedLightweightHome ? 'outline' : 'default'}
+                                variant={suggestedLightweightHome && selectedPath !== suggestedLightweightHome ? 'soft' : 'default'}
                                 size="sm"
                                 disabled={!ready}
                                 data-testid="connection-sandbox-edit-workspace"
@@ -1522,7 +1522,7 @@ export function ConnectionSandboxDialog({
                             )}
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="sm"
                               disabled={!ready}
                               data-testid="connection-sandbox-switch-readonly"
@@ -1532,7 +1532,7 @@ export function ConnectionSandboxDialog({
                             </Button>
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="sm"
                               disabled={!ready}
                               data-testid="connection-sandbox-switch-guarded"
@@ -1556,7 +1556,7 @@ export function ConnectionSandboxDialog({
                             {effectiveStrictL3 ? (
                               <Button
                                 type="button"
-                                variant="outline"
+                                variant="soft"
                                 size="sm"
                                 disabled={!ready}
                                 data-testid="connection-sandbox-switch-lightweight-remediation"
@@ -1567,7 +1567,7 @@ export function ConnectionSandboxDialog({
                             ) : (
                               <Button
                                 type="button"
-                                variant="outline"
+                                variant="soft"
                                 size="sm"
                                 disabled={!ready}
                                 data-testid="connection-sandbox-switch-readonly-remediation"
@@ -1578,7 +1578,7 @@ export function ConnectionSandboxDialog({
                             )}
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="sm"
                               disabled={!ready}
                               data-testid="connection-sandbox-switch-guarded-remediation"
@@ -1625,7 +1625,7 @@ export function ConnectionSandboxDialog({
                                 {!manualPrereqOnly && (
                                   <Button
                                     type="button"
-                                    variant={executorAndBwrapReady && startFailureReason !== 'executorOutdated' ? 'outline' : 'default'}
+                                    variant={executorAndBwrapReady && startFailureReason !== 'executorOutdated' ? 'soft' : 'default'}
                                     size="sm"
                                     disabled={!ready || !effectiveStrictL3 || !valid}
                                     data-testid="connection-sandbox-deploy-now"
@@ -1641,7 +1641,7 @@ export function ConnectionSandboxDialog({
                                 {profile && (
                                   <Button
                                     type="button"
-                                    variant="outline"
+                                    variant="soft"
                                     size="sm"
                                     disabled={!ready || !effectiveStrictL3 || !valid}
                                     data-testid="connection-sandbox-script-open-terminal"
@@ -1743,7 +1743,7 @@ export function ConnectionSandboxDialog({
                                   <Button
                                     type="button"
                                     size="xs"
-                                    variant="outline"
+                                    variant="soft"
                                     disabled={!ready}
                                     onClick={() => void trust(step.host!, step.port!, step.fingerprint)}
                                   >

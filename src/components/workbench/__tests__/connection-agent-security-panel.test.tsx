@@ -82,13 +82,25 @@ describe('ConnectionAgentSecurityPanel', () => {
 
     const sandboxCard = screen.getByTestId('connection-security-sandbox-card');
     const sudoCard = screen.getByTestId('connection-security-sudo-card');
+    const memoryCard = screen.getByTestId('connection-security-memory-card');
+    const approvalRulesCard = screen.getByTestId('connection-security-approval-rules-card');
 
     const sandboxAction = sandboxCard.querySelector('[data-slot="card-action"] button');
     const sudoAction = sudoCard.querySelector('[data-slot="card-action"] button');
+    const memoryAction = memoryCard.querySelector('[data-slot="card-action"] button');
+    const approvalRulesAction = approvalRulesCard.querySelector('[data-slot="card-action"] button');
     expect(sandboxAction).toHaveTextContent('connection.security.configure');
     expect(sandboxAction).toHaveAttribute('aria-label', 'connection.sandbox.manage');
     expect(sudoAction).toHaveTextContent('connection.security.manage');
     expect(sudoAction).toHaveAttribute('aria-label', 'connection.sudo.manage');
+    expect(memoryAction).toHaveTextContent('connection.security.manage');
+    expect(memoryAction).toHaveAttribute('aria-label', 'connection.memory.manage');
+    expect(approvalRulesAction).toHaveTextContent('connection.security.manage');
+    expect(approvalRulesAction).toHaveAttribute('aria-label', 'connection.approvalRules.manage');
+    for (const action of [sandboxAction, sudoAction, memoryAction, approvalRulesAction]) {
+      expect(action).toHaveAttribute('data-variant', 'soft');
+      expect(action).toHaveClass('h-8', 'rounded-lg');
+    }
 
     await waitFor(() => {
       expect(sandboxCard).toHaveTextContent('connection.security.status.disabled');
@@ -132,9 +144,9 @@ describe('ConnectionAgentSecurityPanel', () => {
       expect(screen.getByText('connection.security.sudoCount:{"count":2}')).toBeInTheDocument();
       expect(screen.getByText('connection.security.sudoRunnerBadge')).toBeInTheDocument();
     });
-    expect(screen.getByTestId('connection-security-root-hint')).toHaveTextContent(
-      'connection.security.rootAccountHint',
-    );
+    const rootHint = screen.getByTestId('connection-security-root-hint');
+    expect(rootHint).toHaveTextContent('connection.security.rootAccountHint');
+    expect(rootHint).toHaveAttribute('data-surface', 'soft');
   });
 
   it('shows root-not-needed status badge on a root profile when no elevated operations are saved', async () => {

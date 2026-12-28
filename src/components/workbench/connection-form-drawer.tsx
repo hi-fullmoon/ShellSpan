@@ -983,7 +983,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                             {t('connection.form.transport.remoteHelperStatusReady', {
                               version: remoteHelperStatus.version ?? '0.1.0',
                               arch: remoteHelperStatus.arch ?? 'linux',
-                              path: remoteHelperStatus.remotePath ?? '~/.cache/shellspan-helper',
+                              path: remoteHelperStatus.remotePath ?? '~/.shellspan-server/helper',
                             })}
                           </AlertDescription>
                         </Alert>
@@ -1008,7 +1008,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="soft"
                         size="sm"
                         disabled={remoteHelperBusy !== null}
                         onClick={() => {
@@ -1050,7 +1050,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                       </Button>
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="soft"
                         size="sm"
                         disabled={remoteHelperBusy !== null}
                         onClick={() => {
@@ -1068,7 +1068,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                       {remoteHelperStatus?.state === 'ready' && (
                         <Button
                           type="button"
-                          variant="destructive"
+                          variant="destructiveSoft"
                           size="sm"
                           disabled={remoteHelperBusy !== null}
                           onClick={() => {

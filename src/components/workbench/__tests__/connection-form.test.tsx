@@ -33,7 +33,7 @@ const tauriMocks = vi.hoisted(() => ({
     protocolVersion: 1,
     version: '0.1.0',
     arch: 'x86_64',
-    remotePath: '/root/.cache/shellspan-helper/0.1.0-abc/shellspan-helper',
+    remotePath: '/root/.shellspan-server/helper/0.1.0-abc/shellspan-helper',
     capabilities: ['fs.search', 'proc.listen_ports', 'proc.health_snapshot'],
   })),
   uninstallRemoteHelper: vi.fn(() => Promise.resolve({
@@ -793,7 +793,14 @@ describe('ConnectionFormDrawer', () => {
     fireEvent.click(helperSwitch);
     expect(helperSwitch).toBeChecked();
 
-    fireEvent.click(screen.getByRole('button', { name: 'connection.form.transport.remoteHelperDeploy' }));
+    const checkButton = screen.getByRole('button', { name: 'connection.form.transport.remoteHelperCheck' });
+    const deployButton = screen.getByRole('button', { name: 'connection.form.transport.remoteHelperDeploy' });
+    expect(checkButton).toHaveAttribute('data-variant', 'soft');
+    expect(checkButton).toHaveClass('h-8', 'rounded-lg');
+    expect(deployButton).toHaveAttribute('data-variant', 'soft');
+    expect(deployButton).toHaveClass('h-8', 'rounded-lg');
+
+    fireEvent.click(deployButton);
     expect(await screen.findByText('connection.form.transport.remoteHelperDeployTitle')).toBeInTheDocument();
     expect(tauriMocks.deployRemoteHelper).not.toHaveBeenCalled();
 
@@ -802,7 +809,10 @@ describe('ConnectionFormDrawer', () => {
       expect(tauriMocks.deployRemoteHelper).toHaveBeenCalledTimes(1);
     });
     expect(await screen.findByText('connection.form.transport.remoteHelperStatusReady')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'connection.form.transport.remoteHelperUninstall' })).toBeInTheDocument();
+    const uninstallButton = screen.getByRole('button', { name: 'connection.form.transport.remoteHelperUninstall' });
+    expect(uninstallButton).toBeInTheDocument();
+    expect(uninstallButton).toHaveAttribute('data-variant', 'destructiveSoft');
+    expect(uninstallButton).toHaveClass('h-8', 'rounded-lg');
 
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {

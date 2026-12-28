@@ -216,7 +216,7 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                 placeholder={t('workbench.knownHosts.searchPlaceholder')}
                 aria-label={t('workbench.knownHosts.searchPlaceholder')}
               />
-              <Button variant="outline" size="sm" onClick={loadHosts} disabled={loading}>
+              <Button variant="soft" size="sm" onClick={loadHosts} disabled={loading}>
                 <RefreshCwIcon data-icon="inline-start" className={cn(loading && 'animate-spin')} />
                 {t('common.refresh')}
               </Button>

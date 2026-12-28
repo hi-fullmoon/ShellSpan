@@ -187,7 +187,7 @@ export function ConnectionAgentSecurityPanel({
       <p className="text-xs text-muted-foreground">{t('connection.security.intro')}</p>
 
       {hasUnsavedConnectionChanges && (
-        <Alert variant="warning" size="sm" data-testid="connection-security-unsaved-alert">
+        <Alert variant="warning" surface="soft" size="sm" data-testid="connection-security-unsaved-alert">
           <TriangleAlertIcon aria-hidden="true" />
           <AlertDescription className="flex flex-col gap-2">
             <span>{t('connection.security.unsavedChangesHint')}</span>
@@ -328,13 +328,13 @@ export function ConnectionAgentSecurityPanel({
         <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
           <p>{t('connection.security.sudoSummary')}</p>
           {isSudoBlocked && (
-            <Alert variant="warning" size="sm" role="alert" data-testid="connection-security-sudo-blocking-alert">
+            <Alert variant="warning" surface="soft" size="sm" role="alert" data-testid="connection-security-sudo-blocking-alert">
               <TriangleAlertIcon aria-hidden="true" />
               <AlertDescription>{sudoBlockedHint}</AlertDescription>
             </Alert>
           )}
           {isRootUser && !isSudoBlocked && (
-            <Alert variant="info" size="sm" role="note" data-testid="connection-security-root-hint">
+            <Alert variant="info" surface="soft" size="sm" role="note" data-testid="connection-security-root-hint">
               <InfoIcon aria-hidden="true" />
               <AlertDescription>{t('connection.security.rootAccountHint')}</AlertDescription>
             </Alert>

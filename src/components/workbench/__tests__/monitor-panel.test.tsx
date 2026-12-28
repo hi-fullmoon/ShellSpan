@@ -336,6 +336,8 @@ describe('MonitorPanel health layers', () => {
     expect(within(dialog).getByRole('button', { name: 'workbench.monitor.memoryDetailsExport' }))
       .toBeInTheDocument();
     expect(dialog.querySelector('[data-slot="memory-module-inventory"]')).not.toBeNull();
+    expect(dialog.querySelector('[data-slot="memory-module-inventory-header"]'))
+      .toHaveClass('min-h-5');
     const legend = dialog.querySelector('[data-slot="memory-segment-legend"]');
     expect(legend).not.toBeNull();
     expect(legend).toHaveClass('grid-cols-2', 'sm:flex-nowrap');
@@ -405,6 +407,10 @@ describe('MonitorPanel health layers', () => {
     expect(within(dialog).getByText('workbench.monitor.memoryDetailsFootprintNote')).toBeInTheDocument();
     expect(within(dialog).getByText('workbench.monitor.processColumn.footprint')).toBeInTheDocument();
     expect(within(dialog).getByText('workbench.monitor.processColumn.rss')).toBeInTheDocument();
+
+    const table = within(dialog).getByRole('table');
+    expect(table).toHaveClass('table-fixed');
+    expect(table.querySelectorAll('colgroup col')).toHaveLength(7);
 
     const webContentRow = within(dialog).getByText('67698').closest('tr');
     expect(webContentRow).not.toBeNull();

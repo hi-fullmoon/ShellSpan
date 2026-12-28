@@ -355,7 +355,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                 placeholder={t('workbench.keychain.searchPlaceholder')}
                 aria-label={t('workbench.keychain.searchPlaceholder')}
               />
-              <Button variant="outline" size="sm" onClick={hydrate}>
+              <Button variant="soft" size="sm" onClick={hydrate}>
                 <RefreshCwIcon data-icon="inline-start" />
                 {t('common.refresh')}
               </Button>
@@ -662,11 +662,11 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                 <p className="break-all text-xs">{editing.fingerprint ?? t('workbench.keychain.publicKeyUnavailable')}</p>
               </FormRow>}
               {!replacing && <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" disabled={loadingPrivateKey} onClick={() => visiblePrivateKey ? clearSecret() : void revealPrivateKey()}>
+                <Button size="sm" variant="soft" disabled={loadingPrivateKey} onClick={() => visiblePrivateKey ? clearSecret() : void revealPrivateKey()}>
                   {visiblePrivateKey ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
                   {t(visiblePrivateKey ? 'workbench.keychain.hidePrivateKey' : 'workbench.keychain.viewPrivateKey')}
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => { clearSecret(); setReplacing(true); setForm((prev) => ({ ...prev, privateKey: '', publicKey: '' })); }}>
+                <Button size="sm" variant="soft" onClick={() => { clearSecret(); setReplacing(true); setForm((prev) => ({ ...prev, privateKey: '', publicKey: '' })); }}>
                   {t('workbench.keychain.replacePrivateKey')}
                 </Button>
               </div>}
@@ -695,7 +695,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                 placeholder={t(editing && !replacing ? 'workbench.keychain.publicKeyUnavailable' : 'keychain.form.publicKeyOptionalPlaceholder')}
                 rows={4}
               />
-              {form.publicKey && <CopyButton key={form.publicKey} size="sm" variant="outline" text={form.publicKey}
+              {form.publicKey && <CopyButton key={form.publicKey} size="sm" variant="soft" text={form.publicKey}
                 label={t('workbench.keychain.copyPublicKey')} errorLabel={t('keychain.form.copyFailed')} />}
             </FormRow>
             {(!editing || replacing) && <FileDropZone

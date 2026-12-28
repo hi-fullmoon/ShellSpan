@@ -724,10 +724,10 @@ describe('sandbox installation copy', () => {
         'connection.sandbox.failureReason.sandboxLaunchFailed',
       );
 
-      // Already-installed executor + bubblewrap demotes deploy CTA to outline "redeployNow" with accurate hint
+      // Already-installed executor + bubblewrap demotes deploy CTA to soft "redeployNow" with accurate hint
       expect(screen.getByText('connection.sandbox.deployScriptHintInstalled')).toBeInTheDocument();
       const deployBtn = screen.getByTestId('connection-sandbox-deploy-now');
-      expect(deployBtn).toHaveAttribute('data-variant', 'outline');
+      expect(deployBtn).toHaveAttribute('data-variant', 'soft');
       expect(deployBtn).toHaveTextContent('connection.sandbox.redeployNow');
 
       // Opening nested ConfirmationDialog marks both parent DrawerContent and DialogContent with data-nested-dialog-open

@@ -308,7 +308,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
     try {
       const content = exportConnections(useProfileStore.getState().profiles);
       const path = await invokeExportLogFile('shellspan-connections.json', content);
-      if (path) showSuccess(t('workbench.connections.exported', { path }));
+      if (path) showSuccess(t('workbench.connections.exported'), { description: path });
     } catch (error) {
       logger.error('failed to export connections', error);
       showError(t('workbench.connections.exportFailed'));
