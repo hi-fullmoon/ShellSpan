@@ -531,12 +531,53 @@ fn prepare_workbench_workspace_target(
     Ok(())
 }
 
+fn validate_direct_remote_target_request(
+    request: &CreateAgentSessionRequest,
+) -> Result<(), String> {
+    let Some(target) = request.target.as_ref() else {
+        return Ok(());
+    };
+    let is_direct_remote = target.session_id.starts_with("direct-")
+        || target.target_id.starts_with("project-remote-")
+        || target.target_id.starts_with("profile-");
+    if !is_direct_remote {
+        return Ok(());
+    }
+    if target.kind != "remote" {
+        return Err(
+            "DIRECT_REMOTE_TARGET_INVALID: direct remote sessions require a remote target".into(),
+        );
+    }
+    if request.execution_surface != super::AgentExecutionSurface::Direct {
+        return Err(
+            "WORKBENCH_WORKSPACE_DIRECT_REQUIRED: non-terminal sessions require Direct execution"
+                .into(),
+        );
+    }
+    let Some(profile_id) = target.profile_id.as_deref().filter(|id| !id.is_empty()) else {
+        return Err(
+            "DIRECT_REMOTE_TARGET_INVALID: direct remote sessions require a saved profile".into(),
+        );
+    };
+    let valid_session = target.session_id == format!("direct-{profile_id}");
+    let valid_target = target.target_id == format!("project-remote-{profile_id}")
+        || target.target_id == format!("profile-{profile_id}");
+    if !valid_session || !valid_target {
+        return Err(
+            "DIRECT_REMOTE_TARGET_INVALID: direct remote target_id and session_id must match profile_id"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn apply_connection_sandbox(
     app: &AppHandle,
     request: &mut CreateAgentSessionRequest,
     bypass_local_sandbox: bool,
 ) -> Result<Option<(super::LocalSandboxKind, String)>, String> {
     prepare_workbench_workspace_target(app, request)?;
+    validate_direct_remote_target_request(request)?;
     let ask_only_workbench = is_workbench_ask_only_request(request);
     #[cfg(all(
         feature = "native-input-acceptance",
@@ -2443,5 +2484,80 @@ mod workbench_workspace_tests {
         let mut terminal = remote_target("terminal-ssh-1", "ssh-1", Some("/srv/other"));
         apply_remote_sandbox_root(&mut terminal, &policy).unwrap();
         assert_eq!(terminal.root_path.as_deref(), Some("/srv/sandbox"));
+    }
+
+    #[test]
+    fn direct_remote_target_request_validation_enforces_direct_surface_and_matching_profile() {
+        let make_request =
+            |target: super::super::AgentSessionTarget,
+             surface: super::super::AgentExecutionSurface| {
+                CreateAgentSessionRequest {
+                    session_id: "agent-workspace-project-1".into(),
+                    task_id: "task-1".into(),
+                    goal: "Inspect remote project".into(),
+                    parent_session_id: None,
+                    continued_from_session_id: None,
+                    target: Some(target),
+                    permission_mode: Some(super::super::AgentSessionPermissionMode::Operator),
+                    execution_surface: surface,
+                    success_criteria: Vec::new(),
+                    capability_scope: None,
+                    subagent: None,
+                }
+            };
+        let valid_project = super::super::AgentSessionTarget {
+            kind: "remote".into(),
+            target_id: "project-remote-prof-1".into(),
+            session_id: "direct-prof-1".into(),
+            label: Some("for-you".into()),
+            profile_id: Some("prof-1".into()),
+            host: Some("175.178.66.45".into()),
+            port: Some(22),
+            username: Some("root".into()),
+            cwd: None,
+            root_path: Some("/apps/for-you".into()),
+            local_root: None,
+            source_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        };
+        validate_direct_remote_target_request(&make_request(
+            valid_project.clone(),
+            super::super::AgentExecutionSurface::Direct,
+        ))
+        .unwrap();
+
+        let mut valid_profile = valid_project.clone();
+        valid_profile.target_id = "profile-prof-1".into();
+        validate_direct_remote_target_request(&make_request(
+            valid_profile,
+            super::super::AgentExecutionSurface::Direct,
+        ))
+        .unwrap();
+
+        assert!(validate_direct_remote_target_request(&make_request(
+            valid_project.clone(),
+            super::super::AgentExecutionSurface::BoundTerminal,
+        ))
+        .unwrap_err()
+        .starts_with("WORKBENCH_WORKSPACE_DIRECT_REQUIRED:"));
+
+        let mut mismatched_session = valid_project.clone();
+        mismatched_session.session_id = "direct-other".into();
+        assert!(validate_direct_remote_target_request(&make_request(
+            mismatched_session,
+            super::super::AgentExecutionSurface::Direct,
+        ))
+        .unwrap_err()
+        .starts_with("DIRECT_REMOTE_TARGET_INVALID:"));
+
+        let mut missing_profile = valid_project;
+        missing_profile.profile_id = None;
+        assert!(validate_direct_remote_target_request(&make_request(
+            missing_profile,
+            super::super::AgentExecutionSurface::Direct,
+        ))
+        .unwrap_err()
+        .starts_with("DIRECT_REMOTE_TARGET_INVALID:"));
     }
 }

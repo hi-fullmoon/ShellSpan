@@ -612,7 +612,9 @@ export function AiWorkspaceRoot({
     && !historicalTargetUnavailable
     && !subagent
     && surfaceMode === 'agent'
+    && view?.snapshot.value.header.executionSurface === 'boundTerminal'
     && sessionTarget?.kind === 'remote'
+    && !sessionTarget.sessionId.startsWith('direct-')
     ? sessionTarget.sessionId
     : null;
   const vimBridgeState = useTerminalVimBridgeState(boundRemoteTerminalSessionId);

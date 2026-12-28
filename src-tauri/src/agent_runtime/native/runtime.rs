@@ -1656,6 +1656,11 @@ impl NativeToolEngine {
                 cwd,
             } => {
                 if session_id == crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID {
+                    if context.bound_terminal_surface {
+                        return Err(terminal_target_unavailable(
+                            "Workbench workspace target cannot run on a bound terminal surface",
+                        ));
+                    }
                     if target_id != crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID
                         && !target_id.starts_with("scratch-")
                     {
@@ -1693,6 +1698,7 @@ impl NativeToolEngine {
                 Ok(())
             }
             AgentToolTargetNative::Remote {
+                target_id,
                 session_id,
                 profile_id,
                 host,
@@ -1700,18 +1706,40 @@ impl NativeToolEngine {
                 username,
                 ..
             } => {
-                let state = sessions
-                    .target_state(session_id)
-                    .map_err(|error| normalize_terminal_target_lookup_error(session_id, error))?;
-                if state.terminal_kind != SessionTerminalKind::Remote
-                    || state.status != SessionStatus::Connected
-                    || state.identity.host != *host
-                    || state.identity.port != *port
-                    || state.identity.username != *username
-                {
-                    return Err(terminal_target_unavailable(
-                        "The frozen remote terminal is disconnected or its identity changed",
-                    ));
+                if session_id.starts_with("direct-") {
+                    if context.bound_terminal_surface {
+                        return Err(terminal_target_unavailable(
+                            "Direct remote target cannot run on a bound terminal surface",
+                        ));
+                    }
+                    let Some(profile_id) = profile_id.as_deref() else {
+                        return Err(terminal_target_unavailable(
+                            "Direct remote target requires a saved profile",
+                        ));
+                    };
+                    let valid_session = session_id == &format!("direct-{profile_id}");
+                    let valid_target = target_id == &format!("project-remote-{profile_id}")
+                        || target_id == &format!("profile-{profile_id}")
+                        || target_id.starts_with("scratch-");
+                    if !valid_session || !valid_target {
+                        return Err(terminal_target_unavailable(
+                            "Direct remote target identity is invalid",
+                        ));
+                    }
+                } else {
+                    let state = sessions.target_state(session_id).map_err(|error| {
+                        normalize_terminal_target_lookup_error(session_id, error)
+                    })?;
+                    if state.terminal_kind != SessionTerminalKind::Remote
+                        || state.status != SessionStatus::Connected
+                        || state.identity.host != *host
+                        || state.identity.port != *port
+                        || state.identity.username != *username
+                    {
+                        return Err(terminal_target_unavailable(
+                            "The frozen remote terminal is disconnected or its identity changed",
+                        ));
+                    }
                 }
                 if let Some(profile_id) = profile_id {
                     let profile = database.get_profile(profile_id)?.ok_or_else(|| {
@@ -3805,10 +3833,19 @@ mod tests {
             step_id: "wb-step".into(),
         };
 
-        // Revalidation succeeds for mounted Workbench workspace and scratch targets with zero PTYs.
+        // Revalidation succeeds for mounted Workbench workspace and scratch targets with zero PTYs,
+        // and rejects BoundTerminal execution surface.
         engine
             .revalidate_target(&context, &target, &sessions, &database)
             .unwrap();
+        let mut bound_wb_context = context.clone();
+        bound_wb_context.bound_terminal_surface = true;
+        let bound_wb_err = engine
+            .revalidate_target(&bound_wb_context, &target, &sessions, &database)
+            .unwrap_err();
+        assert!(crate::agent_runtime::is_terminal_target_unavailable(
+            &bound_wb_err
+        ));
         let scratch_target = AgentToolTargetNative::Local {
             target_id: "scratch-wb-session".into(),
             session_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
@@ -4004,5 +4041,228 @@ mod tests {
         assert!(crate::agent_runtime::is_terminal_target_unavailable(
             &terminal_err
         ));
+    }
+
+    #[test]
+    fn direct_remote_project_and_profile_targets_revalidate_without_bound_terminal() {
+        let db_dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&db_dir.path().join("remote-direct.db")).unwrap();
+        let profile = crate::models::ProfileRow {
+            id: "prof-175".into(),
+            name: "for-you".into(),
+            host: "175.178.66.45".into(),
+            port: 22,
+            username: "root".into(),
+            auth_method: ProfileAuthMethod::Password,
+            keychain_key_id: None,
+            jump_host_config: None,
+            organization_json: None,
+            created_at: 1,
+            updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
+        };
+        database.insert_profile(&profile).unwrap();
+
+        let sessions = SessionManager::default();
+        let engine = NativeToolEngine::default();
+        engine
+            .configure_checkpoint_root(db_dir.path().to_path_buf())
+            .unwrap();
+        engine
+            .terminal_broker
+            .configure_submission_journal(db_dir.path())
+            .unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts = db_dir.path().join("known_hosts");
+
+        let remote_project_target = AgentToolTargetNative::Remote {
+            target_id: "project-remote-prof-175".into(),
+            session_id: "direct-prof-175".into(),
+            profile_id: Some("prof-175".into()),
+            host: "175.178.66.45".into(),
+            port: 22,
+            username: "root".into(),
+            root_path: Some("/apps/for-you".into()),
+            local_root: None,
+        };
+        let context = NativeExecutionContext {
+            #[cfg(windows)]
+            windows_sandbox_required: false,
+            #[cfg(target_os = "macos")]
+            mac_sandbox_required: false,
+            bound_terminal_surface: false,
+            request: AgentRequestNative {
+                contract_version: crate::agent_runtime::NATIVE_TOOL_CONTRACT_VERSION,
+                request_id: "remote-direct-req".into(),
+                user_session_id: "agent-workspace-project-remote1".into(),
+                task_id: "task-remote-direct".into(),
+                goal: "Inspect nginx config in remote project".into(),
+                success_criteria: vec!["Inspect nginx configuration".into()],
+                targets: vec![remote_project_target.clone()],
+                permission_mode: AgentPermissionModeNative::Operator,
+            },
+            turn_id: "remote-turn-1".into(),
+            step_id: "remote-step-1".into(),
+        };
+
+        // Direct remote project, profile, and scratch targets revalidate cleanly with zero PTYs.
+        engine
+            .revalidate_target(&context, &remote_project_target, &sessions, &database)
+            .unwrap();
+
+        let profile_target = AgentToolTargetNative::Remote {
+            target_id: "profile-prof-175".into(),
+            session_id: "direct-prof-175".into(),
+            profile_id: Some("prof-175".into()),
+            host: "175.178.66.45".into(),
+            port: 22,
+            username: "root".into(),
+            root_path: None,
+            local_root: None,
+        };
+        engine
+            .revalidate_target(&context, &profile_target, &sessions, &database)
+            .unwrap();
+
+        let scratch_target = AgentToolTargetNative::Remote {
+            target_id: "scratch-remote-direct-key".into(),
+            session_id: "direct-prof-175".into(),
+            profile_id: Some("prof-175".into()),
+            host: "175.178.66.45".into(),
+            port: 22,
+            username: "root".into(),
+            root_path: Some("/tmp/shellspan-scratch".into()),
+            local_root: None,
+        };
+        engine
+            .revalidate_target(&context, &scratch_target, &sessions, &database)
+            .unwrap();
+
+        // Authorization preparation succeeds for file inspection and direct commands without a PTY.
+        for (call_id, tool_name, arguments) in [
+            (
+                "remote-read-1",
+                "read_file",
+                json!({ "path": "package.json", "encoding": "utf8" }),
+            ),
+            (
+                "remote-search-1",
+                "search_text",
+                json!({ "path": ".", "query": "nginx" }),
+            ),
+            (
+                "remote-exec-1",
+                "exec_command",
+                json!({
+                    "channel": "direct",
+                    "command": "cat /etc/nginx/locations/for-you.conf",
+                    "explanation": "Inspect nginx config"
+                }),
+            ),
+        ] {
+            engine
+                .prepare_authorization(
+                    context.clone(),
+                    AgentAuthorizeCallRequestNative {
+                        request_id: context.request.request_id.clone(),
+                        call_id: call_id.into(),
+                        tool_name: tool_name.into(),
+                        arguments,
+                        target: remote_project_target.clone(),
+                        ttl_ms: None,
+                    },
+                    &sessions,
+                    &database,
+                    &credentials,
+                    &known_hosts,
+                )
+                .unwrap_or_else(|error| panic!("{tool_name} failed to prepare: {error}"));
+        }
+
+        // Direct remote targets must reject BoundTerminal execution surface.
+        let mut bound_context = context.clone();
+        bound_context.bound_terminal_surface = true;
+        let bound_err = engine
+            .revalidate_target(&bound_context, &remote_project_target, &sessions, &database)
+            .unwrap_err();
+        assert!(crate::agent_runtime::is_terminal_target_unavailable(
+            &bound_err
+        ));
+
+        // Direct remote targets must reject missing profile, mismatched session/profile IDs,
+        // unexpected target IDs, missing database profiles, and drifted profile identity.
+        let invalid_cases = [
+            AgentToolTargetNative::Remote {
+                target_id: "project-remote-prof-175".into(),
+                session_id: "direct-prof-175".into(),
+                profile_id: None,
+                host: "175.178.66.45".into(),
+                port: 22,
+                username: "root".into(),
+                root_path: Some("/apps/for-you".into()),
+                local_root: None,
+            },
+            AgentToolTargetNative::Remote {
+                target_id: "project-remote-prof-175".into(),
+                session_id: "direct-other".into(),
+                profile_id: Some("prof-175".into()),
+                host: "175.178.66.45".into(),
+                port: 22,
+                username: "root".into(),
+                root_path: Some("/apps/for-you".into()),
+                local_root: None,
+            },
+            AgentToolTargetNative::Remote {
+                target_id: "terminal-ssh-1".into(),
+                session_id: "direct-prof-175".into(),
+                profile_id: Some("prof-175".into()),
+                host: "175.178.66.45".into(),
+                port: 22,
+                username: "root".into(),
+                root_path: Some("/apps/for-you".into()),
+                local_root: None,
+            },
+            AgentToolTargetNative::Remote {
+                target_id: "project-remote-missing".into(),
+                session_id: "direct-missing".into(),
+                profile_id: Some("missing".into()),
+                host: "175.178.66.45".into(),
+                port: 22,
+                username: "root".into(),
+                root_path: Some("/apps/for-you".into()),
+                local_root: None,
+            },
+            AgentToolTargetNative::Remote {
+                target_id: "project-remote-prof-175".into(),
+                session_id: "direct-prof-175".into(),
+                profile_id: Some("prof-175".into()),
+                host: "10.0.0.99".into(),
+                port: 22,
+                username: "root".into(),
+                root_path: Some("/apps/for-you".into()),
+                local_root: None,
+            },
+            // Regular terminal-bound remote targets still require a live SessionManager entry.
+            AgentToolTargetNative::Remote {
+                target_id: "terminal-ssh-1".into(),
+                session_id: "ssh-1".into(),
+                profile_id: Some("prof-175".into()),
+                host: "175.178.66.45".into(),
+                port: 22,
+                username: "root".into(),
+                root_path: Some("/apps/for-you".into()),
+                local_root: None,
+            },
+        ];
+        for invalid_target in invalid_cases {
+            let err = engine
+                .revalidate_target(&context, &invalid_target, &sessions, &database)
+                .unwrap_err();
+            assert!(
+                crate::agent_runtime::is_terminal_target_unavailable(&err),
+                "expected terminalTargetUnavailable for {invalid_target:?}, got {err}"
+            );
+        }
     }
 }

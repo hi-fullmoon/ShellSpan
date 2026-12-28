@@ -70,18 +70,26 @@ export function AiFileReferenceMenu({
   const { t } = useI18n();
   const { path } = reference;
   const remote = target?.kind === 'remote';
+  const isDirectRemote = Boolean(
+    remote
+    && target.profileId
+    && target.sessionId === `direct-${target.profileId}`,
+  );
   const remoteProfile = useProfileStore(state => {
     if (!remote || !path.startsWith('/') || !target.profileId) return;
     const profile = state.getProfile(target.profileId);
     const login = terminalLoginScopeKey(target);
     if (login && profile && login === terminalLoginScopeKey(profile)) return profile;
   });
-  const routeKey = useTerminalStore(state => {
-    if (!remote) return;
+  const terminalRouteKey = useTerminalStore(state => {
+    if (!remote || isDirectRemote) return;
     const terminal = state.sessions.find(session => session.sessionId === target.sessionId);
     if (terminal && terminal.profileId === target.profileId
       && terminalLoginScopeKey(terminal) === terminalLoginScopeKey(target)) return terminal.sshRouteKey;
   });
+  const routeKey = isDirectRemote
+    ? (remoteProfile ? sshRouteKey(remoteProfile) : undefined)
+    : terminalRouteKey;
   const paneConnection = useSftpStore(state => {
     if (!inlineCode || !remoteProfile || !routeKey) return;
     const pane = findSftpPaneForLocation(state.connections, remoteProfile.id, routeKey);

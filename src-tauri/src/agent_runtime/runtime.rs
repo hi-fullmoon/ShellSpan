@@ -1738,6 +1738,17 @@ impl AgentRuntime {
             .target
             .clone()
             .ok_or("Agent target is missing")?;
+        if target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+            || target.session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+            || target.session_id.starts_with("direct-")
+            || previous_session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+            || previous_session_id.starts_with("direct-")
+        {
+            return Err(
+                "TERMINAL_RECONNECT_UNSUPPORTED: non-terminal sessions cannot be rebound to a terminal"
+                    .into(),
+            );
+        }
         if let Some(entry) = &entry {
             if entry.scope()?.is_some() {
                 return Err("terminal reconnect requires a settled turn".into());

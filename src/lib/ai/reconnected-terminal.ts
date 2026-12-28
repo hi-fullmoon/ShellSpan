@@ -137,7 +137,10 @@ export function canVerifyTerminalContinuation(
   if (!snapshot || !terminal || terminal.status !== 'connected' || snapshot.archived
     || snapshot.header.subagent || snapshot.header.capabilityScope) return false;
   const target = snapshot.header.target;
-  if (!target || !['local', 'remote'].includes(target.kind) || target.sessionId === terminal.sessionId) return false;
+  if (!target || !['local', 'remote'].includes(target.kind) || target.sessionId === terminal.sessionId
+    || target.targetId === 'workbench-ai'
+    || target.sessionId === 'workbench-ai'
+    || target.sessionId.startsWith('direct-')) return false;
   const login = terminalLoginScopeKey(target);
   return login !== null && login === terminalLoginScopeKey(terminal);
 }

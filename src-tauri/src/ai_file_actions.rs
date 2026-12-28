@@ -27,10 +27,48 @@ fn local_path_kind(path: &Path) -> Option<RemoteFileKind> {
     }
 }
 
+fn matches_direct_profile_route(
+    database: &crate::db::Database,
+    session_id: &str,
+    connection: &RemoteConnectionRequest,
+) -> bool {
+    let Some(profile_id) = session_id
+        .strip_prefix("direct-")
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let Ok(Some(profile)) = database.get_profile(profile_id) else {
+        return false;
+    };
+    if profile.host != connection.host
+        || profile.port != connection.port
+        || profile.username != connection.username
+    {
+        return false;
+    }
+    let stored_jump = match profile.jump_host_config.as_deref() {
+        Some(raw) => match serde_json::from_str::<crate::models::JumpHostConfig>(raw) {
+            Ok(jump) => Some((jump.host, jump.port, jump.username)),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    let requested_jump = connection
+        .jump_host
+        .as_ref()
+        .map(|jump| (jump.host.as_str(), jump.port, jump.username.as_str()));
+    stored_jump
+        .as_ref()
+        .map(|(host, port, username)| (host.as_str(), *port, username.as_str()))
+        == requested_jump
+}
+
 #[tauri::command]
 pub(crate) async fn inspect_remote_path(
     app: AppHandle,
     sessions: State<'_, SessionManager>,
+    database: State<'_, crate::db::Database>,
     credentials: State<'_, crate::keychain::CredentialManager>,
     pool: State<'_, SftpPool>,
     session_id: String,
@@ -44,18 +82,24 @@ pub(crate) async fn inspect_remote_path(
         return Ok(None);
     }
     let sessions = sessions.inner().clone();
+    let database = database.inner().clone();
     let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if !sessions.matches_connected_ssh_route(&session_id, &connection) {
+        let route_matches = |conn: &RemoteConnectionRequest| {
+            if session_id.starts_with("direct-") {
+                matches_direct_profile_route(&database, &session_id, conn)
+            } else {
+                sessions.matches_connected_ssh_route(&session_id, conn)
+            }
+        };
+        if !route_matches(&connection) {
             return None;
         }
         let known_hosts = crate::known_hosts::known_hosts_path(&app).ok()?;
         crate::commands::resolve_keychain_key_for_remote(&credentials, &mut connection).ok()?;
         let kind = crate::remote_fs::inspect_path_kind(&connection, &path, &pool, &known_hosts)?;
-        sessions
-            .matches_connected_ssh_route(&session_id, &connection)
-            .then_some(kind)
+        route_matches(&connection).then_some(kind)
     })
     .await
     .map_err(|error| format!("failed to inspect remote path: {error}"))
@@ -329,5 +373,84 @@ mod tests {
         assert!(LocalFileApp::Terminal.bundle_path().unwrap().is_dir());
         let apps = tauri::async_runtime::block_on(list_local_file_apps()).unwrap();
         assert!(apps.iter().any(|app| matches!(app, LocalFileApp::Terminal)));
+    }
+
+    #[test]
+    fn direct_profile_route_validation_matches_saved_profile_and_rejects_drift() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = crate::db::Database::open(&dir.path().join("profiles.db")).unwrap();
+        let jump = crate::models::JumpHostConfig {
+            host: "bastion.example".into(),
+            port: 2222,
+            username: "jumpuser".into(),
+            auth_method: crate::models::AuthMethod::Agent,
+            password: None,
+            keychain_key_id: None,
+            private_key_data: None,
+            passphrase: None,
+        };
+        let profile = crate::models::ProfileRow {
+            id: "prof-175".into(),
+            name: "for-you".into(),
+            host: "175.178.66.45".into(),
+            port: 22,
+            username: "root".into(),
+            auth_method: crate::models::ProfileAuthMethod::Password,
+            keychain_key_id: None,
+            jump_host_config: Some(serde_json::to_string(&jump).unwrap()),
+            organization_json: None,
+            created_at: 1,
+            updated_at: 1,
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
+        };
+        database.insert_profile(&profile).unwrap();
+
+        let connection = RemoteConnectionRequest {
+            host: "175.178.66.45".into(),
+            port: 22,
+            username: "root".into(),
+            auth_method: crate::models::AuthMethod::Password,
+            password: None,
+            keychain_key_id: None,
+            private_key_data: None,
+            passphrase: None,
+            identity_files: None,
+            jump_host: Some(jump.clone()),
+            transport_mode: crate::models::SshTransportMode::Builtin,
+            openssh_alias: None,
+        };
+
+        assert!(matches_direct_profile_route(
+            &database,
+            "direct-prof-175",
+            &connection
+        ));
+        assert!(!matches_direct_profile_route(
+            &database,
+            "ssh-live-1",
+            &connection
+        ));
+        assert!(!matches_direct_profile_route(
+            &database,
+            "direct-missing",
+            &connection
+        ));
+        assert!(!matches_direct_profile_route(
+            &database,
+            "direct-prof-175",
+            &RemoteConnectionRequest {
+                host: "10.0.0.99".into(),
+                ..connection.clone()
+            }
+        ));
+        assert!(!matches_direct_profile_route(
+            &database,
+            "direct-prof-175",
+            &RemoteConnectionRequest {
+                jump_host: None,
+                ..connection
+            }
+        ));
     }
 }

@@ -1122,6 +1122,18 @@ impl AgentSessionStore {
         if record.header.target.as_ref() == Some(&target) {
             return record.snapshot();
         }
+        if record.header.target.as_ref().is_some_and(|existing| {
+            existing.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+                || existing.session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+                || existing.session_id.starts_with("direct-")
+        }) || previous_session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+            || previous_session_id.starts_with("direct-")
+        {
+            return Err(
+                "TERMINAL_RECONNECT_UNSUPPORTED: non-terminal sessions cannot be rebound to a terminal"
+                    .into(),
+            );
+        }
         let permission_mode = resolve_reconnected_permission_mode(
             record.header.permission_mode,
             same_transport_ancestry,

@@ -1544,7 +1544,10 @@ impl AgentToolPipeline {
         &self,
         target: Option<&super::AgentSessionTarget>,
     ) -> bool {
-        if target.is_some_and(|target| target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID) {
+        if target.is_some_and(|target| {
+            target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+                || target.session_id.starts_with("direct-")
+        }) {
             return false;
         }
         self.native.terminal_interactive_tools_enabled(
@@ -1554,7 +1557,9 @@ impl AgentToolPipeline {
 
     pub(crate) fn vim_bridge_available(&self, target: Option<&AgentSessionTarget>) -> bool {
         target.is_some_and(|target| {
-            target.kind == "remote" && self.native.vim_bridge_available(&target.session_id)
+            target.kind == "remote"
+                && !target.session_id.starts_with("direct-")
+                && self.native.vim_bridge_available(&target.session_id)
         })
     }
 

@@ -374,6 +374,18 @@ function matchesActiveTerminalTarget(
   return terminal.ptyInfo?.sandboxBinding?.agentSessionId === sessionView.summary.id;
 }
 
+function isDirectRemoteSessionView(
+  sessionView: AiSessionView | null | undefined,
+): boolean {
+  const target = sessionView?.snapshot.value.header.target;
+  return Boolean(
+    target
+    && target.kind === 'remote'
+    && target.profileId
+    && target.sessionId === `direct-${target.profileId}`,
+  );
+}
+
 function sameOptimistic(
   left: readonly AiOptimisticSubmission[],
   right: readonly AiOptimisticSubmission[],
@@ -507,7 +519,8 @@ export function useAiSessionController({
     activeProjectRemoteTarget || (projectAgentWorkspaceMode && !view && workbenchSelectedRemoteProject),
   );
   const activeProjectRemoteProfileId = activeProjectRemoteTarget?.profileId
-    ?? (projectAgentWorkspaceMode && !view ? workbenchSelectedRemoteProject?.profileId : undefined);
+    ?? (projectAgentWorkspaceMode && !view ? workbenchSelectedRemoteProject?.profileId : undefined)
+    ?? (isDirectRemoteSessionView(view) ? view?.snapshot.value.header.target?.profileId : undefined);
   const [localSandboxOptOutByTerminal, setLocalSandboxOptOutByTerminal] = useState<Readonly<Record<string, boolean>>>({});
   const localSandboxKey = projectAgentWorkspaceMode ? WORKBENCH_AI_TARGET_ID : (activeTerminal?.sessionId ?? '');
   const localSandboxOptOut = Boolean(localSandboxKey && localSandboxOptOutByTerminal[localSandboxKey]);
@@ -837,7 +850,7 @@ export function useAiSessionController({
       || (projectAgentWorkspaceMode
         && currentAgentTarget?.kind === 'remote'
         && Boolean(currentAgentTarget.profileId))
-    : matchesActiveTerminalTarget(view, activeTerminal);
+    : (matchesActiveTerminalTarget(view, activeTerminal) || isDirectRemoteSessionView(view));
   const sandboxRequired = sameSandboxTarget && currentAgentTarget?.remoteSandboxRequired === true;
   const currentLocalSandboxKind = sameSandboxTarget
     ? currentAgentTarget?.localSandboxRequired
@@ -866,7 +879,8 @@ export function useAiSessionController({
     : null;
   const sandboxUnavailableReason = sandboxUnavailable?.reason ?? null;
   const canStartAgent = !terminalSessionRestoring && (scope === 'workbench'
-    || activeTerminal?.status === 'connected');
+    || activeTerminal?.status === 'connected'
+    || isDirectRemoteSessionView(view));
   const realTerminalState: RealTerminalPresentationState = activeTerminal?.status === 'connected' && activeTerminal.integrationState === 'ready'
     ? activeTerminal.promptReady ? 'ready' : 'busy'
     : activeTerminal?.status === 'connected' && activeTerminal.integrationState === 'initializing'
@@ -1980,6 +1994,7 @@ export function useAiSessionController({
     || visibleView?.summary.archived || visibleView?.snapshot.value.archived
     || ['completed', 'cancelled', 'failed'].includes(visibleView?.status ?? 'idle'));
   const historicalTargetUnavailable = scope === 'terminal' && Boolean(visibleView
+    && !isDirectRemoteSessionView(visibleView)
     && !matchesActiveTerminalTarget(visibleView, activeTerminal));
   const readOnlySession = oneShotSubagent || endedSubagent || historicalTargetUnavailable;
   const canContinueReconnectedView = scope === 'terminal' && visibleView?.snapshot.kind === 'agent'
@@ -3596,7 +3611,8 @@ export function useAiSessionController({
       const context = submissionContextRef.current;
       const effectiveAccelerated = accelerated
         && !viewRef.current?.snapshot.value.header.subagent;
-      if (scope === 'terminal' && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
+      if (scope === 'terminal' && !isDirectRemoteSessionView(viewRef.current)
+        && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
         && viewRef.current?.snapshot.kind === 'agent'
         && canContinueHistoricalView
         && viewRef.current.summary.id === visibleView?.summary.id
@@ -3605,7 +3621,8 @@ export function useAiSessionController({
         return true;
       }
       if (scope === 'terminal' && ((openedSessionId && !viewRef.current)
-        || (viewRef.current && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)))) {
+        || (viewRef.current && !isDirectRemoteSessionView(viewRef.current)
+          && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)))) {
         setAnnouncement('sessionUnavailable');
         return false;
       }
@@ -3738,7 +3755,8 @@ export function useAiSessionController({
         return;
       }
       claimWorkspace();
-      if (scope === 'terminal' && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
+      if (scope === 'terminal' && !isDirectRemoteSessionView(viewRef.current)
+        && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
         && viewRef.current?.snapshot.kind === 'agent'
         && canContinueHistoricalView
         && viewRef.current.summary.id === visibleView?.summary.id
@@ -3747,7 +3765,8 @@ export function useAiSessionController({
         return;
       }
       if (scope === 'terminal' && ((openedSessionId && !viewRef.current)
-        || (viewRef.current && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)))) {
+        || (viewRef.current && !isDirectRemoteSessionView(viewRef.current)
+          && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)))) {
         setAnnouncement('sessionUnavailable');
         return;
       }

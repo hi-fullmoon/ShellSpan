@@ -3573,6 +3573,48 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
             },
         )
         .is_err());
+
+    // Non-terminal sessions (direct-* and workbench-ai) cannot be rebound to a terminal.
+    let mut rebound_remote = remote_target.clone();
+    rebound_remote.session_id = "ssh-live-1".into();
+    rebound_remote.target_id = "terminal-ssh-live-1".into();
+    let reconnect_remote_err = store
+        .reconnect_terminal(
+            "agent-workspace-project-remote1",
+            "direct-prof-175",
+            rebound_remote,
+            false,
+            AgentSessionPermissionMode::Operator,
+        )
+        .unwrap_err();
+    assert!(reconnect_remote_err.starts_with("TERMINAL_RECONNECT_UNSUPPORTED:"));
+
+    let rebound_local = AgentSessionTarget {
+        kind: "local".into(),
+        target_id: "terminal-local-1".into(),
+        session_id: "local-1".into(),
+        label: Some("Local".into()),
+        profile_id: None,
+        host: None,
+        port: None,
+        username: None,
+        cwd: Some(project_root.clone()),
+        root_path: None,
+        local_root: None,
+        source_root: None,
+        remote_sandbox_required: None,
+        local_sandbox_required: None,
+    };
+    let reconnect_wb_err = store
+        .reconnect_terminal(
+            "agent-workspace-project-guard",
+            super::super::prompt::WORKBENCH_ASK_TARGET_ID,
+            rebound_local,
+            false,
+            AgentSessionPermissionMode::Operator,
+        )
+        .unwrap_err();
+    assert!(reconnect_wb_err.starts_with("TERMINAL_RECONNECT_UNSUPPORTED:"));
 }
 
 #[test]

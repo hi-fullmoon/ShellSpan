@@ -917,6 +917,7 @@ fn tool_available_on_target(name: &str, header: &AgentSessionHeader) -> bool {
             header.execution_surface == super::AgentExecutionSurface::BoundTerminal
                 && target.is_some_and(|target| {
                     target.target_id != WORKBENCH_ASK_TARGET_ID
+                        && !target.session_id.starts_with("direct-")
                         && matches!(target.kind.as_str(), "local" | "remote")
                 })
         }

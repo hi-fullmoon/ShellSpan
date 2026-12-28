@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canContinueHistoricalConversation, withHistoricalConversation } from '../historical-continuation';
+import { canVerifyTerminalContinuation } from '../reconnected-terminal';
 import type { AgentSessionSnapshot } from '@/types/agent-session';
 import type { TerminalSession } from '@/stores/terminalStore';
 import type { AiSessionView } from '../session-adapter';
@@ -29,6 +30,50 @@ describe('historical conversation continuation', () => {
     expect(canContinueHistoricalConversation(snapshot, { ...current, sessionId: 'old' })).toBe(false);
     expect(canContinueHistoricalConversation({ ...snapshot, header: { ...snapshot.header,
       subagent: {} as NonNullable<typeof snapshot.header.subagent> } }, current)).toBe(false);
+  });
+
+  it('never treats direct-* or workbench-ai non-terminal sessions as reconnectable terminals', () => {
+    const directRemoteSnapshot: AgentSessionSnapshot = {
+      ...snapshot,
+      header: {
+        ...snapshot.header,
+        sessionId: 'agent-direct-1',
+        target: {
+          kind: 'remote',
+          targetId: 'profile-prof-1',
+          sessionId: 'direct-prof-1',
+          profileId: 'prof-1',
+          host: 'example.test',
+          port: 22,
+          username: 'tester',
+        },
+      },
+    };
+    const workbenchSnapshot: AgentSessionSnapshot = {
+      ...snapshot,
+      header: {
+        ...snapshot.header,
+        sessionId: 'agent-workspace-project-1',
+        target: {
+          kind: 'local',
+          targetId: 'workbench-ai',
+          sessionId: 'workbench-ai',
+          cwd: '/tmp/project',
+        },
+      },
+    };
+    const localTerminal: TerminalSession = {
+      sessionId: 'local-1',
+      title: 'Local',
+      host: 'local',
+      port: 0,
+      username: 'local',
+      status: 'connected',
+    };
+    expect(canContinueHistoricalConversation(directRemoteSnapshot, current)).toBe(false);
+    expect(canVerifyTerminalContinuation(directRemoteSnapshot, current)).toBe(false);
+    expect(canContinueHistoricalConversation(workbenchSnapshot, localTerminal)).toBe(false);
+    expect(canVerifyTerminalContinuation(workbenchSnapshot, localTerminal)).toBe(false);
   });
 
   it('keeps the complete source node list before new nodes without key collisions', () => {

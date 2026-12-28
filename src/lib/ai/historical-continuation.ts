@@ -11,7 +11,10 @@ export function canContinueHistoricalConversation(
 ): boolean {
   if (!snapshot || !terminal || terminal.status !== 'connected' || snapshot.header.subagent) return false;
   const target = snapshot.header.target;
-  if (!target || target.sessionId === terminal.sessionId) return false;
+  if (!target || target.sessionId === terminal.sessionId
+    || target.targetId === 'workbench-ai'
+    || target.sessionId === 'workbench-ai'
+    || target.sessionId.startsWith('direct-')) return false;
   const previousLogin = terminalLoginScopeKey(target);
   return previousLogin !== null && previousLogin === terminalLoginScopeKey(terminal);
 }
