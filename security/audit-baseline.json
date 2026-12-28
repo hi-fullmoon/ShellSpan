@@ -46,6 +46,11 @@
         "id": "RUSTSEC-2026-0387",
         "package": "crypto-bigint",
         "reason": "Transitive Linux/FreeBSD-only dependency via rsa 0.9.10 under dbus-secret-service-keyring-store 1.0.1 (latest upstream); no patched upstream release yet."
+      },
+      {
+        "id": "RUSTSEC-2026-0724",
+        "package": "zbus",
+        "reason": "Transitive Linux/BSD-only D-Bus dependency via tauri-plugin-single-instance 2.5.5 and tauri-plugin-notification 2.8.1 (latest stable v2 releases still pin zbus 5.x; fix is zbus 6.9.0). ShellSpan only ships macOS and Windows binaries."
       }
     ]
   }

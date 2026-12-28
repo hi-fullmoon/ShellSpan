@@ -227,7 +227,7 @@ fn build_app_process_info(
         let cpu = proc.cpu_usage() as f64;
         let threads = process_thread_count(*helper_pid);
         let proc_name = proc.name().to_string_lossy().into_owned();
-        let name = fallback_name.clone().or_else(|| {
+        let name = fallback_name.clone().or({
             if proc_name.is_empty() {
                 None
             } else {
