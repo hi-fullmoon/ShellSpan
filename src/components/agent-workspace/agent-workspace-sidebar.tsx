@@ -763,7 +763,7 @@ function SortableProjectGroup({
         <Tooltip disabled={contextMenuOpen || dropdownMenuOpen || (!isRemote && !group.hasCustomName)}>
           <TooltipTrigger
             render={(
-              <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" />
+              <span className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden" />
             )}
           >
             <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.name}</span>
@@ -3019,7 +3019,7 @@ export function AgentWorkspaceSidebar({
                             </TooltipTrigger>
                             <TooltipContent>{t('agentWorkspace.sidebar.addProject')}</TooltipContent>
                           </Tooltip>
-                          <DropdownMenuContent align="end" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
+                          <DropdownMenuContent align="start" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
                             <DropdownMenuGroup>
                               <DropdownMenuItem
                                 size="sm"
@@ -3311,7 +3311,7 @@ export function AgentWorkspaceSidebar({
                           />
                         )}
                       >
-                        <PlusIcon className="size-3" />
+                        <PlusIcon className="size-3.5" />
                       </TooltipTrigger>
                       <TooltipContent>{t('agentWorkspace.connect')}</TooltipContent>
                     </Tooltip>

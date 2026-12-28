@@ -716,6 +716,7 @@ describe('AgentWorkspaceSidebar', () => {
     const emptyGroup = projectsSection.querySelector('[data-project-path="/Users/dev/empty-repo"]') as HTMLElement;
     const emptyLabel = within(emptyGroup).getByText('empty-repo');
     expect(emptyLabel).toHaveClass('agent-workspace-sidebar-text-trim');
+    expect(emptyLabel.parentElement).toHaveClass('h-full');
     const emptyToggle = within(emptyGroup).getByRole('button', { name: 'empty-repo' });
     expect(emptyToggle).toHaveAttribute('aria-expanded', 'true');
     expect(emptyGroup.querySelector('[data-slot="agent-workspace-group-chevron"]')).toBeNull();
@@ -1387,6 +1388,7 @@ describe('AgentWorkspaceSidebar', () => {
     expect(addProjectBtn).toHaveAttribute('aria-label', t('agentWorkspace.sidebar.addProject'));
     expect(projectsHeading.parentElement).toHaveClass('flex', 'h-7', 'items-center', 'justify-between', 'pr-1', 'pl-1.5');
     expect(projectsHeading.parentElement).toContainElement(addProjectBtn);
+    expect(addProjectBtn.querySelector('svg')).toHaveClass('size-3.5');
 
     const generalGroup = projectsSection.querySelector('[data-slot="agent-workspace-general-group"]') as HTMLElement;
     const projectGroup = projectsSection.querySelector('[data-slot="agent-workspace-project-group"]') as HTMLElement;
@@ -1403,6 +1405,8 @@ describe('AgentWorkspaceSidebar', () => {
     expect(terminalsSection).toHaveClass('border-t');
     const terminalsHeading = within(terminalsSection).getByText(t('agentWorkspace.sidebar.terminalsTitle'));
     expect(terminalsHeading.parentElement).toHaveClass('flex', 'h-7', 'items-center', 'justify-between', 'pr-1', 'pl-1.5');
+    const connectTerminalBtn = within(terminalsSection).getByRole('button', { name: t('agentWorkspace.connect') });
+    expect(connectTerminalBtn.querySelector('svg')).toHaveClass('size-3.5');
 
     // When search only matches a terminal, Projects section hides and Terminals drops its top divider.
     const search = screen.getByRole('searchbox', { name: t('agentWorkspace.sidebar.searchPlaceholder') });
@@ -1443,7 +1447,9 @@ describe('AgentWorkspaceSidebar', () => {
     const addProjectBtn = projectsSection.querySelector('[data-slot="agent-workspace-add-project"]') as HTMLButtonElement;
     expect(addProjectBtn).not.toBeNull();
     await user.click(addProjectBtn);
-    await user.click(await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.addLocalProject') }));
+    const localProjectItem = await screen.findByRole('menuitem', { name: t('agentWorkspace.sidebar.addLocalProject') });
+    expect(localProjectItem.closest('[data-slot="dropdown-menu-content"]')).toHaveAttribute('data-align', 'start');
+    await user.click(localProjectItem);
     await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
     expect(screen.getByText('clean-repo')).toBeVisible();
   });

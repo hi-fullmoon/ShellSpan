@@ -183,7 +183,8 @@ describe('RemoteProjectDialog', () => {
       </TooltipProvider>,
     );
 
-    expect(await screen.findByText('SSH connection refused')).toBeVisible();
+    expect(await screen.findByText(t('error.connectionFailed'))).toBeVisible();
+    expect(screen.queryByText('SSH connection refused')).toBeNull();
     expect(screen.getByRole('button', { name: t('agentWorkspace.remoteProject.retry') })).toBeVisible();
 
     const input = screen.getByLabelText(t('agentWorkspace.remoteProject.pathLabel'));
@@ -226,7 +227,8 @@ describe('RemoteProjectDialog', () => {
       </TooltipProvider>,
     );
 
-    expect(await screen.findByText('Permission denied by remote host')).toBeVisible();
+    expect(await screen.findByText(t('sftp.nav.error.permissionDenied', { path: '/' }))).toBeVisible();
+    expect(screen.queryByText('Permission denied by remote host')).toBeNull();
     expect(screen.queryByText('[object Object]')).toBeNull();
 
     // Retry must reload from '/' through ancestors rather than only fetching '/srv/api-gateway'.
@@ -253,7 +255,7 @@ describe('RemoteProjectDialog', () => {
         throw { type: 'Other', payload: { message: 'remote directory request superseded' } };
       }
       if (req.path === '/srv/missing') {
-        throw { type: 'Other', payload: { message: 'No such file or directory' } };
+        throw { type: 'Other', payload: { message: 'failed to list remote directory: [SFTP(2)] no such file' } };
       }
       if (req.path === '/srv') {
         return {
@@ -286,9 +288,11 @@ describe('RemoteProjectDialog', () => {
     expect(await screen.findByText(t('agentWorkspace.remoteProject.invalidPath'))).toBeVisible();
     expect(onConfirm).not.toHaveBeenCalled();
 
-    // Jumping to a nonexistent path surfaces the error instead of failing silently.
+    // Jumping to a nonexistent path surfaces a localized error without raw SFTP codes.
     await user.clear(input);
     await user.type(input, '/srv/missing{Enter}');
-    expect(await screen.findByText('No such file or directory')).toBeVisible();
+    expect(await screen.findByText(t('sftp.nav.error.notFound', { path: '/srv/missing' }))).toBeVisible();
+    expect(screen.queryByText(/SFTP\(2\)/)).toBeNull();
+    expect(input).toHaveClass('text-foreground');
   });
 });

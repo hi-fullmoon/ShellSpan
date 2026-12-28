@@ -36,6 +36,7 @@ import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { classifyError, getErrorMessage, getLocalizedErrorMessage } from '@/lib/error';
 import {
   buildRemoteConnectionRequest,
   invokeListRemoteDirectory,
@@ -131,11 +132,11 @@ function isSupersededRemoteDirError(error: unknown): boolean {
 
 function formatRemoteDirError(
   error: unknown,
+  targetPath: string,
   t: ReturnType<typeof useI18n>['t'],
 ): string {
   const parsed = parseRemoteFsError(error);
   if (parsed) {
-    if (parsed.type === 'Other') return parsed.payload.message;
     if (parsed.type === 'HostKeyUnknown') {
       return t('dialog.hostKeyUnknown.message', {
         host: parsed.payload.host,
@@ -149,7 +150,33 @@ function formatRemoteDirError(
       });
     }
   }
-  return error instanceof Error ? error.message : String(error);
+
+  const raw = getErrorMessage(error);
+  const localized = getLocalizedErrorMessage(error);
+  if (localized !== raw) {
+    return localized;
+  }
+
+  const normalized = raw.toLowerCase();
+  if (normalized.includes('not a directory')) {
+    return t('sftp.nav.error.notDirectory', { path: targetPath });
+  }
+
+  const classification = classifyError(error);
+  if (
+    classification.category === 'not-found'
+    || normalized.includes('cannot find the file specified')
+    || normalized.includes('cannot find the path specified')
+  ) {
+    return t('sftp.nav.error.notFound', { path: targetPath });
+  }
+  if (classification.category === 'permission') {
+    return t('sftp.nav.error.permissionDenied', { path: targetPath });
+  }
+  if (classification.category !== 'unknown') {
+    return t(classification.messageKey);
+  }
+  return t('sftp.nav.error.openFailed', { path: targetPath });
 }
 
 export function RemoteProjectDialog({
@@ -254,7 +281,7 @@ export function RemoteProjectDialog({
       if (generationRef.current !== generation || isSupersededRemoteDirError(error)) {
         return { ok: false };
       }
-      const message = formatRemoteDirError(error, t);
+      const message = formatRemoteDirError(error, targetPath, t);
       setErrorByPath((prev) => ({ ...prev, [targetPath]: message }));
       return { ok: false, error: message };
     } finally {
@@ -607,7 +634,7 @@ export function RemoteProjectDialog({
                 }}
                 placeholder="/srv/app"
                 aria-invalid={Boolean(pathError)}
-                className="font-mono text-xs"
+                className="font-mono text-xs text-foreground"
               />
               <InputGroupAddon align="inline-end" className="gap-0.5">
                 <Tooltip>
@@ -647,7 +674,7 @@ export function RemoteProjectDialog({
                 </Tooltip>
               </InputGroupAddon>
             </InputGroup>
-            {pathError && <FieldError>{pathError}</FieldError>}
+            {pathError && <FieldError className="wrap-anywhere">{pathError}</FieldError>}
           </Field>
 
           {/* Fixed-height Directory Tree (zero layout shift across all states) */}
