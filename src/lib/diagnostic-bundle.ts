@@ -1,5 +1,6 @@
 import { redactTerminalSecrets } from '@/lib/terminal/terminal-output-buffer';
 import type { ErrorCategory } from '@/lib/error';
+import type { MemoryDiagnosticsReport } from '@/lib/host/memory-flight-recorder';
 
 export interface DiagnosticBundleInput {
   version: string;
@@ -21,6 +22,7 @@ export interface DiagnosticBundleInput {
     kind: string;
     category: ErrorCategory;
   }>;
+  memoryDiagnostics?: MemoryDiagnosticsReport;
 }
 
 export interface DiagnosticBundle {
@@ -35,6 +37,7 @@ export interface DiagnosticBundle {
   featureState: DiagnosticBundleInput['featureState'];
   recentFailures?: DiagnosticBundleInput['recentFailures'];
   selectedLog?: DiagnosticBundleInput['selectedLog'];
+  memoryDiagnostics?: MemoryDiagnosticsReport;
 }
 
 export function buildDiagnosticBundle(
@@ -58,6 +61,7 @@ export function buildDiagnosticBundle(
           content: redactTerminalSecrets(input.selectedLog.content),
         }
       : undefined,
+    memoryDiagnostics: input.memoryDiagnostics,
   };
   return JSON.stringify(bundle, null, 2);
 }

@@ -50,6 +50,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { cn, formatBytes } from '@/lib/utils';
 import { buildDiagnosticBundle } from '@/lib/diagnostic-bundle';
+import { memoryFlightRecorder } from '@/lib/host/memory-flight-recorder';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useSftpStore } from '@/stores/sftpStore';
 import { useTransferStore } from '@/stores/transferStore';
@@ -578,6 +579,7 @@ export const LogPanel: React.FC = () => {
         selectedLog: content
           ? { name: activeFileName ?? 'shellspan.log', source: activeSource, content }
           : undefined,
+        memoryDiagnostics: memoryFlightRecorder.buildReport(generatedAt.getTime()),
       }, generatedAt.toISOString());
       const stamp = generatedAt.toISOString().replace(/[:.]/g, '-');
       const savedPath = await invokeExportLogFile(

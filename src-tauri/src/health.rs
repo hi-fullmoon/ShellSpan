@@ -25,6 +25,13 @@ pub(crate) enum AppProcessRole {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AppMemoryMetric {
+    Footprint,
+    Rss,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppProcessDetail {
@@ -33,6 +40,8 @@ pub(crate) struct AppProcessDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) name: Option<String>,
     pub(crate) rss_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) footprint_bytes: Option<u64>,
     pub(crate) vsz_bytes: u64,
     pub(crate) cpu_percent: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,6 +53,9 @@ pub(crate) struct AppProcessDetail {
 pub(crate) struct AppProcessInfo {
     pub(crate) pid: u32,
     pub(crate) rss_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) footprint_bytes: Option<u64>,
+    pub(crate) memory_metric: AppMemoryMetric,
     pub(crate) vsz_bytes: u64,
     pub(crate) cpu_percent: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +63,10 @@ pub(crate) struct AppProcessInfo {
     pub(crate) uptime_secs: u64,
     pub(crate) main_rss_bytes: u64,
     pub(crate) webview_rss_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) main_footprint_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) webview_footprint_bytes: Option<u64>,
     pub(crate) processes: Vec<AppProcessDetail>,
 }
 
@@ -186,6 +202,8 @@ fn build_app_process_info(
 ) -> AppProcessInfo {
     let mut main_rss_bytes = 0u64;
     let mut webview_rss_bytes = 0u64;
+    let mut main_footprint_bytes: Option<u64> = None;
+    let mut any_footprint = false;
     let mut total_vsz_bytes = 0u64;
     let mut total_cpu_percent = 0.0f64;
     let mut total_threads: Option<usize> = None;
@@ -194,12 +212,17 @@ fn build_app_process_info(
 
     if let Some(proc) = sys.process(Pid::from_u32(main_pid)) {
         let rss = proc.memory();
+        let footprint = process_memory_footprint(main_pid);
         let vsz = proc.virtual_memory();
         let cpu = proc.cpu_usage() as f64;
         let threads = process_thread_count(main_pid);
         let name = proc.name().to_string_lossy().into_owned();
 
         main_rss_bytes = rss;
+        main_footprint_bytes = footprint;
+        if footprint.is_some() {
+            any_footprint = true;
+        }
         total_vsz_bytes = total_vsz_bytes.saturating_add(vsz);
         total_cpu_percent += cpu;
         if let Some(n) = threads {
@@ -211,6 +234,7 @@ fn build_app_process_info(
             role: AppProcessRole::Main,
             name: if name.is_empty() { None } else { Some(name) },
             rss_bytes: rss,
+            footprint_bytes: footprint,
             vsz_bytes: vsz,
             cpu_percent: cpu,
             threads,
@@ -223,6 +247,10 @@ fn build_app_process_info(
             continue;
         };
         let rss = proc.memory();
+        let footprint = process_memory_footprint(*helper_pid);
+        if footprint.is_some() {
+            any_footprint = true;
+        }
         let vsz = proc.virtual_memory();
         let cpu = proc.cpu_usage() as f64;
         let threads = process_thread_count(*helper_pid);
@@ -246,6 +274,7 @@ fn build_app_process_info(
             role: *role,
             name,
             rss_bytes: rss,
+            footprint_bytes: footprint,
             vsz_bytes: vsz,
             cpu_percent: cpu,
             threads,
@@ -253,21 +282,45 @@ fn build_app_process_info(
     }
 
     helpers.sort_by(|a, b| {
-        b.rss_bytes
-            .cmp(&a.rss_bytes)
+        let a_primary = a.footprint_bytes.unwrap_or(a.rss_bytes);
+        let b_primary = b.footprint_bytes.unwrap_or(b.rss_bytes);
+        b_primary
+            .cmp(&a_primary)
+            .then_with(|| b.rss_bytes.cmp(&a.rss_bytes))
             .then_with(|| a.pid.cmp(&b.pid))
     });
+
+    let (memory_metric, footprint_bytes, resolved_main_footprint, resolved_webview_footprint) =
+        if any_footprint {
+            let main_fp = main_footprint_bytes.unwrap_or(main_rss_bytes);
+            let webview_fp = helpers.iter().fold(0u64, |acc, item| {
+                acc.saturating_add(item.footprint_bytes.unwrap_or(item.rss_bytes))
+            });
+            (
+                AppMemoryMetric::Footprint,
+                Some(main_fp.saturating_add(webview_fp)),
+                Some(main_fp),
+                Some(webview_fp),
+            )
+        } else {
+            (AppMemoryMetric::Rss, None, None, None)
+        };
+
     processes.extend(helpers);
 
     AppProcessInfo {
         pid: main_pid,
         rss_bytes: main_rss_bytes.saturating_add(webview_rss_bytes),
+        footprint_bytes,
+        memory_metric,
         vsz_bytes: total_vsz_bytes,
         cpu_percent: total_cpu_percent,
         threads: total_threads,
         uptime_secs,
         main_rss_bytes,
         webview_rss_bytes,
+        main_footprint_bytes: resolved_main_footprint,
+        webview_footprint_bytes: resolved_webview_footprint,
         processes,
     }
 }
@@ -773,6 +826,33 @@ fn process_thread_count(_pid: u32) -> Option<usize> {
     None
 }
 
+/// Returns the macOS physical memory footprint (`ri_phys_footprint`, matching
+/// Activity Monitor's "Memory" column, including compressed and swapped dirty
+/// pages). Falls back to `None` if the process cannot be queried.
+#[cfg(target_os = "macos")]
+fn process_memory_footprint(pid: u32) -> Option<u64> {
+    // SAFETY: `rusage_info_v4` is a plain-old-data C struct zero-initialized
+    // before passing to `proc_pid_rusage` with `RUSAGE_INFO_V4`.
+    unsafe {
+        let mut info: libc::rusage_info_v4 = std::mem::zeroed();
+        let ret = libc::proc_pid_rusage(
+            pid as libc::c_int,
+            libc::RUSAGE_INFO_V4,
+            (&mut info as *mut libc::rusage_info_v4).cast::<libc::rusage_info_t>(),
+        );
+        if ret == 0 {
+            Some(info.ri_phys_footprint)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_memory_footprint(_pid: u32) -> Option<u64> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,6 +875,16 @@ mod tests {
         // validating the proc_taskinfo struct layout on this machine.
         let count = process_thread_count(std::process::id());
         assert!(count.is_some_and(|n| n >= 1), "thread count was {count:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_memory_footprint_is_positive_for_current_process() {
+        let footprint = process_memory_footprint(std::process::id());
+        assert!(
+            footprint.is_some_and(|bytes| bytes > 0),
+            "expected positive macOS phys_footprint, got {footprint:?}"
+        );
     }
 
     #[test]
@@ -875,6 +965,16 @@ mod tests {
         assert_eq!(info.processes.len(), 1);
         assert_eq!(info.processes[0].role, AppProcessRole::Main);
         assert_eq!(info.processes[0].pid, pid);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(info.memory_metric, AppMemoryMetric::Footprint);
+            assert!(info.footprint_bytes.is_some_and(|bytes| bytes > 0));
+            assert_eq!(info.footprint_bytes, info.main_footprint_bytes);
+            assert_eq!(info.webview_footprint_bytes, Some(0));
+            assert!(info.processes[0]
+                .footprint_bytes
+                .is_some_and(|bytes| bytes > 0));
+        }
     }
 
     #[cfg(target_os = "macos")]

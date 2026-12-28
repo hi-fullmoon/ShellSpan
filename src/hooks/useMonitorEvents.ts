@@ -1,9 +1,16 @@
 import { useEffect, useRef } from 'react';
 import { listen, type Event, type UnlistenFn } from '@tauri-apps/api/event';
-import { useMonitorStore } from '@/stores/monitorStore';
+import {
+  MONITOR_BACKGROUND_POLL_INTERVAL_MS,
+  useMonitorStore,
+} from '@/stores/monitorStore';
+import { useAppStore } from '@/stores/appStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import type { ClosedEvent, DisconnectEvent, RemoteHelperPortsEvent } from '@/types';
 import { createLogger } from '@/lib/logger';
+import { isTauriRuntime } from '@/lib/ipc/tauri';
+import { recordMemoryBreadcrumb } from '@/lib/host/memory-breadcrumbs';
 import { usePortForwardStore } from '@/stores/portForwardStore';
 
 const logger = createLogger('monitor');
@@ -20,6 +27,44 @@ export function useMonitorEvents(): void {
   useEffect(() => {
     recordDisconnectRef.current = recordDisconnect;
   }, [recordDisconnect]);
+
+  // Continuous low-frequency background memory sampling when not on the
+  // Workbench monitor view (where MonitorPanel polls every 2s), plus sanitized
+  // navigation breadcrumbs for the memory flight recorder.
+  useEffect(() => {
+    const unsubSection = useAppStore.subscribe((state, prev) => {
+      if (state.activeSection !== prev.activeSection) {
+        recordMemoryBreadcrumb('view.switch', {
+          from: prev.activeSection,
+          to: state.activeSection,
+        });
+      }
+    });
+    const unsubAgent = useAgentWorkspaceStore.subscribe((state, prev) => {
+      if (state.enabled !== prev.enabled) {
+        recordMemoryBreadcrumb(state.enabled ? 'agent.enter' : 'agent.leave', {
+          lane: state.activeLane,
+        });
+      }
+    });
+
+    let timer: ReturnType<typeof setInterval> | undefined;
+    if (isTauriRuntime()) {
+      timer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (useAppStore.getState().activeSection === 'workbench') return;
+        const monitor = useMonitorStore.getState();
+        if (monitor.paused) return;
+        void monitor.refresh({ background: true });
+      }, MONITOR_BACKGROUND_POLL_INTERVAL_MS);
+    }
+
+    return () => {
+      unsubSection();
+      unsubAgent();
+      if (timer !== undefined) clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;

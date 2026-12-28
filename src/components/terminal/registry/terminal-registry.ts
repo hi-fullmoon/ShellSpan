@@ -50,8 +50,10 @@ import { terminalWriteFailureMessageKey } from './terminal-write-failure';
 import {
   appendTerminalOutput,
   clearTerminalOutput,
+  getTerminalOutputBufferMemoryStats,
   rebindTerminalOutput,
 } from '@/lib/terminal/terminal-output-buffer';
+import { registerMemoryInventoryProvider } from '@/lib/host/memory-inventory';
 import type {
   ClosedEvent,
   SessionStatus,
@@ -2417,6 +2419,12 @@ class TerminalControllerImpl implements TerminalController {
   }
 }
 
+export interface TerminalRegistryMemoryStats {
+  readonly controllerCount: number;
+  readonly liveWebglCount: number;
+  readonly configuredScrollback: number;
+}
+
 interface TerminalRegistry {
   measureInitialDimensions(sessionId: string): Promise<{ cols: number; rows: number } | undefined>;
   create(
@@ -2433,6 +2441,7 @@ interface TerminalRegistry {
   refreshTheme(): void;
   suspendResize(): () => void;
   deferPtyResize(): () => void;
+  getMemoryStats(): TerminalRegistryMemoryStats;
   dispose(sessionId: string): void;
   disposeAll(): void;
   subscribe(listener: () => void): () => void;
@@ -2443,6 +2452,7 @@ interface TerminalRegistry {
 const retainedCandidate = import.meta.hot?.data?.terminalRegistry as Partial<TerminalRegistry> | undefined;
 const retainedRegistry = typeof retainedCandidate?.suspendResize === 'function'
   && typeof retainedCandidate?.deferPtyResize === 'function'
+  && typeof retainedCandidate?.getMemoryStats === 'function'
   ? (retainedCandidate as TerminalRegistry)
   : undefined;
 export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
@@ -2564,6 +2574,13 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
         }
       };
     },
+    getMemoryStats() {
+      return {
+        controllerCount: controllers.size,
+        liveWebglCount: liveWebglControllers.size,
+        configuredScrollback: preferences.scrollback,
+      };
+    },
     dispose(sessionId) {
       const controller = controllers.get(sessionId);
       if (!controller) return;
@@ -2584,6 +2601,19 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
     },
   };
 })();
+
+registerMemoryInventoryProvider('terminal', () => {
+  const registryStats = terminalRegistry.getMemoryStats();
+  const bufferStats = getTerminalOutputBufferMemoryStats();
+  return {
+    storeSessions: useTerminalStore.getState().sessions.length,
+    controllerCount: registryStats.controllerCount,
+    liveWebglCount: registryStats.liveWebglCount,
+    configuredScrollback: registryStats.configuredScrollback,
+    outputBufferCount: bufferStats.bufferCount,
+    outputBufferBytes: bufferStats.totalBytes,
+  };
+});
 
 if (import.meta.hot?.data) {
   import.meta.hot.dispose((data) => {

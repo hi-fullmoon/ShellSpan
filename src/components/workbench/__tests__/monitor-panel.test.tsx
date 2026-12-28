@@ -333,5 +333,82 @@ describe('MonitorPanel health layers', () => {
     expect(within(webContentRow!).getByText('483.0 MB')).toBeInTheDocument();
     const closeButtons = within(dialog).getAllByRole('button', { name: 'common.close' });
     expect(closeButtons.length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getByRole('button', { name: 'workbench.monitor.memoryDetailsExport' }))
+      .toBeInTheDocument();
+    expect(dialog.querySelector('[data-slot="memory-module-inventory"]')).not.toBeNull();
+    const legend = dialog.querySelector('[data-slot="memory-segment-legend"]');
+    expect(legend).not.toBeNull();
+    expect(legend).toHaveClass('grid-cols-2', 'sm:flex-nowrap');
+    expect(within(legend as HTMLElement).getByText('workbench.monitor.processRoleShort.webContent'))
+      .toBeInTheDocument();
+  });
+
+  it('prefers macOS physical footprint in primary display and shows RSS alongside it in details', () => {
+    const MIB = 1024 * 1024;
+    const footprintSnapshot: SystemHealth = {
+      ...snapshot,
+      app: {
+        ...snapshot.app,
+        pid: 66973,
+        memoryMetric: 'footprint',
+        rssBytes: 619 * MIB,
+        mainRssBytes: 109 * MIB,
+        webviewRssBytes: 510 * MIB,
+        footprintBytes: 960 * MIB,
+        mainFootprintBytes: 117 * MIB,
+        webviewFootprintBytes: 843 * MIB,
+        processes: [
+          {
+            pid: 66973,
+            role: 'main',
+            name: 'ShellSpan',
+            rssBytes: 109 * MIB,
+            footprintBytes: 117 * MIB,
+            vszBytes: 400 * MIB,
+            cpuPercent: 1.5,
+            threads: 20,
+          },
+          {
+            pid: 67698,
+            role: 'web_content',
+            name: 'com.apple.WebKit.WebContent',
+            rssBytes: 510 * MIB,
+            footprintBytes: 843 * MIB,
+            vszBytes: 900 * MIB,
+            cpuPercent: 8.2,
+            threads: 10,
+          },
+        ],
+      },
+    };
+
+    useMonitorStore.setState({
+      snapshot: footprintSnapshot,
+      history: [
+        { ts: 1, rssBytes: 619 * MIB, footprintBytes: 960 * MIB, metric: 'footprint', cpuPercent: 9.7 },
+      ],
+      lastUpdatedAt: 1,
+    });
+
+    render(<MonitorPanel />);
+
+    expect(screen.getByText('workbench.monitor.footprint')).toBeInTheDocument();
+    expect(screen.getByText('960.0 MB')).toBeInTheDocument();
+    expect(
+      screen.getByText('workbench.monitor.rssBreakdown(main=117.0 MB,webview=843.0 MB)'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'workbench.monitor.memoryDetails' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('workbench.monitor.memoryDetailsTotalFootprint')).toBeInTheDocument();
+    expect(within(dialog).getByText('workbench.monitor.memoryDetailsFootprintNote')).toBeInTheDocument();
+    expect(within(dialog).getByText('workbench.monitor.processColumn.footprint')).toBeInTheDocument();
+    expect(within(dialog).getByText('workbench.monitor.processColumn.rss')).toBeInTheDocument();
+
+    const webContentRow = within(dialog).getByText('67698').closest('tr');
+    expect(webContentRow).not.toBeNull();
+    expect(within(webContentRow!).getByText('843.0 MB')).toBeInTheDocument();
+    expect(within(webContentRow!).getByText('510.0 MB')).toBeInTheDocument();
   });
 });
