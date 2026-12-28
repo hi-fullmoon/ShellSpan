@@ -108,12 +108,15 @@ export const WorkbenchSidebar: React.FC<WorkbenchSidebarProps> = ({
 }) => {
   const { t } = useI18n();
   const settingsShortcut = useAppStore((state) => state.shortcuts.openSettings);
+  const shortcutsShortcut = useAppStore((state) => state.shortcuts.openShortcuts);
   const profileName = useAppStore((state) => state.profileName);
   const profileAvatar = useAppStore((state) => state.profileAvatar);
   const [profileDialogOpen, setProfileDialogOpen] = React.useState(false);
   const displayName = profileName || t('workbench.userMenu.name');
   const platform = getPlatform();
   const settingsShortcutLabel = getShortcutKeys(settingsShortcut, platform)
+    .join(platform === 'macos' ? '' : '+');
+  const shortcutsShortcutLabel = getShortcutKeys(shortcutsShortcut, platform)
     .join(platform === 'macos' ? '' : '+');
   const updatePhase = useUpdateStore((state) => state.phase);
   const checkingForUpdates = updatePhase === 'checking';
@@ -222,6 +225,9 @@ export const WorkbenchSidebar: React.FC<WorkbenchSidebarProps> = ({
             <DropdownMenuItem onClick={() => onOpenSettings('shortcuts')}>
               <KeyboardIcon aria-hidden />
               {t('settings.shortcuts.title')}
+              {shortcutsShortcutLabel && (
+                <DropdownMenuShortcut aria-hidden>{shortcutsShortcutLabel}</DropdownMenuShortcut>
+              )}
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuGroup>

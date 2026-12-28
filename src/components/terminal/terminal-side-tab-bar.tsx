@@ -29,9 +29,12 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
+import { usePlatform } from '@/hooks/usePlatform';
 import { useTabBarEmptySpaceDoubleClick } from '@/hooks/useTabBarEmptySpaceDoubleClick';
+import { getShortcutKeys } from '@/lib/shortcuts';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import {
+  DEFAULT_SHORTCUTS,
   DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
   MAX_TERMINAL_SIDE_TAB_WIDTH,
   MIN_TERMINAL_SIDE_TAB_WIDTH,
@@ -40,6 +43,7 @@ import {
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { splitPaneDividerClassName } from '@/components/ui/split-pane';
@@ -746,6 +750,11 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   onTabDragCancel,
 }) => {
   const { t } = useI18n();
+  const platform = usePlatform();
+  const newTerminalBinding = useAppStore(
+    (state) => state.shortcuts.newTerminalTab ?? DEFAULT_SHORTCUTS.newTerminalTab,
+  );
+  const newTerminalShortcut = newTerminalBinding ? getShortcutKeys(newTerminalBinding, platform).join(' ') : '';
   const togglePin = useTerminalStore((state) => state.togglePin);
   const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
@@ -1457,7 +1466,12 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                       <PlusIcon aria-hidden="true" className="text-muted-foreground" />
                     </TooltipTrigger>
                     <TooltipContent side="right">
-                      {t('terminal.newSession.title')}
+                      <span>{t('terminal.newSession.title')}</span>
+                      {newTerminalShortcut && (
+                        <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                          {newTerminalShortcut}
+                        </Kbd>
+                      )}
                     </TooltipContent>
                   </Tooltip>
                 </div>
@@ -1632,7 +1646,14 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                 >
                   <PlusIcon aria-hidden="true" className="text-muted-foreground" />
                 </TooltipTrigger>
-                <TooltipContent side="bottom">{t('terminal.newSession.title')}</TooltipContent>
+                <TooltipContent side="bottom">
+                  <span>{t('terminal.newSession.title')}</span>
+                  {newTerminalShortcut && (
+                    <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                      {newTerminalShortcut}
+                    </Kbd>
+                  )}
+                </TooltipContent>
               </Tooltip>
               {renderActionsMenu()}
               <Tooltip>

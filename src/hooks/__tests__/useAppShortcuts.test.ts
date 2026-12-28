@@ -419,4 +419,70 @@ describe('useAppShortcuts', () => {
       }
     }
   });
+
+  it('handles newAiSession, openAgentWorkspaceLauncher, and toggleAgentWorkspaceRightPaneMaximized shortcuts', () => {
+    useAppStore.setState({ activeSection: 'workbench', showAgentWorkspace: true });
+    useAiPanelStore.setState({
+      panelOpenBySection: { workbench: false, terminal: false },
+      pendingNewSessionScope: null,
+    });
+    useAgentWorkspaceStore.setState({
+      enabled: false,
+      terminalOpen: false,
+      rightPaneMaximized: false,
+    });
+
+    renderHook(() => useAppShortcuts());
+
+    // Mod+Shift+D opens the AI panel and requests a new session in Workbench.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAiPanelStore.getState().panelOpenBySection.workbench).toBe(true);
+    expect(useAiPanelStore.getState().pendingNewSessionScope).toBe('workbench');
+
+    // Mod+Shift+D is a no-op in SFTP when Agent Workspace is disabled and does not swallow the key event.
+    useAppStore.setState({ activeSection: 'sftp' });
+    useAiPanelStore.setState({ pendingNewSessionScope: null });
+    const sftpNewAiEvent = new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(sftpNewAiEvent);
+    expect(sftpNewAiEvent.defaultPrevented).toBe(false);
+    expect(useAiPanelStore.getState().pendingNewSessionScope).toBeNull();
+
+    // Agent-only shortcuts do not swallow keypresses while Agent Workspace is disabled.
+    const disabledLauncherEvent = new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(disabledLauncherEvent);
+    expect(disabledLauncherEvent.defaultPrevented).toBe(false);
+
+    // Agent Workspace shortcuts operate only while Agent Workspace is enabled.
+    useAppStore.setState({ activeSection: 'terminal' });
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: false,
+      rightPaneMaximized: false,
+      rightPaneTab: 'terminal',
+      companionTabs: [],
+    });
+
+    // Mod+Shift+M does not maximize or swallow the key while the right pane is collapsed.
+    const collapsedMaxEvent = new KeyboardEvent('keydown', { key: 'm', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(collapsedMaxEvent);
+    expect(collapsedMaxEvent.defaultPrevented).toBe(false);
+    expect(useAgentWorkspaceStore.getState().rightPaneMaximized).toBe(false);
+
+    // Mod+Shift+U opens the right-pane launcher (expanding the right pane if needed).
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
+    expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('launcher');
+
+    // Mod+Shift+M toggles right-pane maximize once the right pane is open.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAgentWorkspaceStore.getState().rightPaneMaximized).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAgentWorkspaceStore.getState().rightPaneMaximized).toBe(false);
+
+    // Mod+Shift+D requests a new Agent Workspace conversation.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAiPanelStore.getState().pendingNewSessionScope).toBe('agentWorkspace');
+  });
 });

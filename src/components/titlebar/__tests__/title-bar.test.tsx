@@ -83,10 +83,9 @@ describe('TitleBar', () => {
 
     await user.hover(agentToggle);
 
-    expect(await screen.findByText('ai.terminal.toggle')).toHaveAttribute(
-      'data-slot',
-      'tooltip-content',
-    );
+    const terminalTooltip = (await screen.findByText('ai.terminal.toggle')).closest('[data-slot="tooltip-content"]');
+    expect(terminalTooltip).toBeInTheDocument();
+    expect(terminalTooltip?.querySelector('[data-slot="kbd"]')).toBeInTheDocument();
 
     await user.click(agentToggle);
 
@@ -114,10 +113,9 @@ describe('TitleBar', () => {
 
     await user.hover(askToggle);
 
-    expect(await screen.findByText('ai.workbench.toggle')).toHaveAttribute(
-      'data-slot',
-      'tooltip-content',
-    );
+    const workbenchTooltip = (await screen.findByText('ai.workbench.toggle')).closest('[data-slot="tooltip-content"]');
+    expect(workbenchTooltip).toBeInTheDocument();
+    expect(workbenchTooltip?.querySelector('[data-slot="kbd"]')).toBeInTheDocument();
 
     await user.click(askToggle);
 

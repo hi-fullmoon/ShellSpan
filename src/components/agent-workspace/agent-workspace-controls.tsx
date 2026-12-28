@@ -7,8 +7,12 @@ import {
   PanelRightOpenIcon,
 } from 'lucide-react';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/hooks/useI18n';
+import { usePlatform } from '@/hooks/usePlatform';
+import { getShortcutKeys } from '@/lib/shortcuts';
 import { AiHeaderIconButton } from '@/components/ai/workspace/ai-header-icon-button';
+import { Kbd } from '@/components/ui/kbd';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export interface AgentWorkspaceControlsProps {
@@ -18,6 +22,16 @@ export interface AgentWorkspaceControlsProps {
 
 export function AgentWorkspaceControls({ variant = 'terminal', className }: AgentWorkspaceControlsProps): React.ReactNode {
   const { t } = useI18n();
+  const platform = usePlatform();
+  const sidebarBinding = useAppStore(
+    (state) => state.shortcuts.toggleAgentWorkspaceSidebar ?? DEFAULT_SHORTCUTS.toggleAgentWorkspaceSidebar,
+  );
+  const rightPaneBinding = useAppStore(
+    (state) => state.shortcuts.toggleAiPanel ?? DEFAULT_SHORTCUTS.toggleAiPanel,
+  );
+  const maximizeBinding = useAppStore(
+    (state) => state.shortcuts.toggleAgentWorkspaceRightPaneMaximized ?? DEFAULT_SHORTCUTS.toggleAgentWorkspaceRightPaneMaximized,
+  );
   const {
     enabled,
     sidebarOpen,
@@ -29,6 +43,12 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
     toggleRightPaneMaximized,
   } = useAgentWorkspaceStore();
   if (!enabled) return null;
+
+  const formatShortcut = (binding: string): string =>
+    binding ? getShortcutKeys(binding, platform).join(platform === 'macos' ? '' : '+') : '';
+  const sidebarShortcut = formatShortcut(sidebarBinding);
+  const rightPaneShortcut = formatShortcut(rightPaneBinding);
+  const maximizeShortcut = formatShortcut(maximizeBinding);
 
   const expandLabel = t(
     rightPaneTab === 'changes'
@@ -67,7 +87,12 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           {sidebarOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          {t(sidebarOpen ? 'agentWorkspace.collapseSidebar' : 'agentWorkspace.expandSidebar')}
+          <span>{t(sidebarOpen ? 'agentWorkspace.collapseSidebar' : 'agentWorkspace.expandSidebar')}</span>
+          {sidebarShortcut && (
+            <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+              {sidebarShortcut}
+            </Kbd>
+          )}
         </TooltipContent>
       </Tooltip>
     );
@@ -82,6 +107,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
             render={(
               <AiHeaderIconButton
                 type="button"
+                data-shortcut-action="toggleAiPanel"
                 aria-label={expandLabel}
                 aria-expanded={false}
                 onClick={() => setRightPaneOpen(true)}
@@ -90,7 +116,14 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           >
             <PanelRightOpenIcon />
           </TooltipTrigger>
-          <TooltipContent side="bottom">{expandLabel}</TooltipContent>
+          <TooltipContent side="bottom">
+            <span>{expandLabel}</span>
+            {rightPaneShortcut && (
+              <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                {rightPaneShortcut}
+              </Kbd>
+            )}
+          </TooltipContent>
         </Tooltip>
       </div>
     );
@@ -105,6 +138,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
               <AiHeaderIconButton
                 type="button"
                 data-slot="agent-workspace-right-pane-maximize"
+                data-shortcut-action="toggleAgentWorkspaceRightPaneMaximized"
                 aria-label={maximizeLabel}
                 aria-pressed={rightPaneMaximized}
                 className="[&_svg]:size-3.5"
@@ -114,7 +148,14 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           >
             {rightPaneMaximized ? <MinimizeIcon /> : <MaximizeIcon />}
           </TooltipTrigger>
-          <TooltipContent side="bottom">{maximizeLabel}</TooltipContent>
+          <TooltipContent side="bottom">
+            <span>{maximizeLabel}</span>
+            {maximizeShortcut && (
+              <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                {maximizeShortcut}
+              </Kbd>
+            )}
+          </TooltipContent>
         </Tooltip>
       )}
       <Tooltip>
@@ -122,6 +163,7 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           render={(
             <AiHeaderIconButton
               type="button"
+              data-shortcut-action="toggleAiPanel"
               aria-label={terminalOpen ? collapseLabel : expandLabel}
               aria-expanded={terminalOpen}
               onClick={() => setRightPaneOpen(!terminalOpen)}
@@ -131,7 +173,12 @@ export function AgentWorkspaceControls({ variant = 'terminal', className }: Agen
           {terminalOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          {terminalOpen ? collapseLabel : expandLabel}
+          <span>{terminalOpen ? collapseLabel : expandLabel}</span>
+          {rightPaneShortcut && (
+            <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+              {rightPaneShortcut}
+            </Kbd>
+          )}
         </TooltipContent>
       </Tooltip>
     </div>

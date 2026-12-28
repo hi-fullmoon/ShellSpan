@@ -73,6 +73,9 @@ describe('ShortcutHintOverlay', () => {
         <button type="button" data-shortcut-action="toggleAiPanel" data-shortcut-hint-placement="center">AI</button>
         <button type="button" data-shortcut-action="findSftp">SFTP Find</button>
         <button type="button" data-shortcut-action="openSftp">Hidden SFTP</button>
+        <div aria-hidden="true">
+          <button type="button" data-shortcut-action="newAiSession">Hidden Ancestor AI</button>
+        </div>
         <ShortcutHintOverlay />
       </>,
     );
@@ -81,11 +84,13 @@ describe('ShortcutHintOverlay', () => {
     const aiBtn = container.querySelector<HTMLElement>('[data-shortcut-action="toggleAiPanel"]')!;
     const sftpFindBtn = container.querySelector<HTMLElement>('[data-shortcut-action="findSftp"]')!;
     const hiddenSftpBtn = container.querySelector<HTMLElement>('[data-shortcut-action="openSftp"]')!;
+    const hiddenAncestorBtn = container.querySelector<HTMLElement>('[data-shortcut-action="newAiSession"]')!;
 
     mockRect(terminalBtn, { left: 100, top: 8, width: 80, height: 28 });
     mockRect(aiBtn, { left: 500, top: 8, width: 28, height: 28 });
     mockRect(sftpFindBtn, { left: 200, top: 80, width: 28, height: 28 });
     mockRect(hiddenSftpBtn, { left: 0, top: 0, width: 0, height: 0 });
+    mockRect(hiddenAncestorBtn, { left: 320, top: 48, width: 28, height: 28 });
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
@@ -109,6 +114,9 @@ describe('ShortcutHintOverlay', () => {
     expect(aiBadge?.style.top).toBe('22px');
     expect(sftpFindBadge).toBeNull();
     expect(hiddenBadge).toBeNull();
+    expect(
+      document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="newAiSession"]'),
+    ).toBeNull();
 
     // Non-anchored contextual items appear in the bottom HUD without duplicating anchored badges.
     const holdHud = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-hud"]');
@@ -193,7 +201,8 @@ describe('ShortcutHintOverlay', () => {
     expect(badges).toHaveLength(1);
     expect(badges[0].style.left).toBe('614px');
 
-    // Multi-row contextual HUD (SFTP has >3 items) shares the same compact padding and spacing tokens.
+    // Multi-row contextual HUD (SFTP has >3 items) shares the same compact padding and spacing tokens,
+    // and includes menu-only SFTP shortcuts such as sftpOpenTerminalHere.
     const sftpHoldHud = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-hud"]');
     const sftpHudItem = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-hud-item"]');
     expect(sftpHoldHud?.className).toContain('px-2');
@@ -202,6 +211,9 @@ describe('ShortcutHintOverlay', () => {
     expect(sftpHudItem?.parentElement?.className).toContain('min-w-0');
     expect(sftpHudItem?.parentElement?.className).toContain('gap-x-3.5');
     expect(sftpHudItem?.querySelector('[data-slot="kbd"]')?.className).toContain('h-[18px]');
+    expect(
+      document.querySelector('[data-slot="shortcut-hint-hud-item"][data-shortcut-hint-action="sftpOpenTerminalHere"]'),
+    ).not.toBeNull();
   });
 
   it('defaults sftpOpenTerminalHere to the remote pane when neither remote pane is focused and supports center-end placement', () => {
@@ -426,7 +438,7 @@ describe('ShortcutHintOverlay', () => {
     }
   });
 
-  it('gates Focus Mode terminal actions by right-pane open state and terminal tab visibility', () => {
+  it('gates Focus Mode terminal and AI/Agent actions by context and right-pane state', () => {
     expect(isActionAvailableInContext('closeTerminalTab', 'terminal', true, true, false, true)).toBe(true);
     expect(isActionAvailableInContext('closeTerminalTab', 'terminal', true, true, false, false)).toBe(false);
     expect(isActionAvailableInContext('findTerminal', 'terminal', true, true, true, true)).toBe(true);
@@ -435,5 +447,13 @@ describe('ShortcutHintOverlay', () => {
     expect(isActionAvailableInContext('terminalClearScreen', 'terminal', true, true, false, true)).toBe(false);
     expect(isActionAvailableInContext('terminalSendToAi', 'terminal', true, true, true, true)).toBe(true);
     expect(isActionAvailableInContext('terminalSendToAi', 'terminal', true, true, false, true)).toBe(false);
+    expect(isActionAvailableInContext('newAiSession', 'workbench', false, true)).toBe(true);
+    expect(isActionAvailableInContext('newAiSession', 'sftp', false, true)).toBe(false);
+    expect(isActionAvailableInContext('newAiSession', 'sftp', true, true)).toBe(true);
+    expect(isActionAvailableInContext('openAgentWorkspaceLauncher', 'terminal', false, true)).toBe(false);
+    expect(isActionAvailableInContext('openAgentWorkspaceLauncher', 'terminal', true, true, false, false)).toBe(true);
+    expect(isActionAvailableInContext('toggleAgentWorkspaceRightPaneMaximized', 'terminal', false, true, true, true)).toBe(false);
+    expect(isActionAvailableInContext('toggleAgentWorkspaceRightPaneMaximized', 'terminal', true, true, false, false)).toBe(false);
+    expect(isActionAvailableInContext('toggleAgentWorkspaceRightPaneMaximized', 'terminal', true, true, false, true)).toBe(true);
   });
 });

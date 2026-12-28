@@ -69,7 +69,7 @@ import {
 } from '@/lib/terminal/terminal-colors';
 
 interface ShortcutGroup {
-  id: 'app' | 'terminal' | 'sftp';
+  id: 'app' | 'ai' | 'terminal' | 'sftp';
   actions: ShortcutAction[];
 }
 
@@ -83,9 +83,17 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       'openSettings',
       'openShortcuts',
       'openCommandPalette',
+    ],
+  },
+  {
+    id: 'ai',
+    actions: [
       'toggleAiPanel',
+      'newAiSession',
       'toggleAgentWorkspace',
       'toggleAgentWorkspaceSidebar',
+      'openAgentWorkspaceLauncher',
+      'toggleAgentWorkspaceRightPaneMaximized',
     ],
   },
   {
@@ -137,6 +145,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
 
 const SHORTCUT_GROUP_LABEL_KEYS: Record<ShortcutGroup['id'], LocaleKey> = {
   app: 'settings.shortcuts.groupApp',
+  ai: 'settings.shortcuts.groupAi',
   terminal: 'settings.shortcuts.groupTerminal',
   sftp: 'settings.shortcuts.groupSftp',
 };
@@ -762,8 +771,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       openShortcuts: t('settings.shortcuts.openShortcuts'),
       openCommandPalette: t('settings.shortcuts.openCommandPalette'),
       toggleAiPanel: t('settings.shortcuts.toggleAiPanel'),
+      newAiSession: t('settings.shortcuts.newAiSession'),
       toggleAgentWorkspace: t('settings.shortcuts.toggleAgentWorkspace'),
       toggleAgentWorkspaceSidebar: t('settings.shortcuts.toggleAgentWorkspaceSidebar'),
+      openAgentWorkspaceLauncher: t('settings.shortcuts.openAgentWorkspaceLauncher'),
+      toggleAgentWorkspaceRightPaneMaximized: t('settings.shortcuts.toggleAgentWorkspaceRightPaneMaximized'),
       newTerminalTab: t('settings.shortcuts.newTerminalTab'),
       closeTerminalTab: t('settings.shortcuts.closeTerminalTab'),
       switchTerminalTab: t('settings.shortcuts.switchTerminalTab'),

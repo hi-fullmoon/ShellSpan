@@ -654,10 +654,11 @@ describe('SettingsPanel', () => {
     const groups = shortcutPanel.querySelectorAll('[data-slot="settings-group"]');
     const headings = within(shortcutPanel).getAllByRole('heading', { level: 3 });
 
-    expect(groups).toHaveLength(4);
+    expect(groups).toHaveLength(5);
     expect(headings.map((heading) => heading.textContent)).toEqual([
       'settings.shortcuts.groupHints',
       'settings.shortcuts.groupApp',
+      'settings.shortcuts.groupAi',
       'settings.shortcuts.groupTerminal',
       'settings.shortcuts.groupSftp',
     ]);

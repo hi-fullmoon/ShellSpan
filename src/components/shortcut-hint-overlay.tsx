@@ -57,8 +57,11 @@ const ACTION_LABEL_KEYS: Record<ShortcutAction, LocaleKey> = {
   openShortcuts: 'settings.shortcuts.openShortcuts',
   openCommandPalette: 'settings.shortcuts.openCommandPalette',
   toggleAiPanel: 'settings.shortcuts.toggleAiPanel',
+  newAiSession: 'settings.shortcuts.newAiSession',
   toggleAgentWorkspace: 'settings.shortcuts.toggleAgentWorkspace',
   toggleAgentWorkspaceSidebar: 'settings.shortcuts.toggleAgentWorkspaceSidebar',
+  openAgentWorkspaceLauncher: 'settings.shortcuts.openAgentWorkspaceLauncher',
+  toggleAgentWorkspaceRightPaneMaximized: 'settings.shortcuts.toggleAgentWorkspaceRightPaneMaximized',
   newTerminalTab: 'settings.shortcuts.newTerminalTab',
   closeTerminalTab: 'settings.shortcuts.closeTerminalTab',
   switchTerminalTab: 'settings.shortcuts.switchTerminalTab',
@@ -112,6 +115,7 @@ const CONTEXT_HUD_ACTIONS: Record<AppSection, readonly ShortcutAction[]> = {
     'sftpNewFolder',
     'sftpToggleHiddenFiles',
     'sftpParentDirectory',
+    'sftpOpenTerminalHere',
     'openCommandPalette',
   ],
 };
@@ -144,7 +148,9 @@ export function isActionAvailableInContext(
   if (action === 'terminalLeader' || isLeaderShortcutAction(action)) return false;
   if (action === 'toggleAgentWorkspace' && !showAgentWorkspace) return false;
   if (action === 'toggleAgentWorkspaceSidebar' && !agentWorkspaceEnabled) return false;
-  if (action === 'toggleAiPanel' && activeSection === 'sftp' && !agentWorkspaceEnabled) return false;
+  if (action === 'openAgentWorkspaceLauncher' && !agentWorkspaceEnabled) return false;
+  if (action === 'toggleAgentWorkspaceRightPaneMaximized' && (!agentWorkspaceEnabled || !agentWorkspaceRightPaneOpen)) return false;
+  if ((action === 'toggleAiPanel' || action === 'newAiSession') && activeSection === 'sftp' && !agentWorkspaceEnabled) return false;
 
   const scope = SHORTCUT_SCOPES[action];
   if (scope === 'global') return true;
@@ -195,7 +201,7 @@ function hasOpenModalDialog(): boolean {
 }
 
 function isElementVisibleInViewport(el: HTMLElement): boolean {
-  if (el.getAttribute('aria-hidden') === 'true') return false;
+  if (el.closest('[aria-hidden="true"], [inert]')) return false;
   const rect = el.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return false;
   if (
@@ -498,6 +504,7 @@ export const ShortcutHintOverlay: React.FC = () => {
 
     const contextSection: AppSection = agentWorkspaceEnabled ? 'terminal' : activeSection;
     const candidateActions: ShortcutAction[] = [
+      ...(agentWorkspaceEnabled ? (['openAgentWorkspaceLauncher'] as const) : []),
       ...CONTEXT_HUD_ACTIONS[contextSection],
       'openShortcuts',
     ];

@@ -891,12 +891,20 @@ describe('AgentWorkspaceTerminalHeader', () => {
       ],
     ];
 
+    expect(screen.getByRole('button', { name: t('agentWorkspace.rightPane.addTab') }))
+      .toHaveAttribute('data-shortcut-action', 'openAgentWorkspaceLauncher');
+    expect(screen.getByRole('button', { name: t('agentWorkspace.restoreRightPane') }))
+      .toHaveAttribute('data-shortcut-action', 'toggleAgentWorkspaceRightPaneMaximized');
+    expect(screen.getByRole('button', { name: t('agentWorkspace.collapseTerminal') }))
+      .toHaveAttribute('data-shortcut-action', 'toggleAiPanel');
+    expect(screen.getByRole('button', { name: sidebarLabel }))
+      .toHaveAttribute('data-shortcut-action', 'toggleAgentWorkspaceSidebar');
+
     for (const [trigger, expectedText] of targets) {
       fireEvent.mouseEnter(trigger);
       fireEvent.mouseMove(trigger);
-      const tooltip = await screen.findByText(expectedText, {
-        selector: '[data-slot="tooltip-content"]',
-      });
+      const tooltipLabel = await screen.findByText(expectedText);
+      const tooltip = tooltipLabel.closest('[data-slot="tooltip-content"]');
       expect(tooltip).toHaveAttribute('data-side', 'bottom');
       fireEvent.mouseLeave(trigger);
       await waitFor(() => {

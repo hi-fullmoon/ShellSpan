@@ -64,6 +64,18 @@ export function useAppShortcuts(): void {
       if (action === 'findTerminal' && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
         return;
       }
+      if ((action === 'toggleAiPanel' || action === 'newAiSession') && activeSection === 'sftp' && !agentWorkspace.enabled) {
+        return;
+      }
+      if (action === 'toggleAgentWorkspace' && !agentWorkspace.enabled && !useAppStore.getState().showAgentWorkspace) {
+        return;
+      }
+      if ((action === 'toggleAgentWorkspaceSidebar' || action === 'openAgentWorkspaceLauncher') && !agentWorkspace.enabled) {
+        return;
+      }
+      if (action === 'toggleAgentWorkspaceRightPaneMaximized' && (!agentWorkspace.enabled || !agentWorkspace.terminalOpen)) {
+        return;
+      }
 
       event.preventDefault();
       const { openSettings, setActiveSection } = useAppStore.getState();
@@ -123,6 +135,18 @@ export function useAppShortcuts(): void {
             }
           }
           break;
+        case 'newAiSession': {
+          if (agentWorkspace.enabled) {
+            useAiPanelStore.getState().requestNewSession('agentWorkspace');
+            requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+            break;
+          }
+          if (activeSection === 'sftp') break;
+          useAiPanelStore.getState().setOpen(true, activeSection);
+          useAiPanelStore.getState().requestNewSession(activeSection);
+          requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+          break;
+        }
         case 'toggleAgentWorkspace': {
           const agentWorkspaceState = useAgentWorkspaceStore.getState();
           if (agentWorkspaceState.enabled) {
@@ -136,6 +160,20 @@ export function useAppShortcuts(): void {
           const agentWorkspaceState = useAgentWorkspaceStore.getState();
           if (agentWorkspaceState.enabled) {
             agentWorkspaceState.toggleSidebar();
+          }
+          break;
+        }
+        case 'openAgentWorkspaceLauncher': {
+          const agentWorkspaceState = useAgentWorkspaceStore.getState();
+          if (agentWorkspaceState.enabled) {
+            agentWorkspaceState.openLauncherTab();
+          }
+          break;
+        }
+        case 'toggleAgentWorkspaceRightPaneMaximized': {
+          const agentWorkspaceState = useAgentWorkspaceStore.getState();
+          if (agentWorkspaceState.enabled && agentWorkspaceState.terminalOpen) {
+            agentWorkspaceState.toggleRightPaneMaximized();
           }
           break;
         }

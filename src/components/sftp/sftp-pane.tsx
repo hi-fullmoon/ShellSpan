@@ -12,6 +12,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -34,7 +35,7 @@ import { isPortableRootPath, isPosixRootPath, parentPortablePath, parentPosixPat
 import { isPaneReadyForDrop } from '@/lib/sftp/transfer-target';
 import { hasActivePathOperation, useTransferStore } from '@/stores/transferStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import { eventMatchesShortcut } from '@/lib/shortcuts';
+import { eventMatchesShortcut, getShortcutKeys } from '@/lib/shortcuts';
 import { getPlatform } from '@/lib/platform';
 
 export interface SftpPaneProps {
@@ -121,6 +122,19 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       };
     }, []);
     const findShortcut = useAppStore((state) => state.shortcuts.findSftp ?? DEFAULT_SHORTCUTS.findSftp);
+    const newFolderBinding = useAppStore((state) => state.shortcuts.sftpNewFolder ?? DEFAULT_SHORTCUTS.sftpNewFolder);
+    const toggleHiddenBinding = useAppStore(
+      (state) => state.shortcuts.sftpToggleHiddenFiles ?? DEFAULT_SHORTCUTS.sftpToggleHiddenFiles,
+    );
+    const openTerminalBinding = useAppStore(
+      (state) => state.shortcuts.sftpOpenTerminalHere ?? DEFAULT_SHORTCUTS.sftpOpenTerminalHere,
+    );
+    const platform = getPlatform();
+    const formatMenuShortcut = (binding: string): string =>
+      binding ? getShortcutKeys(binding, platform).join(platform === 'macos' ? '' : '+') : '';
+    const newFolderShortcutLabel = formatMenuShortcut(newFolderBinding);
+    const toggleHiddenShortcutLabel = formatMenuShortcut(toggleHiddenBinding);
+    const openTerminalShortcutLabel = formatMenuShortcut(openTerminalBinding);
     const paneRef = useRef<HTMLDivElement | null>(null);
     const defaultShowHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
     const canAcceptDrop = isPaneReadyForDrop(connection, side);
@@ -611,7 +625,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     );
     const singleSelection = selectedEntries.length === 1 ? selectedEntries[0] : undefined;
     const isCurrentPathBookmarked = path ? bookmarks.includes(path) : false;
-    const platform = getPlatform();
     const revealLabelKey = platform === 'macos'
       ? 'ai.path.revealFinder'
       : platform === 'windows'
@@ -937,6 +950,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 <DropdownMenuItem size="sm" className="[&_svg:not([class*='size-'])]:size-3.5" onClick={() => actions.onNewFolder()}>
                   <FolderPlusIcon aria-hidden="true" />
                   {t('common.newFolder')}
+                  {newFolderShortcutLabel && (
+                    <DropdownMenuShortcut aria-hidden="true" className="pl-4">{newFolderShortcutLabel}</DropdownMenuShortcut>
+                  )}
                 </DropdownMenuItem>
                 {!isLocal && (
                   <>
@@ -971,6 +987,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 <DropdownMenuItem size="sm" className="[&_svg:not([class*='size-'])]:size-3.5" onClick={toggleShowHiddenFiles}>
                   {showHiddenFiles ? <EyeOffIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
                   {t(showHiddenFiles ? 'sftp.hideHiddenFiles' : 'sftp.showHiddenFiles')}
+                  {toggleHiddenShortcutLabel && (
+                    <DropdownMenuShortcut aria-hidden="true" className="pl-4">{toggleHiddenShortcutLabel}</DropdownMenuShortcut>
+                  )}
                 </DropdownMenuItem>
                 {isLocal && path && actions.onRevealInFileManager && (
                   <DropdownMenuItem
@@ -986,6 +1005,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   <DropdownMenuItem size="sm" className="[&_svg:not([class*='size-'])]:size-3.5" onClick={onOpenTerminal}>
                     <SquareTerminalIcon aria-hidden="true" />
                     {t('sftp.openTerminalHere')}
+                    {openTerminalShortcutLabel && (
+                      <DropdownMenuShortcut aria-hidden="true" className="pl-4">{openTerminalShortcutLabel}</DropdownMenuShortcut>
+                    )}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSub>

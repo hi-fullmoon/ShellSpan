@@ -17,11 +17,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Kbd } from '@/components/ui/kbd';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { usePlatform } from '@/hooks/usePlatform';
 import type { AiSessionStatus } from '@/lib/ai/conversation-node';
+import { getShortcutKeys } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { AiHeaderIconButton } from './ai-header-icon-button';
 import { ShellSpanGlyph } from '@/components/brand/shellspan-mark';
 
@@ -95,6 +99,13 @@ export function AiSessionHeader({
   onExportMarkdown,
 }: AiSessionHeaderProps): React.ReactNode {
   const { t } = useI18n();
+  const platform = usePlatform();
+  const newAiSessionBinding = useAppStore(
+    (state) => state.shortcuts.newAiSession ?? DEFAULT_SHORTCUTS.newAiSession,
+  );
+  const newAiSessionShortcut = newAiSessionBinding
+    ? getShortcutKeys(newAiSessionBinding, platform).join(platform === 'macos' ? '' : '+')
+    : '';
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const statusLabel = status === 'idle'
     ? t('agent.session.status.idle')
@@ -221,6 +232,7 @@ export function AiSessionHeader({
             <TooltipTrigger
               render={(
                 <AiHeaderIconButton
+                  data-shortcut-action="newAiSession"
                   onClick={onNewSession}
                   aria-label={t('ai.newConversation')}
                 />
@@ -228,7 +240,14 @@ export function AiSessionHeader({
             >
               <SquarePenIcon data-icon="inline-start" />
             </TooltipTrigger>
-            <TooltipContent>{t('ai.newConversation')}</TooltipContent>
+            <TooltipContent>
+              <span>{t('ai.newConversation')}</span>
+              {newAiSessionShortcut && (
+                <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                  {newAiSessionShortcut}
+                </Kbd>
+              )}
+            </TooltipContent>
           </Tooltip>
         )}
 

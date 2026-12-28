@@ -4,9 +4,11 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { SectionNav } from './section-nav';
 import { WindowControls } from './window-controls';
 import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { getShortcutKeys } from '@/lib/shortcuts';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
-import { useAppStore } from '@/stores/appStore';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/hooks/useI18n';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 
@@ -62,6 +64,12 @@ export const TitleBar: React.FC = () => {
   const aiLabel = activeSection === 'terminal'
     ? t('ai.terminal.toggle')
     : t('ai.workbench.toggle');
+  const toggleAiBinding = useAppStore(
+    (state) => state.shortcuts.toggleAiPanel ?? DEFAULT_SHORTCUTS.toggleAiPanel,
+  );
+  const toggleAiShortcut = toggleAiBinding
+    ? getShortcutKeys(toggleAiBinding, platform).join(platform === 'macos' ? '' : '+')
+    : '';
 
   return (
     <div
@@ -94,7 +102,14 @@ export const TitleBar: React.FC = () => {
             >
               <RightSidebarToggleIcon open={aiOpen} />
             </TooltipTrigger>
-            <TooltipContent side="bottom" align="end">{aiLabel}</TooltipContent>
+            <TooltipContent side="bottom" align="end">
+              <span>{aiLabel}</span>
+              {toggleAiShortcut && (
+                <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                  {toggleAiShortcut}
+                </Kbd>
+              )}
+            </TooltipContent>
           </Tooltip>
         )}
         {!isMacOS && <WindowControls />}

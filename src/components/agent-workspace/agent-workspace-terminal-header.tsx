@@ -18,7 +18,10 @@ import {
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useI18n } from '@/hooks/useI18n';
 import { useLastValue } from '@/hooks/useLastValue';
+import { usePlatform } from '@/hooks/usePlatform';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
+import { getShortcutKeys } from '@/lib/shortcuts';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { writeClipboardText } from '@/lib/clipboard';
 import { invokeRevealPath, invokeWriteLocalFile, isTauriRuntime } from '@/lib/ipc/tauri';
 import { UnsavedChangesDialog } from '@/components/code-editor/unsaved-changes-dialog';
@@ -43,6 +46,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Kbd } from '@/components/ui/kbd';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SandboxTabIcon, useSandboxTabPresentation } from '@/components/terminal/tab-bar-shared';
 import { sessionStatusDotClass } from '@/components/terminal/terminal-tab-bar';
@@ -93,6 +97,13 @@ export function AgentWorkspaceTerminalHeader({
   changesSummary = null,
 }: AgentWorkspaceTerminalHeaderProps = {}): ReactNode {
   const { t } = useI18n();
+  const platform = usePlatform();
+  const launcherBinding = useAppStore(
+    (state) => state.shortcuts.openAgentWorkspaceLauncher ?? DEFAULT_SHORTCUTS.openAgentWorkspaceLauncher,
+  );
+  const launcherShortcut = launcherBinding
+    ? getShortcutKeys(launcherBinding, platform).join(platform === 'macos' ? '' : '+')
+    : '';
   const reconnectSession = useReconnectSession();
   const enabled = useAgentWorkspaceStore((state) => state.enabled);
   const terminalOpen = useAgentWorkspaceStore((state) => state.terminalOpen);
@@ -619,6 +630,7 @@ export function AgentWorkspaceTerminalHeader({
                     {isDirtyFile && (
                       <span
                         data-slot="agent-workspace-right-tab-dirty"
+                        data-shortcut-action={item.active ? 'closeTerminalTab' : undefined}
                         aria-label={t('editor.unsavedIndicator')}
                         className="pointer-events-none absolute top-1/2 right-2 size-1.5 -translate-y-1/2 rounded-full bg-primary transition-opacity group-focus-within/tab:opacity-0 group-hover/tab:opacity-0"
                       />
@@ -626,6 +638,7 @@ export function AgentWorkspaceTerminalHeader({
                     <button
                       type="button"
                       data-slot="agent-workspace-right-tab-close"
+                      data-shortcut-action={item.active ? 'closeTerminalTab' : undefined}
                       aria-label={closeLabel}
                       tabIndex={-1}
                       onClick={(event) => {
@@ -831,6 +844,7 @@ export function AgentWorkspaceTerminalHeader({
                 variant="ghost"
                 size="icon-xs"
                 data-slot="agent-workspace-right-tab-add"
+                data-shortcut-action="openAgentWorkspaceLauncher"
                 aria-label={t('agentWorkspace.rightPane.addTab')}
                 className="shrink-0 text-muted-foreground hover:text-foreground"
                 onClick={openLauncherTab}
@@ -839,7 +853,14 @@ export function AgentWorkspaceTerminalHeader({
           >
             <PlusIcon aria-hidden="true" />
           </TooltipTrigger>
-          <TooltipContent side="bottom">{t('agentWorkspace.rightPane.addTab')}</TooltipContent>
+          <TooltipContent side="bottom">
+            <span>{t('agentWorkspace.rightPane.addTab')}</span>
+            {launcherShortcut && (
+              <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                {launcherShortcut}
+              </Kbd>
+            )}
+          </TooltipContent>
         </Tooltip>
       </div>
 
