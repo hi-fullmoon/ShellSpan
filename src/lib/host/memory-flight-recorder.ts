@@ -129,7 +129,8 @@ export class MemoryFlightRecorder {
   private readonly samples: FlightRecorderSample[] = [];
   private readonly snapshots: MemorySpikeSnapshot[] = [];
   private highestThresholdIndex = -1;
-  private lastCaptureAt = -Infinity;
+  private lastRapidSpikeCaptureAt = -Infinity;
+  private lastPlateauCaptureAt = -Infinity;
   private lastPressureReliefAt = -Infinity;
   private pendingPlateau: PendingPlateauCheck | null = null;
 
@@ -222,12 +223,27 @@ export class MemoryFlightRecorder {
     }
 
     if (!trigger) return null;
-    // Always record a stepped threshold crossing; rate-limit repeated spike captures.
-    if (trigger.kind !== 'threshold' && now - this.lastCaptureAt < FLIGHT_RECORDER_COOLDOWN_MS) {
+    // Always record a stepped threshold crossing; rate-limit rapid spikes and
+    // unrecovered-plateau follow-ups independently so a spike's own cooldown
+    // never suppresses its 60s plateau verification.
+    if (
+      trigger.kind === 'rapid_spike'
+      && now - this.lastRapidSpikeCaptureAt < FLIGHT_RECORDER_COOLDOWN_MS
+    ) {
+      return null;
+    }
+    if (
+      trigger.kind === 'unrecovered_plateau'
+      && now - this.lastPlateauCaptureAt < FLIGHT_RECORDER_COOLDOWN_MS
+    ) {
       return null;
     }
 
-    this.lastCaptureAt = now;
+    if (trigger.kind === 'rapid_spike') {
+      this.lastRapidSpikeCaptureAt = now;
+    } else if (trigger.kind === 'unrecovered_plateau') {
+      this.lastPlateauCaptureAt = now;
+    }
     const collectInventory = this.deps.collectInventory ?? collectFrontendMemoryInventory;
     const readBreadcrumbs = this.deps.getBreadcrumbs ?? getMemoryBreadcrumbs;
     const snapshot: MemorySpikeSnapshot = {
@@ -299,7 +315,8 @@ export class MemoryFlightRecorder {
     this.samples.length = 0;
     this.snapshots.length = 0;
     this.highestThresholdIndex = -1;
-    this.lastCaptureAt = -Infinity;
+    this.lastRapidSpikeCaptureAt = -Infinity;
+    this.lastPlateauCaptureAt = -Infinity;
     this.lastPressureReliefAt = -Infinity;
     this.pendingPlateau = null;
   }

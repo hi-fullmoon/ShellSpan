@@ -187,15 +187,15 @@ describe('MemoryFlightRecorder', () => {
     expect(parsed.memoryDiagnostics?.spikes).toHaveLength(3);
   });
 
-  it('captures unrecovered plateau 60s after a rapid spike when cooldown elapsed', () => {
+  it('captures unrecovered plateau 60s after a rapid spike without being blocked by the spike cooldown', () => {
     const recorder = new MemoryFlightRecorder({ logWarn: vi.fn() });
-    // Separate rapid spike and plateau outside the 5-min cooldown is not needed if
-    // rapid spike triggers plateau check; verify plateau check triggers when cooldown allows.
     expect(recorder.observe(makeHealth({ webviewBytes: 100 * MIB }), 0)).toBeNull();
-    // Simulate a spike that captures at t=10s, then no drop at t=75s (within 5m cooldown => rate-limited).
+    // Rapid +300 MiB spike at t=10s arms the 60s plateau check.
     expect(recorder.observe(makeHealth({ webviewBytes: 400 * MIB }), 10_000)?.trigger).toBe('rapid_spike');
-    expect(recorder.observe(makeHealth({ webviewBytes: 390 * MIB }), 75_000)).toBeNull();
-    expect(recorder.getSnapshots()).toHaveLength(1);
+    // 65s later memory dropped by only 10 MiB (< 20% of 300 MiB) => captures unrecovered_plateau.
+    const plateau = recorder.observe(makeHealth({ webviewBytes: 390 * MIB }), 75_000);
+    expect(plateau?.trigger).toBe('unrecovered_plateau');
+    expect(recorder.getSnapshots()).toHaveLength(2);
   });
 });
 
