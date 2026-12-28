@@ -1,0 +1,562 @@
+import { useRef } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
+import { decodeDocumentMessage } from '@/lib/ai/document-message';
+import { initI18n } from '@/locales';
+import { useAppStore } from '@/stores/appStore';
+import { AiTerminalInsertContext, type AiTerminalInsertContextValue } from '../../assistant-message-content';
+import { AiComposerEditor } from '../ai-composer-editor';
+import {
+  AiSelectionMenu,
+  appendInlineQuoteToDraft,
+  appendQuotedSelectionToDraft,
+  computeContextMenuPosition,
+  computeSelectionToolbarPosition,
+  formatInlineQuoteLabel,
+  formatSelectionAsMarkdownQuote,
+  mergeClientRectsByLine,
+  sanitizeSelectionTerminalCommand,
+} from '../ai-selection-menu';
+import { AiUserMessageText } from '../ai-user-message-text';
+
+const writeClipboardTextMock = vi.fn<(text: string) => Promise<void>>();
+
+vi.mock('@/lib/clipboard', () => ({
+  writeClipboardText: (text: string) => writeClipboardTextMock(text),
+}));
+
+vi.mock('@/lib/platform', () => ({
+  getPlatform: () => 'macos',
+}));
+
+function makeRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+function selectNodeRange(
+  startNode: Node,
+  startOffset: number,
+  endNode: Node,
+  endOffset: number,
+  rect = makeRect(120, 140, 140, 20),
+): Range {
+  const range = document.createRange();
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+  Object.defineProperty(range, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => rect,
+  });
+  Object.defineProperty(range, 'getClientRects', {
+    configurable: true,
+    value: () => [rect],
+  });
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  return range;
+}
+
+function TestConversationHarness({
+  onQuoteSelection,
+  terminalInsert,
+  visible = true,
+}: {
+  readonly onQuoteSelection?: (selectedText: string) => void;
+  readonly terminalInsert?: AiTerminalInsertContextValue;
+  readonly visible?: boolean;
+}) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  return (
+    <SurfaceVisibilityProvider visible={visible}>
+      <AiTerminalInsertContext.Provider value={terminalInsert}>
+        <div ref={stageRef} data-slot="ai-conversation-stage">
+          <AiSelectionMenu containerRef={stageRef} onQuoteSelection={onQuoteSelection} />
+          <div data-slot="message-scroller-viewport">
+            <div data-slot="message-scroller-content">
+              <p data-testid="prose">Worker connections limit is too low for peak traffic.</p>
+              <div className="ai-code-block">
+                <div className="ai-markdown-code-toolbar">
+                  <span>bash</span>
+                  <button type="button">Copy</button>
+                </div>
+                <pre>
+                  <code data-testid="single-command">systemctl reload nginx</code>
+                </pre>
+              </div>
+              <pre>
+                <code data-testid="multi-command">{'nginx -t\nsystemctl reload nginx'}</code>
+              </pre>
+              <a data-slot="context-menu-trigger" data-testid="link-trigger" href="https://example.com">
+                https://example.com
+              </a>
+            </div>
+          </div>
+          <textarea data-testid="composer-outside" defaultValue="draft text" />
+        </div>
+      </AiTerminalInsertContext.Provider>
+    </SurfaceVisibilityProvider>
+  );
+}
+
+describe('ai-selection-menu helpers', () => {
+  it('builds AGY-style inline quote labels and preserves full excerpt in document envelope', () => {
+    const longSelection = '如果你确认，我可以立刻把这 5 项全部修掉并补齐对应回归测试（特别是 Dialog 内 Portal 挂载与坐标系）。';
+    const label = formatInlineQuoteLabel(longSelection);
+    expect(label.endsWith('...')).toBe(true);
+    expect(label.length).toBeLessThan(longSelection.length);
+
+    const first = appendInlineQuoteToDraft('', longSelection);
+    const decoded = decodeDocumentMessage(first.rawDraft);
+    expect(decoded.text).toBe(`${label} `);
+    expect(decoded.documents).toHaveLength(1);
+    expect(decoded.documents[0].quoteLabel).toBe(label);
+    expect(decoded.documents[0].text).toBe(longSelection);
+
+    // Distinct full text with the same truncated prefix gets a unique label
+    const variant = `${longSelection} 补充说明`;
+    const second = appendInlineQuoteToDraft(first.rawDraft, variant);
+    const decodedSecond = decodeDocumentMessage(second.rawDraft);
+    expect(decodedSecond.documents).toHaveLength(2);
+    expect(decodedSecond.documents[1].quoteLabel).toBe(`${label} (2)`);
+    expect(decodedSecond.documents[1].text).toBe(variant);
+
+    // Backticks are stripped from the inline preview label so truncated quotes never
+    // leave unclosed Markdown code spans, while the attachment keeps raw backticks.
+    const withBackticks = '当初选 `~/.cache/shellspan-helper/` 是按 Linux XDG 规范考虑的';
+    const backtickDraft = appendInlineQuoteToDraft('', withBackticks);
+    const decodedBacktick = decodeDocumentMessage(backtickDraft.rawDraft);
+    expect(decodedBacktick.documents[0].quoteLabel).not.toContain('`');
+    expect(decodedBacktick.documents[0].text).toBe(withBackticks);
+  });
+
+  it('clamps context menu within dialog bounds when rendered inside an overflow-hidden dialog', () => {
+    const dialogBounds = makeRect(100, 80, 600, 420);
+    const pos = computeContextMenuPosition({
+      x: 680,
+      y: 490,
+      menuWidth: 180,
+      menuHeight: 110,
+      windowWidth: 1280,
+      windowHeight: 800,
+      boundsRect: dialogBounds,
+    });
+    expect(pos).toEqual({ left: 512, top: 382 });
+  });
+
+  it('merges same-line inline fragments (text + code + punctuation) into one stable line rect', () => {
+    const merged = mergeClientRectsByLine([
+      makeRect(100, 200, 180, 20), // leading prose
+      makeRect(284, 198, 220, 24), // inline code
+      makeRect(508, 200, 14, 20),  // trailing period
+      makeRect(100, 228, 120, 20), // second visual line
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toEqual({
+      left: 100,
+      right: 522,
+      top: 198,
+      bottom: 222,
+      width: 422,
+      height: 24,
+    });
+    expect(merged[1]).toEqual({
+      left: 100,
+      right: 220,
+      top: 228,
+      bottom: 248,
+      width: 120,
+      height: 20,
+    });
+  });
+
+  it('formats single-line, multi-line, and bounded markdown quotes', () => {
+    expect(formatSelectionAsMarkdownQuote('hello\n\nworld')).toBe('> hello\n>\n> world');
+    expect(formatSelectionAsMarkdownQuote('abcdef', 4)).toBe('> abcd…');
+    expect(appendQuotedSelectionToDraft('', 'line 1')).toBe('> line 1\n\n');
+    expect(appendQuotedSelectionToDraft('Existing note', 'line 1')).toBe('Existing note\n\n> line 1\n\n');
+  });
+
+  it('sanitizes single-line terminal commands and rejects multi-line or oversized selections', () => {
+    expect(sanitizeSelectionTerminalCommand('  $ nginx -t  ')).toBe('nginx -t');
+    expect(sanitizeSelectionTerminalCommand('nginx -t\nsystemctl reload nginx')).toBeNull();
+    expect(sanitizeSelectionTerminalCommand('a'.repeat(513))).toBeNull();
+  });
+
+  it('positions toolbar below by default, flips above near bottom, and clamps within narrow viewport', () => {
+    const viewport = makeRect(20, 40, 340, 400);
+    const below = computeSelectionToolbarPosition({
+      anchorRect: makeRect(100, 120, 80, 20),
+      firstRect: makeRect(100, 120, 80, 20),
+      viewportRect: viewport,
+      toolbarWidth: 160,
+      toolbarHeight: 32,
+      windowWidth: 1200,
+      windowHeight: 800,
+    });
+    expect(below).toEqual({ left: 60, top: 148, placement: 'below' });
+
+    const flipped = computeSelectionToolbarPosition({
+      anchorRect: makeRect(310, 415, 40, 20),
+      firstRect: makeRect(310, 415, 40, 20),
+      viewportRect: viewport,
+      toolbarWidth: 180,
+      toolbarHeight: 32,
+      windowWidth: 1200,
+      windowHeight: 800,
+    });
+    expect(flipped.placement).toBe('above');
+    expect(flipped.top).toBe(375);
+    expect(flipped.left).toBe(172); // clamped inside viewport.right (360) - 8 - 180
+  });
+});
+
+describe('AiSelectionMenu', () => {
+  const rafQueue: FrameRequestCallback[] = [];
+
+  beforeEach(async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+    writeClipboardTextMock.mockReset();
+    writeClipboardTextMock.mockResolvedValue(undefined);
+    rafQueue.length = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      rafQueue.push(callback);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function flushAnimationFrames(): void {
+    while (rafQueue.length > 0) {
+      const cb = rafQueue.shift();
+      cb?.(performance.now());
+    }
+  }
+
+  it('shows copy and quote toolbar for prose selection, copies text, and quotes into composer', async () => {
+    const onQuote = vi.fn();
+    render(<TestConversationHarness onQuoteSelection={onQuote} />);
+
+    const prose = screen.getByTestId('prose');
+    const textNode = prose.firstChild as Text;
+
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(textNode, 0, textNode, 18);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    const toolbar = screen.getByRole('toolbar', { name: 'Selection actions' });
+    expect(toolbar).toBeTruthy();
+    expect(within(toolbar).getByRole('button', { name: 'Copy' })).toBeTruthy();
+    expect(within(toolbar).getByRole('button', { name: /Quote/ })).toBeTruthy();
+    expect(within(toolbar).queryByRole('button', { name: 'Insert to terminal' })).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(within(toolbar).getByRole('button', { name: 'Copy' }));
+      await Promise.resolve();
+    });
+    expect(writeClipboardTextMock).toHaveBeenCalledWith('Worker connections');
+    expect(within(toolbar).getByRole('button', { name: 'Copied' })).toBeTruthy();
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: /Quote/ }));
+    expect(onQuote).toHaveBeenCalledWith('Worker connections');
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+  });
+
+  it('shows Insert to terminal only for single-line code/command when terminal context exists', () => {
+    const insert = vi.fn(() => true);
+    render(
+      <TestConversationHarness
+        onQuoteSelection={vi.fn()}
+        terminalInsert={{ targetName: 'prod-web-01', insert }}
+      />,
+    );
+
+    const code = screen.getByTestId('single-command');
+    const codeText = code.firstChild as Text;
+    fireEvent.pointerDown(code, { button: 0 });
+    selectNodeRange(codeText, 0, codeText, codeText.data.length);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    const insertButton = screen.getByRole('button', { name: 'Insert to terminal' });
+    fireEvent.click(insertButton);
+    expect(insert).toHaveBeenCalledWith('systemctl reload nginx');
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+
+    // Plain English prose must never trigger Insert to terminal even when terminal is connected
+    const prose = screen.getByTestId('prose');
+    const proseText = prose.firstChild as Text;
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(proseText, 0, proseText, proseText.data.length);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Insert to terminal' })).toBeNull();
+
+    // Multi-line selection must not offer terminal insert
+    const multi = screen.getByTestId('multi-command');
+    const multiText = multi.firstChild as Text;
+    fireEvent.pointerDown(multi, { button: 0 });
+    selectNodeRange(multiText, 0, multiText, multiText.data.length);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Insert to terminal' })).toBeNull();
+  });
+
+  it('strips ignored toolbar button labels when selection spans across code header', () => {
+    const onQuote = vi.fn();
+    render(<TestConversationHarness onQuoteSelection={onQuote} />);
+
+    const codeBlock = screen.getByTestId('single-command').closest('.ai-code-block') as HTMLElement;
+    const codeText = screen.getByTestId('single-command').firstChild as Text;
+    fireEvent.pointerDown(codeBlock, { button: 0 });
+    selectNodeRange(codeBlock, 0, codeText, codeText.data.length);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Quote/ }));
+    expect(onQuote).toHaveBeenCalledWith('systemctl reload nginx');
+  });
+
+  it('supports Cmd+L shortcut to quote, Escape to dismiss, and scroll dismissal', () => {
+    const onQuote = vi.fn();
+    render(<TestConversationHarness onQuoteSelection={onQuote} />);
+
+    const prose = screen.getByTestId('prose');
+    const textNode = prose.firstChild as Text;
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(textNode, 0, textNode, 18);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+
+    // Re-show and dismiss on scroll
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(textNode, 0, textNode, 18);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeTruthy();
+
+    const viewport = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+    fireEvent.scroll(viewport);
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+
+    // Cmd+L triggers quote from active selection
+    fireEvent.keyDown(document, { key: 'l', metaKey: true });
+    expect(onQuote).toHaveBeenCalledWith('Worker connections');
+  });
+
+  it('opens custom context menu for active selection and yields to existing link context menu triggers', () => {
+    const onQuote = vi.fn();
+    const insert = vi.fn(() => true);
+    render(
+      <TestConversationHarness
+        onQuoteSelection={onQuote}
+        terminalInsert={{ targetName: 'prod-web-01', insert }}
+      />,
+    );
+
+    const code = screen.getByTestId('single-command');
+    const codeText = code.firstChild as Text;
+    selectNodeRange(codeText, 0, codeText, codeText.data.length);
+
+    fireEvent.contextMenu(code, { clientX: 180, clientY: 220 });
+    expect(screen.getByRole('menu', { name: 'Selection actions' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Copy/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /Quote in composer/ })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Insert to prod-web-01' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Insert to prod-web-01' }));
+    expect(insert).toHaveBeenCalledWith('systemctl reload nginx');
+    expect(screen.queryByRole('menu', { name: 'Selection actions' })).toBeNull();
+
+    // Does not hijack existing link/file context menu trigger
+    const link = screen.getByTestId('link-trigger');
+    selectNodeRange(codeText, 0, codeText, codeText.data.length);
+    fireEvent.contextMenu(link, { clientX: 200, clientY: 240 });
+    expect(screen.queryByRole('menu', { name: 'Selection actions' })).toBeNull();
+  });
+
+  it('hides Quote in read-only mode and dismisses when surface becomes hidden', () => {
+    const { rerender } = render(<TestConversationHarness visible />);
+
+    const prose = screen.getByTestId('prose');
+    const textNode = prose.firstChild as Text;
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(textNode, 0, textNode, 18);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    const toolbar = screen.getByRole('toolbar', { name: 'Selection actions' });
+    expect(within(toolbar).getByRole('button', { name: 'Copy' })).toBeTruthy();
+    expect(within(toolbar).queryByRole('button', { name: /Quote/ })).toBeNull();
+
+    rerender(<TestConversationHarness visible={false} />);
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+  });
+
+  it('mounts portals inside an enclosing dialog, stops Escape propagation, and dismisses on window blur', () => {
+    const dialogKeyDown = vi.fn();
+    function DialogHarness() {
+      const stageRef = useRef<HTMLDivElement>(null);
+      return (
+        <div
+          role="dialog"
+          data-testid="host-dialog"
+          onKeyDown={dialogKeyDown}
+        >
+          <div ref={stageRef} data-slot="ai-conversation-stage">
+            <AiSelectionMenu containerRef={stageRef} onQuoteSelection={vi.fn()} />
+            <div data-slot="message-scroller-viewport" data-testid="viewport">
+              <span data-testid="margin-edge"> </span>
+              <div data-slot="message-scroller-content">
+                <p data-testid="dialog-prose">Dialog quoted content</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    render(<DialogHarness />);
+    const dialog = screen.getByTestId('host-dialog');
+    const marginEdge = screen.getByTestId('margin-edge');
+    const prose = screen.getByTestId('dialog-prose');
+    const proseText = prose.firstChild as Text;
+
+    // Selection starting in viewport margin and intersecting content root still activates
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(marginEdge, 0, proseText, proseText.data.length);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    const toolbar = screen.getByRole('toolbar', { name: 'Selection actions' });
+    expect(dialog.contains(toolbar)).toBe(true);
+    expect(toolbar.className).toContain('absolute');
+
+    // Escape closes toolbar without bubbling to dialog listener
+    fireEvent.keyDown(prose, { key: 'Escape' });
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+    expect(dialogKeyDown).not.toHaveBeenCalled();
+
+    // Window blur dismisses active toolbar
+    fireEvent.pointerDown(prose, { button: 0 });
+    selectNodeRange(proseText, 0, proseText, proseText.data.length);
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeTruthy();
+
+    fireEvent.blur(window);
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+  });
+
+  it('renders inline quote token in AiComposerEditor (with markdown enabled) and AiUserMessageText', () => {
+    const rawWithBackticks = '当初选 `~/.cache/shellspan-helper/` 是按 Linux XDG 规范考虑的';
+    const label = formatInlineQuoteLabel(rawWithBackticks);
+    const { container } = render(
+      <>
+        <AiComposerEditor
+          value={`${label} /review 先修前两项`}
+          markdown
+          placeholder="Ask"
+          commandNames={['review']}
+          quoteLabels={[label]}
+          onChange={vi.fn()}
+          onSelectionChange={vi.fn()}
+        />
+        <AiUserMessageText text={`${label} 先修前两项`} quoteLabels={[label]} />
+      </>,
+    );
+
+    const editorToken = container.querySelector('[data-composer-quote-reference]');
+    expect(editorToken?.textContent).toBe(label);
+    expect(editorToken?.classList.contains('ai-composer-quote-reference')).toBe(true);
+    expect(container.querySelector('[data-composer-command="review"]')).toBeTruthy();
+
+    const bubbleToken = container.querySelector('[data-user-quote-reference]');
+    expect(bubbleToken?.textContent).toBe(label);
+    expect(bubbleToken?.classList.contains('ai-composer-quote-reference')).toBe(true);
+  });
+
+  it('keeps toolbar mounted without flickering across repeated double-clicks on text', () => {
+    render(<TestConversationHarness onQuoteSelection={vi.fn()} />);
+
+    const prose = screen.getByTestId('prose');
+    const textNode = prose.firstChild as Text;
+
+    fireEvent.pointerDown(prose, { button: 0, clientX: 130, clientY: 150 });
+    selectNodeRange(textNode, 0, textNode, 18, makeRect(120, 140, 140, 20));
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+
+    const initialToolbar = screen.getByRole('toolbar', { name: 'Selection actions' });
+
+    // Rapid second double-click: first pointerdown + brief collapse must not unmount toolbar
+    fireEvent.pointerDown(prose, { button: 0, clientX: 130, clientY: 150 });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBe(initialToolbar);
+
+    window.getSelection()?.removeAllRanges();
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBe(initialToolbar);
+
+    // Second click re-selects the same range within the grace window: same toolbar node stays steady
+    fireEvent.pointerDown(prose, { button: 0, clientX: 130, clientY: 150 });
+    selectNodeRange(textNode, 0, textNode, 18, makeRect(121, 140, 140, 20));
+    act(() => {
+      fireEvent.pointerUp(window);
+      flushAnimationFrames();
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBe(initialToolbar);
+  });
+});

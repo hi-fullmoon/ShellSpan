@@ -77,6 +77,23 @@ class ChatReferenceNode extends TextNode {
   isTextEntity() { return true; }
 }
 
+class QuoteReferenceNode extends TextNode {
+  static getType() { return 'composer-quote-reference'; }
+  static clone(node: QuoteReferenceNode) { return new QuoteReferenceNode(node.__text, node.__key); }
+  constructor(text: string, key?: NodeKey) { super(text, key); }
+  static importJSON(json: SerializedTextNode) { return new QuoteReferenceNode(json.text).updateFromJSON(json); }
+  exportJSON(): SerializedTextNode { return { ...super.exportJSON(), type: QuoteReferenceNode.getType() }; }
+  canInsertTextBefore() { return false; }
+  canInsertTextAfter() { return false; }
+  isTextEntity() { return true; }
+  createDOM(config: EditorConfig) {
+    const element = super.createDOM(config);
+    element.classList.add('ai-composer-quote-reference');
+    element.dataset.composerQuoteReference = this.getTextContent();
+    return element;
+  }
+}
+
 class TargetReferenceNode extends TextNode {
   __targetKind: 'terminal' | 'profile';
   static getType() { return 'composer-target-reference'; }
@@ -166,6 +183,7 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
   placeholder: string;
   commandNames: readonly string[];
   chatTitles?: readonly string[];
+  quoteLabels?: readonly string[];
   targetReferences?: readonly ComposerTargetReference[];
   onKeyDown?(event: KeyboardEvent): void;
   onChange(value: string): void;
@@ -173,12 +191,12 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
 }
 
 /** Lexical owns editing, history and token selection; persisted drafts remain plain text. */
-export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
+export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], quoteLabels = [], targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
   const element = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, targetReferences });
-  latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, targetReferences };
+  const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels, targetReferences });
+  latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels, targetReferences };
   const [editor] = useState(() => createEditor({
-    namespace: 'ai-composer', nodes: [CommandNode, ChatReferenceNode, DirectoryReferenceNode, TargetReferenceNode], onError: error => { throw error; },
+    namespace: 'ai-composer', nodes: [CommandNode, ChatReferenceNode, QuoteReferenceNode, DirectoryReferenceNode, TargetReferenceNode], onError: error => { throw error; },
   }));
   const [empty, setEmpty] = useState(!value);
   const offsets = useRef<[number, number]>([value.length, value.length]);
@@ -218,7 +236,7 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
       if (node instanceof DirectoryReferenceNode) {
         return;
       }
-      if (node instanceof CommandNode || node instanceof ChatReferenceNode || node instanceof TargetReferenceNode || !node.isSimpleText()) return;
+      if (node instanceof CommandNode || node instanceof ChatReferenceNode || node instanceof QuoteReferenceNode || node instanceof TargetReferenceNode || !node.isSimpleText()) return;
       const content = node.getTextContent();
       const previous = node.getPreviousSibling();
       if (previous instanceof DirectoryReferenceNode && content.length > 0 && !/^\s/u.test(content)) {
@@ -258,6 +276,16 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
         if (!terminated) continue;
         const pieces = node.splitText(token.start, referenceEnd);
         pieces[token.start === 0 ? 0 : 1].replace(new DirectoryReferenceNode(content.slice(token.start, referenceEnd)).setMode('token'));
+        return;
+      }
+      const sortedQuoteLabels = [...latest.current.quoteLabels]
+        .filter(Boolean)
+        .sort((left, right) => right.length - left.length);
+      for (const label of sortedQuoteLabels) {
+        const start = content.indexOf(label);
+        if (start < 0) continue;
+        const pieces = node.splitText(start, start + label.length);
+        pieces[start === 0 ? 0 : 1].replace(new QuoteReferenceNode(label).setMode('token'));
         return;
       }
       for (const title of latest.current.chatTitles) {
@@ -320,13 +348,14 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
   }, [editor, ref, markdown, syntax]);
   useLayoutEffect(() => { editor.setEditable(!disabled); }, [editor, disabled]);
   const chatTitlesKey = JSON.stringify(chatTitles);
+  const quoteLabelsKey = JSON.stringify(quoteLabels);
   const targetReferencesKey = JSON.stringify(targetReferences);
   useLayoutEffect(() => {
     // Reference metadata can arrive after its inline label was inserted.
     editor.update(() => {
       for (const node of leaves()) if ($isTextNode(node) && node.isSimpleText()) node.markDirty();
     }, { discrete: true });
-  }, [editor, chatTitlesKey, targetReferencesKey]);
+  }, [editor, chatTitlesKey, quoteLabelsKey, targetReferencesKey]);
   useLayoutEffect(() => {
     if (editor.getEditorState().read(() => $getRoot().getChildrenSize() > 0 && $getRoot().getTextContent() === value)) return;
     text.current = value;

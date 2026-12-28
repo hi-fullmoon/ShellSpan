@@ -243,8 +243,9 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
   // starts a send animation when it is mounted or reopened.
   const reveal = useRef(node.delivery === 'pending');
   const message = decodeDocumentMessage(node.content);
-  const files = message.documents.filter(document => document.chatTitle === undefined);
+  const files = message.documents.filter(document => document.chatTitle === undefined && document.quoteLabel === undefined);
   const references = message.documents.filter(document => document.chatTitle !== undefined);
+  const quoteLabels = message.documents.flatMap(document => document.quoteLabel ? [document.quoteLabel] : []);
   const showRewindAction = Boolean(rewind && node.delivery === 'committed' && node.inputKind !== 'steer');
   const rewindDisabled = Boolean(rewind && !rewind.enabled);
   const rewindLabel = rewindDisabled && rewind?.disabledReason
@@ -262,7 +263,7 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
           {t('ai.workspace.messageSteering')}
         </Badge>
       )}
-      {Boolean(node.images?.length || message.documents.length) && (
+      {Boolean(node.images?.length || files.length || references.length) && (
         <div className="ai-user-attachments relative flex w-max min-w-0 max-w-full flex-col items-end gap-1.5">
           {!message.text && pendingIndicator}
           <UnifiedAttachmentContext value={true}>
@@ -277,7 +278,11 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
       {(message.text || node.delivery === 'failed' || activeFailed?.hasImages) && (
         <Bubble role="user" className={reveal.current ? 'ai-user-bubble-enter' : undefined}>
           {pendingIndicator}
-          <AiUserMessageText key={message.text} text={message.text || (activeFailed?.hasImages ? t('ai.workspace.images.attachments') : '')} />
+          <AiUserMessageText
+            key={message.text}
+            text={message.text || (activeFailed?.hasImages ? t('ai.workspace.images.attachments') : '')}
+            quoteLabels={quoteLabels}
+          />
           {node.delivery === 'failed' && !activeFailed && (
             <span className="ai-user-delivery mt-0.5 block" data-state={node.delivery}>
               {t('ai.workspace.messageNotSent')}

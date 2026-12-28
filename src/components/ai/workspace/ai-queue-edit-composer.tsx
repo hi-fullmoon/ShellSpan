@@ -103,8 +103,12 @@ export function AiQueueEditComposer({ item, current, sessionId, mutation, onUpda
   const save = async () => {
     if (!canSave || active.current) return;
     let content: string;
+    const trimmed = value.trim();
+    const retainedDocuments = source.documents.filter(
+      (document) => !document.quoteLabel || trimmed.includes(document.quoteLabel),
+    );
     try {
-      content = encodeDocumentMessage(value.trim(), source.documents, true, source.skills);
+      content = encodeDocumentMessage(trimmed, retainedDocuments, true, source.skills);
     } catch (error) {
       toast.error(t(documentErrorKey(error)));
       return;

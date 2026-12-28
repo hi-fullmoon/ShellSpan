@@ -15,6 +15,7 @@ import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-statu
 import { MessageScroller, type MessageScrollerHandle, type MessageScrollerVisibleNode } from '../chat-primitives';
 import { conversationItemId, createConversationTurnExtractor, type AiConversationTurnSummary } from '@/lib/ai/conversation-turns';
 import { AiConversationTurnNav } from './ai-conversation-turn-nav';
+import { AiSelectionMenu } from './ai-selection-menu';
 import { AiConversationNodeSeat, hasVisibleTurnProcessChildren, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
 import { AiTurnFileBaselinesContext, useStableConversationTurnBaselines } from './ai-turn-changes-summary';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
@@ -236,6 +237,7 @@ export interface AiConversationProps {
   readonly loadingOlder?: boolean;
   readonly onLoadOlder?: () => void;
   readonly showTurnNavigation?: boolean;
+  readonly onQuoteSelection?: (selectedText: string) => void;
 }
 
 const ACTIVE_WAITING_TOOL_REASONS = new Set([
@@ -300,9 +302,11 @@ export const AiConversation = memo(function AiConversation({
   loadingOlder = false,
   onLoadOlder,
   showTurnNavigation = false,
+  onQuoteSelection,
 }: AiConversationProps): React.ReactNode {
   const { t } = useI18n();
   const panelPrefix = useId();
+  const stageRef = useRef<HTMLDivElement>(null);
   // Keep in-turn compactions inside their turn process so they stay in
   // chronological order and fold on completion; standalone preparation remains
   // directly visible before a turn has other visible process steps.
@@ -549,9 +553,11 @@ export const AiConversation = memo(function AiConversation({
     <AiSlowResponseContext.Provider value={slowResponse && !stalledMidStream}>
     <AiTurnFileBaselinesContext.Provider value={turnFileBaselines}>
       <div
+        ref={stageRef}
         data-slot="ai-conversation-stage"
         className="@container/ai-conversation relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
+      <AiSelectionMenu containerRef={stageRef} onQuoteSelection={onQuoteSelection} />
       {showTurnNavigation && turnProjection && (
         <AiConversationTurnNav
           turns={turnProjection.turns}

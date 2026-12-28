@@ -292,9 +292,22 @@ export function AiComposerSeat({
   if (chatReferences.current.owner !== attachmentOwner) {
     chatReferences.current = { owner: attachmentOwner, documents: new Map() };
   }
+  const quoteReferences = useRef({ owner: attachmentOwner, documents: new Map<string, (typeof message.documents)[number]>() });
+  if (quoteReferences.current.owner !== attachmentOwner) {
+    quoteReferences.current = { owner: attachmentOwner, documents: new Map() };
+  }
   for (const document of message.documents) {
     if (document.chatTitle !== undefined) {
       const docs = chatReferences.current.documents;
+      docs.delete(document.id);
+      docs.set(document.id, document);
+      while (docs.size > 16) {
+        const oldest = docs.keys().next();
+        if (oldest.done) break;
+        docs.delete(oldest.value);
+      }
+    } else if (document.quoteLabel !== undefined) {
+      const docs = quoteReferences.current.documents;
       docs.delete(document.id);
       docs.set(document.id, document);
       while (docs.size > 16) {
@@ -336,7 +349,7 @@ export function AiComposerSeat({
     targetReferences.current.targets.set(`${target.kind}:${target.id}`, target);
     onSelectTarget?.(target);
   };
-  const fileDocuments = message.documents.filter(document => document.chatTitle === undefined);
+  const fileDocuments = message.documents.filter(document => document.chatTitle === undefined && document.quoteLabel === undefined);
   const missingChatTitles = message.documents.flatMap(document => document.chatTitle && !message.text.includes(document.chatTitle) ? [document.chatTitle] : []);
   const draft = missingChatTitles.length ? `${[message.text, ...missingChatTitles].filter(Boolean).join(' ')} ` : message.text;
   const running = status === 'running' || status === 'waiting';
@@ -363,11 +376,12 @@ export function AiComposerSeat({
     }
     try {
       const current = decodeDocumentMessage(rawDraftRef.current);
-      const files = current.documents.filter(document => document.chatTitle === undefined);
+      const files = current.documents.filter(document => document.chatTitle === undefined && document.quoteLabel === undefined);
       const references = [...chatReferences.current.documents.values()].filter(document => document.chatTitle && value.includes(document.chatTitle));
+      const quotes = [...quoteReferences.current.documents.values()].filter(document => document.quoteLabel && value.includes(document.quoteLabel));
       const skills = selectedSkill ? [...(current.skills ?? []), selectedSkill]
         : skillHistory.current.selections.get(value) ?? current.skills;
-      updateRawDraft(encodeDocumentMessage(value, [...files, ...references], false, skills));
+      updateRawDraft(encodeDocumentMessage(value, [...files, ...references, ...quotes], false, skills));
     }
     catch (error) { toast.error(t(documentErrorKey(error))); }
   };
@@ -821,6 +835,7 @@ export function AiComposerSeat({
               value={draft}
               disabled={inputMode === 'supplement' && unavailable}
               chatTitles={[...chatReferences.current.documents.values()].map(document => document.chatTitle!)}
+              quoteLabels={[...quoteReferences.current.documents.values()].map(document => document.quoteLabel!)}
               targetReferences={resolvedTargetReferences}
               historyKey={JSON.stringify([composerState?.sessionId, skillsScopeKey])}
               onChange={updateDraft}

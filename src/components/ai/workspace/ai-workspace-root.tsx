@@ -1,4 +1,4 @@
-import { Activity, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Activity, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CircleAlertIcon, InfoIcon, MessageCircleQuestionIcon, TerminalIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ShellSpanGlyph } from '@/components/brand/shellspan-mark';
@@ -41,6 +41,7 @@ import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from '.
 import { isHiddenApprovalMarker } from './ai-conversation-rows';
 import { settleUnsettledToolState } from '@/lib/ai/conversation-tool';
 import { AiConversation } from './ai-conversation';
+import { appendInlineQuoteToDraft } from './ai-selection-menu';
 import {
   AiTurnChangesExternalContext,
   AiTurnRollbackContext,
@@ -798,6 +799,31 @@ export function AiWorkspaceRoot({
     return () => document.removeEventListener('shellspan:focus-ai-composer', handleFocusComposer);
   }, [onBack, route.kind]);
 
+  const latestRawDraftRef = useRef(composerState?.draft ?? draft ?? '');
+  latestRawDraftRef.current = composerState?.draft ?? draft ?? '';
+  const canQuoteConversationSelection = !readOnlySession
+    && !historicalTargetUnavailable
+    && composerInputMode !== 'hidden'
+    && Boolean(onDraftChange);
+  const handleQuoteSelection = useCallback((selectedText: string): void => {
+    if (!onDraftChange) return;
+    const next = appendInlineQuoteToDraft(latestRawDraftRef.current, selectedText);
+    if (next.rawDraft === latestRawDraftRef.current) return;
+    latestRawDraftRef.current = next.rawDraft;
+    onDraftChange(next.rawDraft);
+    // Focus synchronously ahead of any context-menu unmount cleanup, then move
+    // the caret to the end once Lexical adopts the updated draft.
+    composerEditorRef.current?.element?.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      const editor = composerEditorRef.current;
+      if (!editor) return;
+      editor.element?.focus({ preventScroll: true });
+      editor.focus();
+      const end = editor.value.length;
+      editor.setSelectionRange(end, end);
+    });
+  }, [onDraftChange]);
+
   const handleSelectHeroQuickAction = (action: AiEmptyHeroQuickAction): void => {
     const focusComposerEnd = (): void => {
       requestAnimationFrame(() => {
@@ -1504,6 +1530,7 @@ export function AiWorkspaceRoot({
               loadingOlder={loadingOlder}
               onLoadOlder={onLoadOlder}
               showTurnNavigation={showTurnNavigation}
+              onQuoteSelection={canQuoteConversationSelection ? handleQuoteSelection : undefined}
             />
             </AiMessageRewindContext.Provider>
             </AiTurnChangesExternalContext.Provider>
