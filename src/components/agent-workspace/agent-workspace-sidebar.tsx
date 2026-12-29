@@ -84,9 +84,11 @@ import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-con
 import { useConnectSession } from '@/hooks/useConnectSession';
 import { useI18n } from '@/hooks/useI18n';
 import { useLastValue } from '@/hooks/useLastValue';
+import { useRelativeTimeNow } from '@/hooks/useRelativeTimeNow';
 import { useToast } from '@/hooks/useToast';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { isTopLevelAiSession } from '@/lib/ai/session-list';
+import { formatSessionRelativeTime } from '@/lib/ai/session-relative-time';
 import { terminalLoginLabel, terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import { writeClipboardText } from '@/lib/clipboard';
 import { invokePickLocalFolder, invokeRevealPath, isTauriRuntime } from '@/lib/ipc/tauri';
@@ -118,31 +120,6 @@ const GROUP_SESSION_LOAD_STEP = 15;
 const INITIAL_RECENT_SESSION_LIMIT = 30;
 const RECENT_SESSION_LOAD_STEP = 30;
 const restrictToVerticalAxis: Modifier = ({ transform }) => ({ ...transform, x: 0 });
-const relativeTimeFormatterCache = new Map<string, Intl.RelativeTimeFormat>();
-
-function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
-  let formatter = relativeTimeFormatterCache.get(locale);
-  if (!formatter) {
-    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' });
-    relativeTimeFormatterCache.set(locale, formatter);
-  }
-  return formatter;
-}
-
-function relativeTimeLabel(timestamp: string, locale: string): string {
-  const then = Date.parse(timestamp);
-  if (!Number.isFinite(then)) return timestamp;
-  const deltaSeconds = Math.round((then - Date.now()) / 1_000);
-  const absoluteSeconds = Math.abs(deltaSeconds);
-  const [value, unit]: [number, Intl.RelativeTimeFormatUnit] = absoluteSeconds < 60
-    ? [deltaSeconds, 'second']
-    : absoluteSeconds < 3_600
-      ? [Math.round(deltaSeconds / 60), 'minute']
-      : absoluteSeconds < 86_400
-        ? [Math.round(deltaSeconds / 3_600), 'hour']
-        : [Math.round(deltaSeconds / 86_400), 'day'];
-  return getRelativeTimeFormatter(locale).format(value, unit);
-}
 
 function matchesStatusFilter(summary: AiSessionSummary, filter: SessionStatusFilter): boolean {
   if (filter === 'archived') return summary.archived;
@@ -287,6 +264,7 @@ interface SidebarSessionRowProps {
   readonly selected: boolean;
   readonly busy: boolean;
   readonly locale: string;
+  readonly nowMs: number;
   readonly subtitle?: string;
   readonly subtitleKind?: SessionSubtitleKind;
   readonly previewHandle: SidebarPreviewHandle;
@@ -311,6 +289,7 @@ function SidebarSessionRow({
   selected,
   busy,
   locale,
+  nowMs,
   subtitle,
   subtitleKind,
   previewHandle,
@@ -395,7 +374,7 @@ function SidebarSessionRow({
         'agent-workspace-sidebar-session-time agent-workspace-sidebar-text-trim shrink-0 pr-0.5 whitespace-nowrap text-[11px] text-muted-foreground tabular-nums',
         leadingIcon === 'status' ? 'ml-2' : 'ml-1',
       )}>
-        {relativeTimeLabel(summary.updatedAt, locale)}
+        {formatSessionRelativeTime(summary.updatedAt, locale, t('ai.workspace.sessions.justNow'), nowMs)}
       </span>
     </button>
   );
@@ -1419,6 +1398,7 @@ export function AgentWorkspaceSidebar({
   const [previewHandle] = useState<SidebarPreviewHandle>(() => PreviewCard.createHandle<SidebarNodePreviewPayload>());
   const previewActionsRef = useRef<PreviewCard.Root.Actions | null>(null);
   const surfaceVisible = useSurfaceVisible();
+  const relativeTimeNowMs = useRelativeTimeNow(surfaceVisible);
   const previewDismiss = useDismissOnSurfaceHide({ actionsRef: previewActionsRef });
   const closeNodePreview = (): void => {
     previewActionsRef.current?.close();
@@ -2407,6 +2387,7 @@ export function AgentWorkspaceSidebar({
                 || bridge?.renamingId === summary.id,
               )}
               locale={locale}
+              nowMs={relativeTimeNowMs}
               pinned={pinnedSessionIdSet.has(summary.id)}
               projectPinned={summaryProjectKey ? pinnedProjectKeySet.has(summaryProjectKey) : false}
               onOpen={() => (
@@ -2748,6 +2729,7 @@ export function AgentWorkspaceSidebar({
                             || bridge?.renamingId === summary.id,
                           )}
                           locale={locale}
+                          nowMs={relativeTimeNowMs}
                           onOpen={() => (
                             lane === 'project'
                               ? handleOpenProjectSession(summary)
@@ -2894,6 +2876,7 @@ export function AgentWorkspaceSidebar({
                                   || bridge?.renamingId === summary.id,
                                 )}
                                 locale={locale}
+                                nowMs={relativeTimeNowMs}
                                 onOpen={() => (
                                   lane === 'project'
                                     ? handleOpenProjectSession(summary)

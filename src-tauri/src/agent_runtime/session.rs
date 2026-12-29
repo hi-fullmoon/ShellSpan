@@ -339,6 +339,22 @@ fn collect_event_image_hashes(event: &AgentSessionEvent, hashes: &mut HashSet<St
     }
 }
 
+fn is_session_activity_event(event: &AgentSessionEvent) -> bool {
+    !matches!(
+        event.payload,
+        AgentSessionEventPayload::SkillCatalogObserved { .. }
+            | AgentSessionEventPayload::FileReferenceScopeBound { .. }
+    )
+}
+
+fn latest_activity_unix_ms(events: &[AgentSessionEvent], fallback_unix_ms: u64) -> u64 {
+    events
+        .iter()
+        .rev()
+        .find(|event| is_session_activity_event(event))
+        .map_or(fallback_unix_ms, |event| event.time_unix_ms)
+}
+
 #[derive(Debug, Clone)]
 struct AgentSessionRecord {
     header: AgentSessionHeader,
@@ -488,7 +504,9 @@ impl AgentSessionRecord {
             }
             apply_event(&mut record, &event, None)?;
             collect_event_image_hashes(&event, &mut record.referenced_image_hashes);
-            record.last_event_unix_ms = event.time_unix_ms;
+            if is_session_activity_event(&event) {
+                record.last_event_unix_ms = event.time_unix_ms;
+            }
             record.events.push(event);
             record.event_count = record.events.len() as u64;
         }
@@ -564,9 +582,8 @@ impl AgentSessionRecord {
             return;
         }
         self.event_count = self.events.len() as u64;
-        if let Some(last) = self.events.last() {
-            self.last_event_unix_ms = last.time_unix_ms;
-        }
+        self.last_event_unix_ms =
+            latest_activity_unix_ms(&self.events, self.header.created_at_unix_ms);
         self.events = Vec::new();
         self.snapshot_cache = Arc::new(OnceLock::new());
         self.events_loaded = false;
@@ -584,9 +601,7 @@ impl AgentSessionRecord {
                 self.event_count
             },
             updated_at_unix_ms: if self.events_loaded {
-                self.events
-                    .last()
-                    .map_or(self.header.created_at_unix_ms, |event| event.time_unix_ms)
+                latest_activity_unix_ms(&self.events, self.header.created_at_unix_ms)
             } else {
                 self.last_event_unix_ms
             },
@@ -752,9 +767,8 @@ impl AgentSessionStoreInner {
         let events = read_log_repairing_bad_tail(&path, &mut ignored_notices)?;
         if let Some(record) = self.sessions.get_mut(session_id) {
             record.event_count = events.len() as u64;
-            if let Some(last) = events.last() {
-                record.last_event_unix_ms = last.time_unix_ms;
-            }
+            record.last_event_unix_ms =
+                latest_activity_unix_ms(&events, record.header.created_at_unix_ms);
             record.driver_metrics.turn_start = record.driver_metrics.turn_start.min(events.len());
             record.events = events;
             record.events_loaded = true;
@@ -4262,7 +4276,9 @@ fn append_payloads_locked(
                         );
                         apply_event(&mut record, &event, Some(std::time::Instant::now()))?;
                         collect_event_image_hashes(&event, &mut record.referenced_image_hashes);
-                        record.last_event_unix_ms = event.time_unix_ms;
+                        if is_session_activity_event(&event) {
+                            record.last_event_unix_ms = event.time_unix_ms;
+                        }
                         record.events.push(event.clone());
                         record.event_count = record.events.len() as u64;
                         if is_rewind {
@@ -4331,7 +4347,9 @@ fn append_payloads_locked(
             for event in &appended {
                 observe_event(&mut record, event, Some(live_now));
                 collect_event_image_hashes(event, &mut record.referenced_image_hashes);
-                record.last_event_unix_ms = event.time_unix_ms;
+                if is_session_activity_event(event) {
+                    record.last_event_unix_ms = event.time_unix_ms;
+                }
             }
             record.events.extend(appended.iter().cloned());
             record.event_count = record.events.len() as u64;

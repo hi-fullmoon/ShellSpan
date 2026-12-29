@@ -2707,4 +2707,67 @@ describe('AgentWorkspaceSidebar', () => {
     )).toBe(true);
     expect(projectBridge.newSession).toHaveBeenCalledTimes(1);
   });
+
+  it('shows a calm "Just now" label under 60s instead of ticking seconds on session switches, and refreshes on interval', () => {
+    vi.useFakeTimers();
+    try {
+      const baseNow = Date.UTC(2026, 11, 29, 10, 0, 20);
+      vi.setSystemTime(baseNow);
+
+      useWorkbenchWorkspaceStore.getState().addProject('/Users/demo/bijie-report');
+      const sessionA = makeSummary({
+        id: 'agent-workspace-project-a',
+        title: 'Optimization Analysis',
+        workspaceRoot: '/Users/demo/bijie-report',
+        updatedAt: new Date(baseNow - 10_000).toISOString(),
+      });
+      const sessionB = makeSummary({
+        id: 'agent-workspace-project-b',
+        title: 'Project Structure',
+        workspaceRoot: '/Users/demo/bijie-report',
+        updatedAt: new Date(baseNow - 20_000).toISOString(),
+      });
+
+      const { rerender } = render(
+        <TooltipProvider>
+          <AgentWorkspaceSidebar
+            projectBridge={makeBridge({
+              sessions: [sessionA, sessionB],
+              activeSessionId: sessionA.id,
+            })}
+            terminalBridge={makeBridge()}
+          />
+        </TooltipProvider>,
+      );
+
+      const justNow = t('ai.workspace.sessions.justNow');
+      const rowB = screen.getByText('Project Structure').closest('[data-slot="agent-workspace-sidebar-session-row"]') as HTMLElement;
+      expect(rowB.querySelector('.agent-workspace-sidebar-session-time')).toHaveTextContent(justNow);
+
+      // Switching sessions 15s later (still < 60s) must not jump to a seconds counter.
+      vi.setSystemTime(baseNow + 15_000);
+      rerender(
+        <TooltipProvider>
+          <AgentWorkspaceSidebar
+            projectBridge={makeBridge({
+              sessions: [sessionA, sessionB],
+              activeSessionId: sessionB.id,
+            })}
+            terminalBridge={makeBridge()}
+          />
+        </TooltipProvider>,
+      );
+      const rowA = screen.getByText('Optimization Analysis').closest('[data-slot="agent-workspace-sidebar-session-row"]') as HTMLElement;
+      expect(rowA.querySelector('.agent-workspace-sidebar-session-time')).toHaveTextContent(justNow);
+
+      // Once 60s have elapsed and the periodic tick fires, the timestamp advances to 1 minute ago.
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      const expectedMinute = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto', style: 'narrow' }).format(-1, 'minute');
+      expect(rowA.querySelector('.agent-workspace-sidebar-session-time')).toHaveTextContent(expectedMinute);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

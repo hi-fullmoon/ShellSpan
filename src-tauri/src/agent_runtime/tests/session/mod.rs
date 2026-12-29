@@ -3713,3 +3713,138 @@ fn list_page_reports_last_event_timestamp_as_updated_at_unix_ms() {
     assert_eq!(session_2.header.created_at_unix_ms, 1_000);
     assert_eq!(session_2.updated_at_unix_ms, 5_000);
 }
+
+#[test]
+fn list_page_ignores_passive_observation_events_for_updated_at_unix_ms() {
+    let (root, store) = configured();
+    let session_dir = root.path().join("agent/sessions");
+    let target = crate::agent_runtime::AgentSessionTarget {
+        target_id: "workbench-ai".into(),
+        session_id: "workbench-ai".into(),
+        kind: "local".into(),
+        label: Some("Local".into()),
+        profile_id: None,
+        host: None,
+        port: None,
+        username: None,
+        cwd: Some("/tmp/project".into()),
+        local_root: None,
+        source_root: None,
+        root_path: None,
+        remote_sandbox_required: None,
+        local_sandbox_required: None,
+    };
+    let scope = crate::agent_runtime::skills::SkillScope {
+        target: target.clone(),
+        root: "/tmp/project".into(),
+        root_identity: "local:project".into(),
+    };
+    let created_event = AgentSessionEvent::new(
+        "session-passive".into(),
+        0,
+        1_000,
+        None,
+        None,
+        AgentSessionEventPayload::SessionCreated {
+            task_id: "task-passive".into(),
+            goal: "Ignore passive events".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(target),
+            permission_mode: None,
+            execution_surface: crate::agent_runtime::AgentExecutionSurface::Direct,
+            success_criteria: Vec::new(),
+            capability_scope: None,
+            subagent: None,
+        },
+    );
+    let renamed_event = AgentSessionEvent::new(
+        "session-passive".into(),
+        1,
+        5_000,
+        None,
+        None,
+        AgentSessionEventPayload::SessionRenamed {
+            title: "Original activity".into(),
+            previous_revision: 1,
+            client_operation_id: "op-rename-passive".into(),
+        },
+    );
+    let scope_event = AgentSessionEvent::new(
+        "session-passive".into(),
+        2,
+        25_000,
+        None,
+        None,
+        AgentSessionEventPayload::FileReferenceScopeBound { scope },
+    );
+    let skill_event = AgentSessionEvent::new(
+        "session-passive".into(),
+        3,
+        50_000,
+        None,
+        None,
+        AgentSessionEventPayload::SkillCatalogObserved {
+            observation: crate::agent_runtime::skills::SkillObservation {
+                protocol_version: crate::agent_runtime::skills::SKILL_PROTOCOL,
+                status: crate::agent_runtime::skills::SkillObservationStatus::Complete,
+                snapshot: None,
+                diagnostics: Vec::new(),
+            },
+        },
+    );
+    let log = format!(
+        "{}\n{}\n{}\n{}\n",
+        serde_json::to_string(&created_event).unwrap(),
+        serde_json::to_string(&renamed_event).unwrap(),
+        serde_json::to_string(&scope_event).unwrap(),
+        serde_json::to_string(&skill_event).unwrap()
+    );
+    std::fs::write(session_dir.join("session-passive.jsonl"), log).unwrap();
+
+    // Verify replay ignores trailing passive events.
+    let restarted = AgentSessionStore::default();
+    restarted.configure(root.path().to_path_buf()).unwrap();
+    let replayed = restarted
+        .list_page(AgentSessionListRequest {
+            cursor: None,
+            limit: 10,
+        })
+        .unwrap();
+    let item = replayed
+        .sessions
+        .iter()
+        .find(|s| s.header.session_id == "session-passive")
+        .expect("replayed session-passive");
+    assert_eq!(item.updated_at_unix_ms, 5_000);
+
+    // Verify live append of a passive observation event also leaves updated_at_unix_ms unchanged.
+    restarted
+        .append(
+            "session-passive",
+            None,
+            None,
+            AgentSessionEventPayload::SkillCatalogObserved {
+                observation: crate::agent_runtime::skills::SkillObservation {
+                    protocol_version: crate::agent_runtime::skills::SKILL_PROTOCOL,
+                    status: crate::agent_runtime::skills::SkillObservationStatus::Unavailable,
+                    snapshot: None,
+                    diagnostics: Vec::new(),
+                },
+            },
+        )
+        .unwrap();
+    let after_live_append = restarted
+        .list_page(AgentSessionListRequest {
+            cursor: None,
+            limit: 10,
+        })
+        .unwrap();
+    let item_after = after_live_append
+        .sessions
+        .iter()
+        .find(|s| s.header.session_id == "session-passive")
+        .expect("live session-passive");
+    assert_eq!(item_after.updated_at_unix_ms, 5_000);
+    drop(store);
+}

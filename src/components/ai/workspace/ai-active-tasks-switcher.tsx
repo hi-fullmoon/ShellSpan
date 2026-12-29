@@ -17,38 +17,14 @@ import {
 } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { useRelativeTimeNow } from '@/hooks/useRelativeTimeNow';
 import type { AiSessionStatus } from '@/lib/ai/conversation-node';
 import { isTopLevelAiSession } from '@/lib/ai/session-list';
+import { formatSessionRelativeTime } from '@/lib/ai/session-relative-time';
 import type { AiSessionSummary, AiSessionView } from '@/lib/ai/session-adapter';
 
 function isActiveStatus(status: AiSessionStatus): status is 'running' | 'waiting' {
   return status === 'running' || status === 'waiting';
-}
-
-const activeTasksRelativeTimeFormatterCache = new Map<string, Intl.RelativeTimeFormat>();
-
-function getActiveTasksRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
-  let formatter = activeTasksRelativeTimeFormatterCache.get(locale);
-  if (!formatter) {
-    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' });
-    activeTasksRelativeTimeFormatterCache.set(locale, formatter);
-  }
-  return formatter;
-}
-
-function relativeTimeLabel(timestamp: string, locale: string): string {
-  const then = Date.parse(timestamp);
-  if (!Number.isFinite(then)) return timestamp;
-  const deltaSeconds = Math.round((then - Date.now()) / 1_000);
-  const absoluteSeconds = Math.abs(deltaSeconds);
-  const [value, unit]: [number, Intl.RelativeTimeFormatUnit] = absoluteSeconds < 60
-    ? [deltaSeconds, 'second']
-    : absoluteSeconds < 3_600
-      ? [Math.round(deltaSeconds / 60), 'minute']
-      : absoluteSeconds < 86_400
-        ? [Math.round(deltaSeconds / 3_600), 'hour']
-        : [Math.round(deltaSeconds / 86_400), 'day'];
-  return getActiveTasksRelativeTimeFormatter(locale).format(value, unit);
 }
 
 export function selectActiveWorkspaceTasks({
@@ -118,6 +94,7 @@ export function AiActiveTasksSwitcher({
 }: AiActiveTasksSwitcherProps): React.ReactNode {
   const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
+  const relativeTimeNowMs = useRelativeTimeNow(open);
 
   if (!shouldShowActiveTasksSwitcher(tasks, currentSessionId)) return null;
 
@@ -197,7 +174,12 @@ export function AiActiveTasksSwitcher({
               const statusLabel = task.status === 'waiting'
                 ? t('agent.session.status.waiting')
                 : t('agent.outcome.running');
-              const timeLabel = relativeTimeLabel(task.updatedAt, locale);
+              const timeLabel = formatSessionRelativeTime(
+                task.updatedAt,
+                locale,
+                t('ai.workspace.sessions.justNow'),
+                relativeTimeNowMs,
+              );
               return (
                 <div key={task.id} role="listitem">
                   <Button

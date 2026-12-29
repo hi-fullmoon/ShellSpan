@@ -278,13 +278,27 @@ function sessionProjectKey(
   return `local:${workspaceRoot}`;
 }
 
+function isPassiveSessionObservationEvent(event: AgentSessionEvent): boolean {
+  return event.type === 'skill/catalog_observed' || event.type === 'file_reference/scope_bound';
+}
+
+function latestSessionActivityUnixMs(
+  events: readonly AgentSessionEvent[],
+  fallbackUnixMs: number,
+): number {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (!isPassiveSessionObservationEvent(event)) return event.timeUnixMs;
+  }
+  return fallbackUnixMs;
+}
+
 function sessionSummary(
   snapshot: AgentSessionSnapshot,
   events: readonly AgentSessionEvent[],
   status: AiSessionView['status'],
   metadataEvents: readonly AgentSessionEvent[] = events,
 ): AiSessionSummary {
-  const lastEvent = events[events.length - 1];
   const isProjectSession = snapshot.header.target?.targetId === 'workbench-ai'
     || isAgentWorkspaceProjectSessionId(snapshot.header.sessionId);
   const workspaceRoot = isProjectSession
@@ -299,7 +313,7 @@ function sessionSummary(
     title: [...metadataEvents].reverse().find((event) => event.type === 'session/renamed')?.data.title
       ?? snapshot.header.title
       ?? fallbackSessionTitle(snapshot.header.goal),
-    updatedAt: new Date(lastEvent?.timeUnixMs ?? snapshot.header.createdAtUnixMs).toISOString(),
+    updatedAt: new Date(latestSessionActivityUnixMs(events, snapshot.header.createdAtUnixMs)).toISOString(),
     status,
     scopeKey: sessionScopeKey(snapshot.header.target, snapshot.header.sessionId),
     targetId: snapshot.header.target?.targetId,

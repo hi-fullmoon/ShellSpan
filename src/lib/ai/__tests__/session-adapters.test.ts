@@ -459,6 +459,53 @@ describe('AgentSessionAdapter', () => {
     expect(listedFallback?.updatedAt).toBe(new Date(firstEvent.timeUnixMs).toISOString());
   });
 
+  it('ignores passive skill/catalog_observed and file_reference/scope_bound events when computing summary.updatedAt', async () => {
+    const lastActivity = agentSessionEventFixture[agentSessionEventFixture.length - 1]!;
+    const baseSnapshot = snapshot();
+    const passiveEvents: AgentSessionEvent[] = [
+      ...agentSessionEventFixture,
+      {
+        version: AGENT_SESSION_EVENT_VERSION,
+        sessionId: baseSnapshot.header.sessionId,
+        seq: lastActivity.seq + 1,
+        timeUnixMs: lastActivity.timeUnixMs + 3_600_000,
+        type: 'file_reference/scope_bound',
+        data: {
+          scope: {
+            target: {
+              targetId: 'workbench-ai',
+              sessionId: 'workbench-ai',
+              kind: 'local',
+              label: 'Local',
+              cwd: '/workspace',
+            },
+            root: '/workspace',
+            rootIdentity: 'local:test-root',
+          },
+        },
+      },
+      {
+        version: AGENT_SESSION_EVENT_VERSION,
+        sessionId: baseSnapshot.header.sessionId,
+        seq: lastActivity.seq + 2,
+        timeUnixMs: lastActivity.timeUnixMs + 7_200_000,
+        type: 'skill/catalog_observed',
+        data: {
+          observation: {
+            protocolVersion: 1,
+            status: 'complete',
+            snapshot: null,
+            diagnostics: [],
+          },
+        },
+      },
+    ];
+    const adapter = createAgentSessionAdapter(agentDependencies(passiveEvents));
+    const opened = await adapter.open(baseSnapshot.header.sessionId);
+
+    expect(opened.summary.updatedAt).toBe(new Date(lastActivity.timeUnixMs).toISOString());
+  });
+
   it('retains subagent lineage in list summaries and projects live child state', async () => {
     const metadata = {
       descriptorId: 'descriptor-child',

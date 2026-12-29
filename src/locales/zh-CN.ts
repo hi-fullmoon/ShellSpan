@@ -3867,6 +3867,7 @@ export default {
   'ai.workspace.turnNav.replyCancelled': '已停止回复',
   'ai.workspace.loadingSession': '正在加载历史会话…',
   'ai.workspace.sessions.title': '历史会话',
+  'ai.workspace.sessions.justNow': '刚刚',
   'ai.workspace.sessions.loginScope': '当前登录身份：{identity}',
   'ai.workspace.sessions.previousTerminalReadOnly': '原终端连接已失效，请使用相同主机和用户重新连接后继续此对话。',
   'ai.workspace.sessions.previousLocalTerminalReadOnly': '原本地终端已关闭，重新打开后可继续此对话。',

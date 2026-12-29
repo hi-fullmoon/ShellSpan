@@ -3869,6 +3869,7 @@ export default {
   'ai.workspace.turnNav.replyCancelled': 'Response stopped',
   'ai.workspace.loadingSession': 'Loading conversation…',
   'ai.workspace.sessions.title': 'Session history',
+  'ai.workspace.sessions.justNow': 'Just now',
   'ai.workspace.sessions.loginScope': 'Current login: {identity}',
   'ai.workspace.sessions.previousTerminalReadOnly': 'The original terminal is disconnected. Reconnect to the same host and user to continue.',
   'ai.workspace.sessions.previousLocalTerminalReadOnly': 'The original local terminal is closed. Open a local terminal to continue.',

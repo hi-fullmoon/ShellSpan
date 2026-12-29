@@ -44,8 +44,10 @@ import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { useRelativeTimeNow } from '@/hooks/useRelativeTimeNow';
 import type { AiSessionStatus } from '@/lib/ai/conversation-node';
 import { isTopLevelAiSession } from '@/lib/ai/session-list';
+import { formatSessionRelativeTime } from '@/lib/ai/session-relative-time';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import type { LocaleKey } from '@/locales';
 import { AiRouteHeader } from './ai-route-header';
@@ -66,32 +68,6 @@ function sessionStatusLabel(status: AiSessionStatus, t: (key: LocaleKey) => stri
   if (status === 'idle') return t('agent.session.status.idle');
   if (status === 'waiting') return t('agent.session.status.waiting');
   return t(`agent.outcome.${status}`);
-}
-
-const relativeTimeFormatterCache = new Map<string, Intl.RelativeTimeFormat>();
-
-function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
-  let formatter = relativeTimeFormatterCache.get(locale);
-  if (!formatter) {
-    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' });
-    relativeTimeFormatterCache.set(locale, formatter);
-  }
-  return formatter;
-}
-
-function relativeTimeLabel(timestamp: string, locale: string): string {
-  const then = Date.parse(timestamp);
-  if (!Number.isFinite(then)) return timestamp;
-  const deltaSeconds = Math.round((then - Date.now()) / 1_000);
-  const absoluteSeconds = Math.abs(deltaSeconds);
-  const [value, unit]: [number, Intl.RelativeTimeFormatUnit] = absoluteSeconds < 60
-    ? [deltaSeconds, 'second']
-    : absoluteSeconds < 3_600
-      ? [Math.round(deltaSeconds / 60), 'minute']
-      : absoluteSeconds < 86_400
-        ? [Math.round(deltaSeconds / 3_600), 'hour']
-        : [Math.round(deltaSeconds / 86_400), 'day'];
-  return getRelativeTimeFormatter(locale).format(value, unit);
 }
 
 function SessionBrowserLoading({ label }: { readonly label: string }): React.ReactNode {
@@ -143,6 +119,7 @@ function SessionRow({
   selected,
   busy,
   locale,
+  nowMs,
   onOpen,
   onArchive,
   onDelete = () => undefined,
@@ -152,6 +129,7 @@ function SessionRow({
   readonly selected: boolean;
   readonly busy: boolean;
   readonly locale: string;
+  readonly nowMs: number;
   readonly onOpen: () => void;
   readonly onArchive: () => void;
   readonly onDelete: () => void;
@@ -185,7 +163,9 @@ function SessionRow({
       >
         <span className="ai-session-row-status relative mr-2 ml-0.5 size-1.5 shrink-0" data-state={summary.status} aria-hidden="true" />
         <span className="ai-session-row-title min-w-0 flex-1 truncate">{summary.title}</span>
-        <span className="ai-session-row-time ml-2 shrink-0 whitespace-nowrap">{relativeTimeLabel(summary.updatedAt, locale)}</span>
+        <span className="ai-session-row-time ml-2 shrink-0 whitespace-nowrap">
+          {formatSessionRelativeTime(summary.updatedAt, locale, t('ai.workspace.sessions.justNow'), nowMs)}
+        </span>
         <span className="sr-only">{status} · {summary.scopeKey}</span>
       </button>
       {hasActions && (
@@ -298,6 +278,7 @@ export function AiSessionBrowser({
       )
     ));
   }, [filter, locale, query, sessions]);
+  const relativeTimeNowMs = useRelativeTimeNow(visible.length > 0);
 
   useEffect(() => {
     if (!renameTarget || !submittedTitle || renamingId !== null) return;
@@ -445,6 +426,7 @@ export function AiSessionBrowser({
                   selected={`${summary.kind}:${summary.id}` === activeSessionKey}
                   busy={archivingId === summary.id || deletingId === summary.id || renamingId === summary.id}
                   locale={locale}
+                  nowMs={relativeTimeNowMs}
                   onOpen={() => onOpen(summary)}
                   onArchive={() => setArchiveTarget(summary)}
                   onDelete={() => setDeleteTarget(summary)}
