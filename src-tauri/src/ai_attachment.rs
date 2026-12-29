@@ -34,6 +34,8 @@ struct DocumentPart {
     chat_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quote_label: Option<String>,
+    #[serde(default, skip_serializing)]
+    quote_source_id: Option<String>,
 }
 
 /// Slash commands are user gestures. Extracted document text must never invoke them.
@@ -89,6 +91,9 @@ pub(crate) fn user_prompt(content: &str) -> Cow<'_, str> {
                 .quote_label
                 .as_ref()
                 .is_some_and(|label| label.is_empty() || label.encode_utf16().count() > 4096)
+            || document.quote_source_id.as_ref().is_some_and(|source_id| {
+                source_id.is_empty() || source_id.encode_utf16().count() > 256
+            })
         {
             return plain;
         }
@@ -262,11 +267,12 @@ mod tests {
 
     #[test]
     fn model_content_preserves_inline_quote_attachment_metadata() {
-        let content = r#"{"shellspanDocumentMessage":1,"text":"如果你确认，我可以立刻把这 5 项... 先修前两项","documents":[{"id":"quote-1","name":"quote.txt","size":48,"text":"如果你确认，我可以立刻把这 5 项全部修掉并补齐对应回归测试","quoteLabel":"如果你确认，我可以立刻把这 5 项..."}]}"#;
+        let content = r#"{"shellspanDocumentMessage":1,"text":"如果你确认，我可以立刻把这 5 项... 先修前两项","documents":[{"id":"quote-1","name":"quote.txt","size":48,"text":"如果你确认，我可以立刻把这 5 项全部修掉并补齐对应回归测试","quoteLabel":"如果你确认，我可以立刻把这 5 项...","quoteSourceId":"assistant:msg-42"}]}"#;
         let rendered = model_content(content);
         assert!(rendered.contains("excerpt quoted by the user from the current conversation"));
         assert!(rendered.contains("\"quoteLabel\":\"如果你确认，我可以立刻把这 5 项...\""));
         assert!(rendered.contains("全部修掉并补齐对应回归测试"));
+        assert!(!rendered.contains("quoteSourceId"));
         assert!(rendered
             .ends_with("Current user request:\n如果你确认，我可以立刻把这 5 项... 先修前两项"));
         assert_eq!(

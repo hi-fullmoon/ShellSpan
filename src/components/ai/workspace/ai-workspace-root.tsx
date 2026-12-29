@@ -40,7 +40,8 @@ import { useFirstSubmitTransition } from './use-first-submit-transition';
 import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from './ai-empty-hero';
 import { isHiddenApprovalMarker } from './ai-conversation-rows';
 import { settleUnsettledToolState } from '@/lib/ai/conversation-tool';
-import { AiConversation } from './ai-conversation';
+import { AiConversation, type AiConversationHandle } from './ai-conversation';
+import type { QuoteNavigationTarget } from './ai-quote-preview-popover';
 import { appendInlineQuoteToDraft } from './ai-selection-menu';
 import {
   AiTurnChangesExternalContext,
@@ -799,15 +800,16 @@ export function AiWorkspaceRoot({
     return () => document.removeEventListener('shellspan:focus-ai-composer', handleFocusComposer);
   }, [onBack, route.kind]);
 
+  const conversationRef = useRef<AiConversationHandle | null>(null);
   const latestRawDraftRef = useRef(composerState?.draft ?? draft ?? '');
   latestRawDraftRef.current = composerState?.draft ?? draft ?? '';
   const canQuoteConversationSelection = !readOnlySession
     && !historicalTargetUnavailable
     && composerInputMode !== 'hidden'
     && Boolean(onDraftChange);
-  const handleQuoteSelection = useCallback((selectedText: string): void => {
+  const handleQuoteSelection = useCallback((selectedText: string, sourceId?: string): void => {
     if (!onDraftChange) return;
-    const next = appendInlineQuoteToDraft(latestRawDraftRef.current, selectedText);
+    const next = appendInlineQuoteToDraft(latestRawDraftRef.current, selectedText, sourceId);
     if (next.rawDraft === latestRawDraftRef.current) return;
     latestRawDraftRef.current = next.rawDraft;
     onDraftChange(next.rawDraft);
@@ -823,6 +825,16 @@ export function AiWorkspaceRoot({
       editor.setSelectionRange(end, end);
     });
   }, [onDraftChange]);
+  const handleNavigateQuote = useCallback((target: QuoteNavigationTarget): void => {
+    if (route.kind !== 'conversation') {
+      onBack?.();
+      requestAnimationFrame(() => {
+        conversationRef.current?.scrollToQuote(target);
+      });
+      return;
+    }
+    conversationRef.current?.scrollToQuote(target);
+  }, [onBack, route.kind]);
 
   const handleSelectHeroQuickAction = (action: AiEmptyHeroQuickAction): void => {
     const focusComposerEnd = (): void => {
@@ -1531,6 +1543,7 @@ export function AiWorkspaceRoot({
               onLoadOlder={onLoadOlder}
               showTurnNavigation={showTurnNavigation}
               onQuoteSelection={canQuoteConversationSelection ? handleQuoteSelection : undefined}
+              conversationRef={conversationRef}
             />
             </AiMessageRewindContext.Provider>
             </AiTurnChangesExternalContext.Provider>
@@ -1832,6 +1845,7 @@ export function AiWorkspaceRoot({
           onOpenModel={onOpenModel}
           onApprove={canResolveApproval ? onApprove : undefined}
           onReject={canResolveApproval ? onReject : undefined}
+          onNavigateQuote={handleNavigateQuote}
           promptHistory={promptHistory}
           editorRef={composerEditorRef}
         />

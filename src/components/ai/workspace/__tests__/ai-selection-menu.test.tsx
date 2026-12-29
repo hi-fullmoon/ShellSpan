@@ -3,11 +3,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
+import type { AiConversationNode } from '@/lib/ai/conversation-node';
 import { decodeDocumentMessage } from '@/lib/ai/document-message';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import { AiTerminalInsertContext, type AiTerminalInsertContextValue } from '../../assistant-message-content';
 import { AiComposerEditor } from '../ai-composer-editor';
+import { AiConversation, resolveQuoteTargetNode, type AiConversationHandle } from '../ai-conversation';
+import { AiQuoteNavigationContext } from '../ai-quote-preview-popover';
 import {
   AiSelectionMenu,
   appendInlineQuoteToDraft,
@@ -75,7 +78,7 @@ function TestConversationHarness({
   terminalInsert,
   visible = true,
 }: {
-  readonly onQuoteSelection?: (selectedText: string) => void;
+  readonly onQuoteSelection?: (selectedText: string, sourceId?: string) => void;
   readonly terminalInsert?: AiTerminalInsertContextValue;
   readonly visible?: boolean;
 }) {
@@ -87,7 +90,9 @@ function TestConversationHarness({
           <AiSelectionMenu containerRef={stageRef} onQuoteSelection={onQuoteSelection} />
           <div data-slot="message-scroller-viewport">
             <div data-slot="message-scroller-content">
-              <p data-testid="prose">Worker connections limit is too low for peak traffic.</p>
+              <div data-message-id="assistant:msg-1">
+                <p data-testid="prose">Worker connections limit is too low for peak traffic.</p>
+              </div>
               <div className="ai-code-block">
                 <div className="ai-markdown-code-toolbar">
                   <span>bash</span>
@@ -119,11 +124,12 @@ describe('ai-selection-menu helpers', () => {
     expect(label.endsWith('...')).toBe(true);
     expect(label.length).toBeLessThan(longSelection.length);
 
-    const first = appendInlineQuoteToDraft('', longSelection);
+    const first = appendInlineQuoteToDraft('', longSelection, 'assistant:msg-42');
     const decoded = decodeDocumentMessage(first.rawDraft);
     expect(decoded.text).toBe(`${label} `);
     expect(decoded.documents).toHaveLength(1);
     expect(decoded.documents[0].quoteLabel).toBe(label);
+    expect(decoded.documents[0].quoteSourceId).toBe('assistant:msg-42');
     expect(decoded.documents[0].text).toBe(longSelection);
 
     // Distinct full text with the same truncated prefix gets a unique label
@@ -354,7 +360,7 @@ describe('AiSelectionMenu', () => {
     expect(within(toolbar).getByRole('button', { name: 'Copied' })).toBeTruthy();
 
     fireEvent.click(within(toolbar).getByRole('button', { name: /Quote/ }));
-    expect(onQuote).toHaveBeenCalledWith('Worker connections');
+    expect(onQuote).toHaveBeenCalledWith('Worker connections', 'assistant:msg-1');
     expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
   });
 
@@ -421,7 +427,7 @@ describe('AiSelectionMenu', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Quote/ }));
-    expect(onQuote).toHaveBeenCalledWith('systemctl reload nginx');
+    expect(onQuote).toHaveBeenCalledWith('systemctl reload nginx', undefined);
   });
 
   it('supports Cmd+L shortcut to quote, Escape to dismiss, and scroll dismissal', () => {
@@ -457,7 +463,7 @@ describe('AiSelectionMenu', () => {
 
     // Cmd+L triggers quote from active selection
     fireEvent.keyDown(document, { key: 'l', metaKey: true });
-    expect(onQuote).toHaveBeenCalledWith('Worker connections');
+    expect(onQuote).toHaveBeenCalledWith('Worker connections', 'assistant:msg-1');
   });
 
   it('opens custom context menu for active selection and yields to existing link context menu triggers', () => {
@@ -654,6 +660,108 @@ describe('AiSelectionMenu', () => {
         vi.advanceTimersByTime(150);
       });
       expect(document.querySelector('[data-slot="ai-quote-preview-popover"]')?.textContent).toBe(fullText);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('navigates to quoted source when clicking quote tokens in composer or sent bubble and highlights target block', () => {
+    const onNavigate = vi.fn();
+    const fullText = 'Keep worker_connections above 4096 for bursty traffic.';
+    const label = formatInlineQuoteLabel(fullText);
+    const { container } = render(
+      <AiQuoteNavigationContext.Provider value={onNavigate}>
+        <AiComposerEditor
+          value={`${label} 确认下`}
+          markdown
+          placeholder="Ask"
+          commandNames={[]}
+          quoteReferences={[{ label, text: fullText, sourceId: 'assistant:turn-1' }]}
+          onNavigateQuote={onNavigate}
+          onChange={vi.fn()}
+          onSelectionChange={vi.fn()}
+        />
+        <AiUserMessageText
+          text={`${label} 确认下`}
+          quoteReferences={[{ label, text: fullText, sourceId: 'assistant:turn-1' }]}
+        />
+      </AiQuoteNavigationContext.Provider>,
+    );
+
+    const editorToken = container.querySelector('[data-composer-quote-reference]') as HTMLElement;
+    fireEvent.click(editorToken);
+    expect(onNavigate).toHaveBeenNthCalledWith(1, { sourceId: 'assistant:turn-1', text: fullText });
+
+    const bubbleToken = container.querySelector('[data-user-quote-reference]') as HTMLElement;
+    fireEvent.click(bubbleToken);
+    expect(onNavigate).toHaveBeenNthCalledWith(2, { sourceId: 'assistant:turn-1', text: fullText });
+
+    // resolveQuoteTargetNode supports exact sourceId and text fallback (skipping quoting user message)
+    const quotedDraft = appendInlineQuoteToDraft('', fullText);
+    const nodes: AiConversationNode[] = [
+      {
+        kind: 'assistantMessage',
+        key: 'assistant:turn-1',
+        sourceKind: 'agent',
+        sessionId: 'sess-1',
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        firstSeq: 1,
+        lastSeq: 1,
+        timestamp: '2026-12-28T10:00:00.000Z',
+        messageId: 'a-1',
+        requestId: 'req-1',
+        blocks: [{ type: 'text', text: `Intro line.\n\n${fullText}` }],
+        state: 'completed',
+      },
+      {
+        kind: 'userMessage',
+        key: 'user:turn-2',
+        sourceKind: 'agent',
+        sessionId: 'sess-1',
+        turnId: 'turn-2',
+        stepId: null,
+        firstSeq: 2,
+        lastSeq: 2,
+        timestamp: '2026-12-28T10:00:10.000Z',
+        messageId: 'u-2',
+        content: quotedDraft.rawDraft,
+        delivery: 'committed',
+      },
+    ];
+    expect(resolveQuoteTargetNode(nodes, { sourceId: 'assistant:turn-1', text: fullText })).toEqual({
+      nodeKey: 'assistant:turn-1',
+      itemId: 'assistant:turn-1',
+    });
+    expect(resolveQuoteTargetNode(nodes, { text: fullText })).toEqual({
+      nodeKey: 'assistant:turn-1',
+      itemId: 'assistant:turn-1',
+    });
+
+    // End-to-end highlight on AiConversation
+    vi.useFakeTimers();
+    try {
+      const convRef: { current: AiConversationHandle | null } = { current: null };
+      const { container: convContainer } = render(
+        <AiConversation
+          nodes={nodes}
+          status="idle"
+          throughSeq={2}
+          conversationRef={convRef}
+        />,
+      );
+      let jumped = false;
+      act(() => {
+        jumped = convRef.current?.scrollToQuote({ sourceId: 'assistant:turn-1', text: fullText }) ?? false;
+      });
+      expect(jumped).toBe(true);
+      const highlighted = convContainer.querySelector('[data-ai-quote-highlight="true"]');
+      expect(highlighted?.textContent).toContain(fullText);
+
+      act(() => {
+        vi.advanceTimersByTime(1700);
+      });
+      expect(convContainer.querySelector('[data-ai-quote-highlight="true"]')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

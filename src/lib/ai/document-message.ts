@@ -7,6 +7,7 @@ export interface DocumentAttachment {
   readonly text: string;
   readonly chatTitle?: string;
   readonly quoteLabel?: string;
+  readonly quoteSourceId?: string;
 }
 export interface DocumentMessage {
   readonly skills?: readonly string[];
@@ -56,9 +57,11 @@ export function decodeDocumentMessage(content: string): DocumentMessage {
         || !('text' in value) || typeof value.text !== 'string') return plain;
       if ('chatTitle' in value && (typeof value.chatTitle !== 'string' || value.chatTitle.length > 4096)) return plain;
       if ('quoteLabel' in value && (typeof value.quoteLabel !== 'string' || !value.quoteLabel || value.quoteLabel.length > 4096)) return plain;
+      if ('quoteSourceId' in value && (typeof value.quoteSourceId !== 'string' || !value.quoteSourceId || value.quoteSourceId.length > 256)) return plain;
       documents.push({ id: value.id, name: value.name, size: value.size, text: value.text,
         ...('chatTitle' in value ? { chatTitle: value.chatTitle as string } : {}),
-        ...('quoteLabel' in value ? { quoteLabel: value.quoteLabel as string } : {}) });
+        ...('quoteLabel' in value ? { quoteLabel: value.quoteLabel as string } : {}),
+        ...('quoteSourceId' in value ? { quoteSourceId: value.quoteSourceId as string } : {}) });
     }
     if (new Set(documents.map(document => document.id)).size !== documents.length) return plain;
     encodeDocumentMessage(parsed.text, documents, false);

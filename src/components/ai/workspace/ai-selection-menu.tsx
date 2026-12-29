@@ -53,6 +53,7 @@ const DIALOG_ANCESTOR_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 
 export interface SelectionSnapshot {
   readonly text: string;
+  readonly sourceId?: string;
   readonly terminalCommand: string | null;
   readonly anchorRect: RectBounds;
   readonly firstRect: RectBounds;
@@ -168,6 +169,7 @@ function createQuoteAttachmentId(existingDocuments: readonly DocumentAttachment[
 export function appendInlineQuoteToDraft(
   rawDraft: string,
   selectedText: string,
+  sourceId?: string,
 ): { readonly rawDraft: string; readonly text: string } {
   const normalized = selectedText.replace(/\r\n?/g, '\n').trim();
   if (!normalized) {
@@ -175,6 +177,7 @@ export function appendInlineQuoteToDraft(
     return { rawDraft, text: decoded.text };
   }
 
+  const normalizedSourceId = sourceId && sourceId.length <= 256 ? sourceId : undefined;
   const current = decodeDocumentMessage(rawDraft);
   const boundedText = normalized.length > DOCUMENT_LIMITS.maxCharacters
     ? `${normalized.slice(0, DOCUMENT_LIMITS.maxCharacters - 1).trimEnd()}…`
@@ -185,7 +188,9 @@ export function appendInlineQuoteToDraft(
   }
 
   const existingSame = current.documents.find(
-    (document) => document.quoteLabel !== undefined && document.text === boundedText,
+    (document) => document.quoteLabel !== undefined
+      && document.text === boundedText
+      && document.quoteSourceId === normalizedSourceId,
   );
   let nextDocuments = current.documents;
   let label: string;
@@ -207,6 +212,7 @@ export function appendInlineQuoteToDraft(
       size,
       text: boundedText,
       quoteLabel: label,
+      ...(normalizedSourceId ? { quoteSourceId: normalizedSourceId } : {}),
     };
     nextDocuments = [...current.documents, attachment];
   }
@@ -471,9 +477,22 @@ function readKeyboardFocusX(selection: Selection): number | undefined {
   return undefined;
 }
 
+function findSelectionSourceMessageId(range: Range): string | undefined {
+  const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE
+    ? (range.startContainer as Element)
+    : range.startContainer.parentElement;
+  const startMessageId = startElement?.closest<HTMLElement>('[data-message-id]')?.getAttribute('data-message-id');
+  if (startMessageId) return startMessageId;
+
+  const ancestorElement = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+    ? (range.commonAncestorContainer as Element)
+    : range.commonAncestorContainer.parentElement;
+  return ancestorElement?.closest<HTMLElement>('[data-message-id]')?.getAttribute('data-message-id') ?? undefined;
+}
+
 export interface AiSelectionMenuProps {
   readonly containerRef: RefObject<HTMLDivElement | null>;
-  readonly onQuoteSelection?: (selectedText: string) => void;
+  readonly onQuoteSelection?: (selectedText: string, sourceId?: string) => void;
 }
 
 interface ContextMenuState {
@@ -617,8 +636,9 @@ export function AiSelectionMenu({
       && isInsideCodeElement(range.endContainer)
       ? candidateCommand
       : null;
+    const sourceId = findSelectionSourceMessageId(range);
 
-    return { text, terminalCommand, anchorRect, firstRect, preferredAnchorX, preferAbove };
+    return { text, sourceId, terminalCommand, anchorRect, firstRect, preferredAnchorX, preferAbove };
   }, [containerRef, getContentRoot, surfaceVisible, terminalInsert]);
 
   const syncToolbarFromSelection = useCallback((allowGraceDismiss = false) => {
@@ -687,7 +707,7 @@ export function AiSelectionMenu({
     window.getSelection()?.removeAllRanges();
     // Move focus to the composer before unmounting any open context menu so
     // useContextMenuNavigation's cleanup never restores focus back to the transcript.
-    onQuoteSelection(snapshot.text);
+    onQuoteSelection(snapshot.text, snapshot.sourceId);
     dismissAll();
   }, [dismissAll, onQuoteSelection]);
 

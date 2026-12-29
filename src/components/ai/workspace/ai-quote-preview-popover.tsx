@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 
 import { useDismissOnSurfaceHide, useSurfaceVisible } from '@/components/ui/surface-visibility';
@@ -6,7 +6,17 @@ import { useDismissOnSurfaceHide, useSurfaceVisible } from '@/components/ui/surf
 export interface InlineQuoteReference {
   readonly label: string;
   readonly text: string;
+  readonly sourceId?: string;
 }
+
+export interface QuoteNavigationTarget {
+  readonly sourceId?: string;
+  readonly text: string;
+}
+
+export const AiQuoteNavigationContext = createContext<
+  ((target: QuoteNavigationTarget) => void) | undefined
+>(undefined);
 
 const OPEN_DELAY_MS = 120;
 const CLOSE_DELAY_MS = 120;
@@ -30,10 +40,12 @@ export function useInlineQuoteHoverPreview({
   quoteReferences,
   selector,
   labelAttribute,
+  onNavigate,
 }: {
   readonly quoteReferences: readonly InlineQuoteReference[];
   readonly selector: string;
   readonly labelAttribute: string;
+  readonly onNavigate?: (target: QuoteNavigationTarget) => void;
 }) {
   const surfaceVisible = useSurfaceVisible();
   const [preview, setPreview] = useState<ActiveQuotePreview | null>(null);
@@ -46,11 +58,11 @@ export function useInlineQuoteHoverPreview({
   const pointerInTriggerRef = useRef(false);
   const pointerInPopoverRef = useRef(false);
 
-  const textByLabel = useMemo(() => {
-    const map = new Map<string, string>();
+  const referenceByLabel = useMemo(() => {
+    const map = new Map<string, InlineQuoteReference>();
     for (const reference of quoteReferences) {
       if (reference.label && reference.text) {
-        map.set(reference.label, reference.text);
+        map.set(reference.label, reference);
       }
     }
     return map;
@@ -101,13 +113,13 @@ export function useInlineQuoteHoverPreview({
   }, []);
 
   const onPointerOver = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    if (event.pointerType === 'touch' || textByLabel.size === 0) return;
+    if (event.pointerType === 'touch' || referenceByLabel.size === 0) return;
     const target = event.target instanceof Element ? event.target : null;
     const match = target?.closest<HTMLElement>(selector) ?? null;
     if (!match) return;
     const label = match.getAttribute(labelAttribute) || match.textContent || '';
-    const text = textByLabel.get(label);
-    if (!text) return;
+    const reference = referenceByLabel.get(label);
+    if (!reference) return;
 
     pointerInTriggerRef.current = true;
     if (closeTimerRef.current !== null) {
@@ -115,7 +127,7 @@ export function useInlineQuoteHoverPreview({
       closeTimerRef.current = null;
     }
 
-    if (previewRef.current?.anchor === match && previewRef.current.text === text) {
+    if (previewRef.current?.anchor === match && previewRef.current.text === reference.text) {
       return;
     }
     if (openTimerRef.current !== null) {
@@ -123,17 +135,31 @@ export function useInlineQuoteHoverPreview({
       openTimerRef.current = null;
     }
     if (previewRef.current) {
-      openForAnchor(match, label, text);
+      openForAnchor(match, label, reference.text);
       return;
     }
     openTimerRef.current = window.setTimeout(() => {
       openTimerRef.current = null;
       if (!match.isConnected || !pointerInTriggerRef.current) return;
-      const latestText = textByLabel.get(label);
-      if (!latestText) return;
-      openForAnchor(match, label, latestText);
+      const latestRef = referenceByLabel.get(label);
+      if (!latestRef) return;
+      openForAnchor(match, label, latestRef.text);
     }, OPEN_DELAY_MS);
-  }, [labelAttribute, openForAnchor, selector, textByLabel]);
+  }, [labelAttribute, openForAnchor, referenceByLabel, selector]);
+
+  const onClick = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    if (!onNavigate || referenceByLabel.size === 0) return;
+    const selection = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (selection && !selection.isCollapsed) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const match = target?.closest<HTMLElement>(selector) ?? null;
+    if (!match) return;
+    const label = match.getAttribute(labelAttribute) || match.textContent || '';
+    const reference = referenceByLabel.get(label);
+    if (!reference) return;
+    closeNow();
+    onNavigate({ sourceId: reference.sourceId, text: reference.text });
+  }, [closeNow, labelAttribute, onNavigate, referenceByLabel, selector]);
 
   const onPointerOut = useCallback((event: React.PointerEvent<HTMLElement>) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -166,10 +192,10 @@ export function useInlineQuoteHoverPreview({
 
   useEffect(() => {
     if (!preview) return;
-    if (!preview.anchor.isConnected || !textByLabel.has(preview.label)) {
+    if (!preview.anchor.isConnected || !referenceByLabel.has(preview.label)) {
       closeNow();
     }
-  }, [closeNow, preview, textByLabel]);
+  }, [closeNow, preview, referenceByLabel]);
 
   useEffect(() => {
     if (!preview) return;
@@ -235,6 +261,7 @@ export function useInlineQuoteHoverPreview({
   return {
     onPointerOver,
     onPointerOut,
+    onClick,
     dismiss: closeNow,
     popover,
   };

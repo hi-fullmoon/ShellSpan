@@ -1,8 +1,12 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
-import { useInlineQuoteHoverPreview, type InlineQuoteReference } from './ai-quote-preview-popover';
+import {
+  AiQuoteNavigationContext,
+  useInlineQuoteHoverPreview,
+  type InlineQuoteReference,
+} from './ai-quote-preview-popover';
 
 interface MessageSegment {
   readonly text: string;
@@ -57,10 +61,12 @@ export function AiUserMessageText({
     () => (quoteReferences.length > 0 ? quoteReferences.map((item) => item.label) : quoteLabels),
     [quoteLabels, quoteReferences],
   );
+  const navigateQuote = useContext(AiQuoteNavigationContext);
   const quotePreview = useInlineQuoteHoverPreview({
     quoteReferences,
     selector: '[data-user-quote-reference]',
     labelAttribute: 'data-user-quote-reference',
+    onNavigate: navigateQuote,
   });
   const segments = useMemo(
     () => splitMessageQuoteSegments(text, effectiveQuoteLabels),
@@ -90,6 +96,7 @@ export function AiUserMessageText({
         ref={ref}
         id={id}
         data-collapsed={collapsed || undefined}
+        onClick={quotePreview.onClick}
         onPointerOver={quotePreview.onPointerOver}
         onPointerOut={quotePreview.onPointerOut}
         className={cn(

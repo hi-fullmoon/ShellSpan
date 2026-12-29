@@ -1,4 +1,5 @@
 import { AiComposerEditor, type ComposerEditorHandle } from './ai-composer-editor';
+import type { QuoteNavigationTarget } from './ai-quote-preview-popover';
 import { observeComposerToolbar } from './composer-toolbar-layout';
 import { AiControlTooltip } from '../ai-control-tooltip';
 import { AiCompletionPopover } from './ai-completion-popover';
@@ -141,6 +142,7 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly onOpenModel?: () => void;
   readonly onApprove?: (options?: { readonly allowForSession?: boolean; readonly allowForHost?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
+  readonly onNavigateQuote?: (target: QuoteNavigationTarget) => void;
   readonly promptHistory?: readonly string[];
   readonly editorRef?: React.RefObject<ComposerEditorHandle | null>;
 }
@@ -227,6 +229,7 @@ export function AiComposerSeat({
   onOpenModel,
   onApprove,
   onReject,
+  onNavigateQuote,
   promptHistory = [],
   editorRef,
 }: AiComposerSeatProps): React.ReactNode {
@@ -838,7 +841,9 @@ export function AiComposerSeat({
               quoteReferences={[...quoteReferences.current.documents.values()].map(document => ({
                 label: document.quoteLabel!,
                 text: document.text,
+                sourceId: document.quoteSourceId,
               }))}
+              onNavigateQuote={onNavigateQuote}
               targetReferences={resolvedTargetReferences}
               historyKey={JSON.stringify([composerState?.sessionId, skillsScopeKey])}
               onChange={updateDraft}

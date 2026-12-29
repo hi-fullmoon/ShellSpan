@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { BrainIcon } from 'lucide-react';
@@ -15,7 +15,9 @@ import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-statu
 import { MessageScroller, type MessageScrollerHandle, type MessageScrollerVisibleNode } from '../chat-primitives';
 import { conversationItemId, createConversationTurnExtractor, type AiConversationTurnSummary } from '@/lib/ai/conversation-turns';
 import { AiConversationTurnNav } from './ai-conversation-turn-nav';
+import { AiQuoteNavigationContext, type QuoteNavigationTarget } from './ai-quote-preview-popover';
 import { AiSelectionMenu } from './ai-selection-menu';
+import { decodeDocumentMessage } from '@/lib/ai/document-message';
 import { AiConversationNodeSeat, hasVisibleTurnProcessChildren, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
 import { AiTurnFileBaselinesContext, useStableConversationTurnBaselines } from './ai-turn-changes-summary';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
@@ -216,6 +218,10 @@ const ConversationRow = memo(function ConversationRow({
   );
 });
 
+export interface AiConversationHandle {
+  readonly scrollToQuote: (target: QuoteNavigationTarget) => boolean;
+}
+
 export interface AiConversationProps {
   readonly nodes: readonly AiConversationNode[];
   readonly renderers?: AiConversationNodeRendererMap;
@@ -237,7 +243,105 @@ export interface AiConversationProps {
   readonly loadingOlder?: boolean;
   readonly onLoadOlder?: () => void;
   readonly showTurnNavigation?: boolean;
-  readonly onQuoteSelection?: (selectedText: string) => void;
+  readonly onQuoteSelection?: (selectedText: string, sourceId?: string) => void;
+  readonly conversationRef?: RefObject<AiConversationHandle | null>;
+}
+
+const QUOTE_HIGHLIGHT_DURATION_MS = 1600;
+const QUOTE_BLOCK_SELECTOR = 'p, li, pre, blockquote, tr, h1, h2, h3, h4, h5, h6';
+
+function normalizeQuoteLookupText(text: string): string {
+  return text.replace(/\s+/gu, ' ').trim();
+}
+
+function extractNodeSearchableText(node: AiConversationNode): string {
+  switch (node.kind) {
+    case 'assistantMessage':
+      return node.blocks
+        .flatMap((block) => (block.type === 'text' || block.type === 'reasoning' ? [block.text] : []))
+        .join('\n');
+    case 'userMessage':
+      return decodeDocumentMessage(node.content).text;
+    case 'reasoning':
+      return node.content;
+    case 'tool':
+      return [
+        node.title,
+        node.summary,
+        node.error,
+        typeof node.output === 'string' ? node.output : null,
+      ].filter(Boolean).join('\n');
+    case 'error':
+      return [node.message, node.code].filter(Boolean).join('\n');
+    default:
+      return '';
+  }
+}
+
+export function resolveQuoteTargetNode(
+  allNodes: readonly AiConversationNode[],
+  target: QuoteNavigationTarget,
+): { readonly nodeKey: string; readonly itemId: string } | null {
+  const flatCandidates: Array<{ readonly node: AiConversationNode; readonly jumpKey: string; readonly itemId: string }> = [];
+  for (const node of allNodes) {
+    if (node.kind === 'turnProcess') {
+      for (const child of node.children) {
+        flatCandidates.push({ node: child, jumpKey: node.key, itemId: conversationItemId(child) });
+      }
+      flatCandidates.push({ node, jumpKey: node.key, itemId: conversationItemId(node) });
+    } else {
+      flatCandidates.push({ node, jumpKey: node.key, itemId: conversationItemId(node) });
+    }
+  }
+
+  if (target.sourceId) {
+    const exact = flatCandidates.find(
+      (entry) => entry.itemId === target.sourceId || entry.node.key === target.sourceId,
+    );
+    if (exact) {
+      return { nodeKey: exact.jumpKey, itemId: exact.itemId };
+    }
+  }
+
+  const normalized = normalizeQuoteLookupText(target.text);
+  if (!normalized) return null;
+  const needles = [normalized, normalized.slice(0, 64)].filter((value) => value.length >= 2);
+  for (const needle of needles) {
+    for (let index = flatCandidates.length - 1; index >= 0; index -= 1) {
+      const entry = flatCandidates[index];
+      // Skip user messages that themselves only carry this quote as an inline reference.
+      if (entry.node.kind === 'userMessage') {
+        const decoded = decodeDocumentMessage(entry.node.content);
+        if (decoded.documents.some((doc) => doc.quoteLabel !== undefined && doc.text === target.text)) {
+          continue;
+        }
+      }
+      const haystack = normalizeQuoteLookupText(extractNodeSearchableText(entry.node));
+      if (haystack && haystack.includes(needle)) {
+        return { nodeKey: entry.jumpKey, itemId: entry.itemId };
+      }
+    }
+  }
+  return null;
+}
+
+function findQuoteHighlightElement(row: HTMLElement, quoteText: string): HTMLElement {
+  const normalized = normalizeQuoteLookupText(quoteText);
+  if (!normalized) return row;
+  const firstLine = normalizeQuoteLookupText(quoteText.split(/\r?\n/u)[0] ?? '');
+  const needles = [normalized, firstLine, normalized.slice(0, 48)].filter((value) => value.length >= 2);
+  const blocks = Array.from(row.querySelectorAll<HTMLElement>(QUOTE_BLOCK_SELECTOR));
+  for (const needle of needles) {
+    const matches = blocks.filter((block) => normalizeQuoteLookupText(block.textContent ?? '').includes(needle));
+    if (matches.length > 0) {
+      // Pick the innermost matching block (not an ancestor of another match).
+      const innermost = matches.find(
+        (candidate) => !matches.some((other) => other !== candidate && candidate.contains(other)),
+      );
+      return innermost ?? matches[0];
+    }
+  }
+  return row.querySelector<HTMLElement>('.ai-message-bubble-content') ?? row;
 }
 
 const ACTIVE_WAITING_TOOL_REASONS = new Set([
@@ -303,6 +407,7 @@ export const AiConversation = memo(function AiConversation({
   onLoadOlder,
   showTurnNavigation = false,
   onQuoteSelection,
+  conversationRef,
 }: AiConversationProps): React.ReactNode {
   const { t } = useI18n();
   const panelPrefix = useId();
@@ -397,7 +502,17 @@ export const AiConversation = memo(function AiConversation({
     { alignToTurn: true, maxWindowNodes: HISTORY_MAX_WINDOW_NODES },
   );
   const scrollerRef = useRef<MessageScrollerHandle>(null);
-  const pendingJumpRef = useRef<{ readonly itemId: string; readonly behavior: ScrollBehavior } | null>(null);
+  const pendingJumpRef = useRef<{
+    readonly itemId: string;
+    readonly behavior: ScrollBehavior;
+    readonly quoteText?: string;
+  } | null>(null);
+  const highlightCleanupRef = useRef<{ element: HTMLElement | null; timer: ReturnType<typeof setTimeout> | null }>({
+    element: null,
+    timer: null,
+  });
+  const allNodesRef = useRef(allNodes);
+  allNodesRef.current = allNodes;
   const optimisticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [visiblePosition, setVisiblePosition] = useState<MessageScrollerVisibleNode | null>(null);
   const [optimisticTurnIndex, setOptimisticTurnIndex] = useState<number | null>(null);
@@ -414,9 +529,46 @@ export const AiConversation = memo(function AiConversation({
     hasNewerRef.current = hasNewer;
     jumpToNodeRef.current = jumpToNode;
   }, [hasNewer, jumpToNode, turnProjection]);
+  const clearQuoteHighlight = useCallback(() => {
+    const active = highlightCleanupRef.current;
+    if (active.timer !== null) {
+      clearTimeout(active.timer);
+      active.timer = null;
+    }
+    if (active.element) {
+      active.element.removeAttribute('data-ai-quote-highlight');
+      active.element = null;
+    }
+  }, []);
+
+  const highlightQuotedRow = useCallback((itemId: string, quoteText: string, behavior: ScrollBehavior) => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const row = Array.from(stage.querySelectorAll<HTMLElement>('[data-message-id]'))
+      .find((element) => element.getAttribute('data-message-id') === itemId);
+    if (!row) return;
+    const target = findQuoteHighlightElement(row, quoteText);
+    if (target !== row && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior, block: 'center', inline: 'nearest' });
+    }
+    clearQuoteHighlight();
+    // Trigger reflow so clicking the same quote repeatedly replays the flash animation.
+    void target.offsetWidth;
+    target.setAttribute('data-ai-quote-highlight', 'true');
+    highlightCleanupRef.current.element = target;
+    highlightCleanupRef.current.timer = setTimeout(() => {
+      if (highlightCleanupRef.current.element === target) {
+        target.removeAttribute('data-ai-quote-highlight');
+        highlightCleanupRef.current.element = null;
+      }
+      highlightCleanupRef.current.timer = null;
+    }, QUOTE_HIGHLIGHT_DURATION_MS);
+  }, [clearQuoteHighlight]);
+
   useEffect(() => () => {
     if (optimisticTimerRef.current !== null) clearTimeout(optimisticTimerRef.current);
-  }, []);
+    clearQuoteHighlight();
+  }, [clearQuoteHighlight]);
   const handleVisibleNodeChange = useCallback((next: MessageScrollerVisibleNode) => {
     setVisiblePosition(next);
     setOptimisticTurnIndex((current) => {
@@ -452,13 +604,36 @@ export const AiConversation = memo(function AiConversation({
     }
     pendingJumpRef.current = { itemId: turn.itemId, behavior: 'instant' };
   }, []);
+  const handleScrollToQuote = useCallback((target: QuoteNavigationTarget): boolean => {
+    const resolved = resolveQuoteTargetNode(allNodesRef.current, target);
+    if (!resolved) return false;
+    const shiftedWindow = jumpToNodeRef.current(resolved.nodeKey);
+    if (!shiftedWindow) {
+      const scrolled = scrollerRef.current?.scrollToItem(resolved.itemId, { behavior: 'smooth' });
+      if (scrolled) {
+        pendingJumpRef.current = null;
+        highlightQuotedRow(resolved.itemId, target.text, 'smooth');
+        return true;
+      }
+    }
+    pendingJumpRef.current = { itemId: resolved.itemId, behavior: 'instant', quoteText: target.text };
+    return true;
+  }, [highlightQuotedRow]);
+
+  useImperativeHandle(conversationRef, () => ({
+    scrollToQuote: handleScrollToQuote,
+  }), [handleScrollToQuote]);
+
   useLayoutEffect(() => {
     const pendingJump = pendingJumpRef.current;
     if (!pendingJump) return;
     if (scrollerRef.current?.scrollToItem(pendingJump.itemId, { behavior: pendingJump.behavior })) {
       pendingJumpRef.current = null;
+      if (pendingJump.quoteText) {
+        highlightQuotedRow(pendingJump.itemId, pendingJump.quoteText, pendingJump.behavior);
+      }
     }
-  }, [nodes]);
+  }, [highlightQuotedRow, nodes]);
   const turnCount = turnProjection?.turns.length ?? 0;
   const activeTurnIndex = useMemo(() => {
     if (!turnProjection || turnCount === 0) return 0;
@@ -552,6 +727,7 @@ export const AiConversation = memo(function AiConversation({
   return (
     <AiSlowResponseContext.Provider value={slowResponse && !stalledMidStream}>
     <AiTurnFileBaselinesContext.Provider value={turnFileBaselines}>
+    <AiQuoteNavigationContext.Provider value={handleScrollToQuote}>
       <div
         ref={stageRef}
         data-slot="ai-conversation-stage"
@@ -576,7 +752,7 @@ export const AiConversation = memo(function AiConversation({
       onAnchorChange={saveAnchor}
       onVisibleNodeChange={showTurnNavigation ? handleVisibleNodeChange : undefined}
       onFollowLatest={resumeFollowing}
-      scrollerRef={showTurnNavigation ? scrollerRef : undefined}
+      scrollerRef={scrollerRef}
       hasOlder={hasOlder}
       hasNewer={hasNewer}
       loadingOlder={loadingOlder}
@@ -625,6 +801,7 @@ export const AiConversation = memo(function AiConversation({
       {!nodes.length && indicator}
     </MessageScroller>
       </div>
+    </AiQuoteNavigationContext.Provider>
     </AiTurnFileBaselinesContext.Provider>
     </AiSlowResponseContext.Provider>
   );

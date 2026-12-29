@@ -11,7 +11,11 @@ import {
 import { cn } from '@/lib/utils';
 import { activeFileToken } from '@/lib/ai/file-reference-grammar';
 import { createComposerMarkdown } from './composer-markdown';
-import { useInlineQuoteHoverPreview, type InlineQuoteReference } from './ai-quote-preview-popover';
+import {
+  useInlineQuoteHoverPreview,
+  type InlineQuoteReference,
+  type QuoteNavigationTarget,
+} from './ai-quote-preview-popover';
 import { findTargetReferenceMatch } from './workbench-target-picker';
 
 export interface ComposerTargetReference {
@@ -130,6 +134,22 @@ class TargetReferenceNode extends TextNode {
   }
 }
 
+const COMPOSER_NODE_CLASSES = [
+  CommandNode,
+  ChatReferenceNode,
+  QuoteReferenceNode,
+  DirectoryReferenceNode,
+  TargetReferenceNode,
+] as const;
+
+function createComposerEditor() {
+  return createEditor({
+    namespace: 'ai-composer',
+    nodes: [...COMPOSER_NODE_CLASSES],
+    onError: error => { throw error; },
+  });
+}
+
 function leaves(): LexicalNode[] {
   const result: LexicalNode[] = [];
   const visit = (node: LexicalNode) => {
@@ -186,6 +206,7 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
   chatTitles?: readonly string[];
   quoteLabels?: readonly string[];
   quoteReferences?: readonly InlineQuoteReference[];
+  onNavigateQuote?: (target: QuoteNavigationTarget) => void;
   targetReferences?: readonly ComposerTargetReference[];
   onKeyDown?(event: KeyboardEvent): void;
   onChange(value: string): void;
@@ -193,7 +214,7 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
 }
 
 /** Lexical owns editing, history and token selection; persisted drafts remain plain text. */
-export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], quoteLabels = [], quoteReferences = [], targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
+export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], quoteLabels = [], quoteReferences = [], onNavigateQuote, targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
   const effectiveQuoteLabels = useMemo(
     () => (quoteReferences.length > 0 ? quoteReferences.map((item) => item.label) : quoteLabels),
     [quoteLabels, quoteReferences],
@@ -202,13 +223,24 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
     quoteReferences,
     selector: '[data-composer-quote-reference]',
     labelAttribute: 'data-composer-quote-reference',
+    onNavigate: onNavigateQuote,
   });
   const element = useRef<HTMLDivElement>(null);
   const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels: effectiveQuoteLabels, targetReferences });
   latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, quoteLabels: effectiveQuoteLabels, targetReferences };
-  const [editor] = useState(() => createEditor({
-    namespace: 'ai-composer', nodes: [CommandNode, ChatReferenceNode, QuoteReferenceNode, DirectoryReferenceNode, TargetReferenceNode], onError: error => { throw error; },
+  const [editorEntry, setEditorEntry] = useState(() => ({
+    editor: createComposerEditor(),
+    nodes: COMPOSER_NODE_CLASSES,
   }));
+  // Under Vite Fast Refresh, module re-evaluation creates new class references
+  // while React preserves useState. Rebuild the editor when its registered node
+  // constructors belong to a previous HMR module instance.
+  let editor = editorEntry.editor;
+  if (editorEntry.nodes !== COMPOSER_NODE_CLASSES) {
+    const nextEntry = { editor: createComposerEditor(), nodes: COMPOSER_NODE_CLASSES };
+    setEditorEntry(nextEntry);
+    editor = nextEntry.editor;
+  }
   const [empty, setEmpty] = useState(!value);
   const offsets = useRef<[number, number]>([value.length, value.length]);
   const hasSelection = useRef(false);
@@ -399,6 +431,21 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
   }, [editor, historyKey]);
   return <div className="ai-composer-editor-wrap relative grid min-w-0 cursor-text" onClick={event => { if (event.target === event.currentTarget && !disabled) editor.focus(); }}>
     <div {...props}
+      onMouseDown={event => {
+        props.onMouseDown?.(event);
+        if (
+          !event.defaultPrevented
+          && onNavigateQuote
+          && event.button === 0
+          && event.target instanceof Element
+          && event.target.closest('[data-composer-quote-reference]')
+        ) {
+          // Clicking an inline quote token navigates to its source; avoid placing
+          // a stray caret inside the token text in WebKit.
+          event.preventDefault();
+        }
+      }}
+      onClick={event => { props.onClick?.(event); quotePreview.onClick(event); }}
       onPointerOver={event => { props.onPointerOver?.(event); quotePreview.onPointerOver(event); }}
       onPointerOut={event => { props.onPointerOut?.(event); quotePreview.onPointerOut(event); }}
       onScroll={event => { props.onScroll?.(event); quotePreview.dismiss(); }}

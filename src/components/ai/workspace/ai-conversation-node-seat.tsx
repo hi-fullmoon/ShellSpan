@@ -246,7 +246,9 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
   const files = message.documents.filter(document => document.chatTitle === undefined && document.quoteLabel === undefined);
   const references = message.documents.filter(document => document.chatTitle !== undefined);
   const quoteReferences = message.documents.flatMap(document => (
-    document.quoteLabel ? [{ label: document.quoteLabel, text: document.text }] : []
+    document.quoteLabel
+      ? [{ label: document.quoteLabel, text: document.text, sourceId: document.quoteSourceId }]
+      : []
   ));
   const showRewindAction = Boolean(rewind && node.delivery === 'committed' && node.inputKind !== 'steer');
   const rewindDisabled = Boolean(rewind && !rewind.enabled);

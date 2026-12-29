@@ -79,6 +79,7 @@
   border-radius: 6px;
   color: var(--ai-reference);
   font-weight: 500;
+  cursor: pointer;
   background: transparent;
   transition: background-color 120ms ease;
   box-decoration-break: clone;
