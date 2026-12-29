@@ -516,8 +516,63 @@
   }
 }
 
-[data-ai-quote-highlight='true']:not(tr) {
-  border-radius: 6px;
+.ai-conversation-row-panel:has([data-ai-quote-highlight='true']):not([hidden], [data-starting-style], [data-ending-style]) {
+  overflow: visible;
+}
+
+[data-ai-quote-highlight='true']:not(:where(tr, pre, .ai-message-bubble-content)),
+.ai-message-bubble-assistant .ai-message-bubble-content[data-ai-quote-highlight='true'] {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-ai-quote-highlight='true']:not(:where(tr, pre, .ai-message-bubble-content))::before,
+.ai-message-bubble-assistant .ai-message-bubble-content[data-ai-quote-highlight='true']::before {
+  content: '';
+  position: absolute;
+  inset: -3px -8px;
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: -1;
+  animation: ai-quote-target-flash 1.6s ease-out forwards;
+}
+
+li[data-ai-quote-highlight='true']::before {
+  inset: -3px -8px -3px -6px;
+}
+
+blockquote[data-ai-quote-highlight='true']::before {
+  inset: 0 -8px 0 0;
+  border-radius: 0 8px 8px 0;
+}
+
+.ai-reasoning-body [data-ai-quote-highlight='true']:not(:where(tr, pre, blockquote))::before {
+  inset: -2px 0 -2px -4px;
+}
+
+.ai-reasoning-body blockquote[data-ai-quote-highlight='true']::before {
+  inset: 0;
+}
+
+pre[data-ai-quote-highlight='true'] {
+  border-radius: 8px;
+  animation: ai-quote-target-flash 1.6s ease-out forwards;
+}
+
+.ai-code-block pre[data-ai-quote-highlight='true'] {
+  border-radius: 0;
+}
+
+.ai-message-bubble-user .ai-message-bubble-content[data-ai-quote-highlight='true'] {
+  position: relative;
+}
+
+.ai-message-bubble-user .ai-message-bubble-content[data-ai-quote-highlight='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
   animation: ai-quote-target-flash 1.6s ease-out forwards;
 }
 
@@ -526,7 +581,11 @@ tr[data-ai-quote-highlight='true'] > :is(td, th) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-ai-quote-highlight='true']:not(tr),
+  [data-ai-quote-highlight='true']:not(:where(tr, pre, .ai-message-bubble-content))::before,
+  .ai-message-bubble-assistant .ai-message-bubble-content[data-ai-quote-highlight='true']::before,
+  .ai-message-bubble-user .ai-message-bubble-content[data-ai-quote-highlight='true']::after,
+  pre[data-ai-quote-highlight='true'],
+  .ai-code-block pre[data-ai-quote-highlight='true'],
   tr[data-ai-quote-highlight='true'] > :is(td, th) {
     animation: none;
     background-color: color-mix(in srgb, var(--ai-reference) 14%, transparent);

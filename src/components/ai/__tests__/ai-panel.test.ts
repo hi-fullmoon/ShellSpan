@@ -159,4 +159,24 @@ describe('AI panel shell divider contract', () => {
     );
     expect(composerControlsCss).not.toMatch(/\.ai-model-trigger-name\s*\{[^}]*\bcolor:/);
   });
+
+  it('paints quote-jump highlights on an outset backdrop without clipping or overriding container radii', () => {
+    const transcriptCss = readFileSync('src/components/ai/styles/transcript.css', 'utf8');
+
+    expect(transcriptCss).toMatch(
+      /\.ai-conversation-row-panel:has\(\[data-ai-quote-highlight='true'\]\):not\(\[hidden\],\s*\[data-starting-style\],\s*\[data-ending-style\]\)\s*\{\s*overflow:\s*visible;\s*\}/,
+    );
+    expect(transcriptCss).toMatch(
+      /\[data-ai-quote-highlight='true'\]:not\(:where\(tr,\s*pre,\s*\.ai-message-bubble-content\)\)::before[\s\S]*?inset:\s*-3px -8px;\s*border-radius:\s*8px;/,
+    );
+    expect(transcriptCss).toMatch(
+      /blockquote\[data-ai-quote-highlight='true'\]::before\s*\{\s*inset:\s*0 -8px 0 0;\s*border-radius:\s*0 8px 8px 0;\s*\}/,
+    );
+    expect(transcriptCss).toMatch(
+      /\.ai-code-block pre\[data-ai-quote-highlight='true'\]\s*\{\s*border-radius:\s*0;\s*\}/,
+    );
+    expect(transcriptCss).toMatch(
+      /\.ai-message-bubble-user \.ai-message-bubble-content\[data-ai-quote-highlight='true'\]::after\s*\{[^}]*border-radius:\s*inherit;/,
+    );
+  });
 });
