@@ -198,7 +198,7 @@ it.each(['zh-CN', 'en-US'] as const)('folds in-turn compactions into Process com
   expect(orderedKeys).toEqual([tool1.key, compact1.key, tool2.key, compact2.key]);
 });
 
-it.each(['zh-CN', 'en-US'] as const)('surfaces active in-turn compaction in the live process header and clears stale progress when stopped in %s', async locale => {
+it.each(['zh-CN', 'en-US'] as const)('keeps count summary in the live process header during in-turn compaction and clears stale progress when stopped in %s', async locale => {
   useAppStore.setState({ locale });
   await initI18n(locale);
   const sessionId = `session-live-${locale}`;
@@ -226,8 +226,10 @@ it.each(['zh-CN', 'en-US'] as const)('surfaces active in-turn compaction in the 
 
   const { container, rerender } = render(<AiConversation nodes={[process]} status="running" throughSeq={2} />);
   const liveSummary = container.querySelector('.ai-turn-process-trigger .ai-disclosure-summary');
-  expect(liveSummary).toHaveAttribute('data-ai-live-action', '');
-  expect(liveSummary).toHaveTextContent(locale === 'zh-CN' ? '正在压缩上下文' : 'Compacting context');
+  expect(liveSummary).not.toHaveAttribute('data-ai-live-action');
+  expect(liveSummary).toHaveTextContent(
+    locale === 'zh-CN' ? '1 次工具调用 · 1 次上下文压缩' : '1 tools · 1 compactions',
+  );
   expect(container.querySelector('[data-ai-running-indicator]')).toBeNull();
   const compactionRow = container.querySelector('[data-ai-process-owner="turn-process:turn-live"] [data-ai-compaction-status]');
   expect(compactionRow).toHaveAttribute('data-ai-compaction-status', 'running');

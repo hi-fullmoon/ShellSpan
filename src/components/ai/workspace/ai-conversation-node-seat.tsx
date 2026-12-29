@@ -38,7 +38,7 @@ import { isRuntimeArtifact } from '@/lib/ai/conversation-artifact';
 import { requestErrorMessageKey, requestRetryMessageKey } from '@/lib/ai/request-error';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import { formatApprovalDetail } from '@/lib/ai/approval-presentation';
-import { AiToolCopyButton, AiToolGroupRow, AiToolRow, AiToolTextSection, toolLiveActionSummary } from './ai-tool-presentation';
+import { AiToolCopyButton, AiToolGroupRow, AiToolRow, AiToolTextSection } from './ai-tool-presentation';
 import { groupTurnProcessChildren, isHiddenApprovalMarker, isHiddenTurnProcessTool } from './ai-conversation-rows';
 import { AiTurnFooter } from './ai-turn-footer';
 import { AiProcessingStatus } from './ai-processing-status';
@@ -919,23 +919,6 @@ function turnProcessSummary(node: AiConversationNodeOf<'turnProcess'>, t: Return
     .join(t('ai.workspace.turnProcess.separator'));
 }
 
-function liveTurnProcessAction(
-  node: AiConversationNodeOf<'turnProcess'>,
-  t: ReturnType<typeof useI18n>['t'],
-): string | null {
-  if (node.status !== 'running') return null;
-  for (let index = node.children.length - 1; index >= 0; index -= 1) {
-    const child = node.children[index];
-    if (child.kind === 'compaction' && child.state === 'running') {
-      return t('ai.workspace.compaction.running');
-    }
-    if (child.kind === 'tool' && !isHiddenTurnProcessTool(child, node.children) && (child.state === 'running' || child.state === 'preparing' || child.state === 'approval')) {
-      return toolLiveActionSummary(child, t);
-    }
-  }
-  return null;
-}
-
 function TurnProcessDisclosure({
   node,
   onOpenArtifact,
@@ -958,8 +941,7 @@ function TurnProcessDisclosure({
   const foldOnCompletion = processFoldsOnCompletion(node);
   const bodyRef = useRef<HTMLDivElement>(null);
   const label = t(turnProcessLabelKey(node.status));
-  const liveAction = liveTurnProcessAction(node, t);
-  const summary = liveAction ?? turnProcessSummary(node, t);
+  const summary = turnProcessSummary(node, t);
   const startedAtUnixMs = parseStartedAtUnixMs(node.startedAtUnixMs, node.timestamp);
 
   const updateOpen = (next: boolean): void => {
@@ -1015,10 +997,7 @@ function TurnProcessDisclosure({
           {summary && (
             <>
               <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
-              <span
-                className={AI_DISCLOSURE_SUMMARY_CLASS}
-                data-ai-live-action={liveAction ? '' : undefined}
-              >
+              <span className={AI_DISCLOSURE_SUMMARY_CLASS}>
                 {summary}
               </span>
             </>

@@ -204,7 +204,7 @@ describe('reasoning duration and live turn process status', () => {
     expect(container.querySelector('[aria-live="polite"]')).toHaveTextContent('Thought for 6.8s');
   });
 
-  it('updates the running turn process summary as tool states progress and clears on completion', async () => {
+  it('keeps the running turn process summary on counts instead of live tool actions and clears the timer on completion', async () => {
     vi.useFakeTimers();
     const start = new Date('2026-11-22T12:00:00.000Z').getTime();
     vi.setSystemTime(start);
@@ -224,7 +224,9 @@ describe('reasoning duration and live turn process status', () => {
 
     const { container, rerender } = render(<AiConversationNodeList nodes={[process]} />);
     const summaryEl = () => container.querySelector('.ai-turn-process-trigger .ai-disclosure-summary');
-    expect(summaryEl()).toHaveTextContent('Preparing Write: /etc/nginx/nginx.conf');
+    expect(summaryEl()).toHaveTextContent('1 tools');
+    expect(summaryEl()).not.toHaveTextContent('nginx.conf');
+    expect(summaryEl()).not.toHaveAttribute('data-ai-live-action');
     expect(summaryEl()).not.toHaveAttribute('title');
 
     act(() => {
@@ -245,8 +247,9 @@ describe('reasoning duration and live turn process status', () => {
       children: [{ ...preparingTool, state: 'succeeded', lastSeq: 4 }, runningTool],
       childKeys: [preparingTool.key, runningTool.key],
     })]} />);
-    expect(summaryEl()).toHaveTextContent('Command: kubectl get pods -n prod --watch');
-    expect(summaryEl()).toHaveAttribute('data-ai-live-action', '');
+    expect(summaryEl()).toHaveTextContent('2 tools');
+    expect(summaryEl()).not.toHaveTextContent('kubectl');
+    expect(summaryEl()).not.toHaveAttribute('data-ai-live-action');
 
     rerender(<AiConversationNodeList nodes={[makeProcess({
       lastSeq: 6,
