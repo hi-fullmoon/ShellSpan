@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { ScrollArea as ScrollAreaPrimitive } from '@base-ui/react/scroll-area';
 import { ArrowDownIcon, CheckIcon, CopyIcon } from 'lucide-react';
 import {
   Bubble as BubblePrimitive,
@@ -32,6 +33,7 @@ import { useI18n } from '@/hooks/useI18n';
 import type { AiScrollAnchor } from '@/lib/ai/panel-route';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { ScrollBar } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MessageLayoutContext } from './message-layout-context';
 import { useTurnScrollTransition } from './workspace/use-turn-scroll-transition';
@@ -80,6 +82,29 @@ interface ConversationScrollerProps extends MessageScrollerProps {
 const SCROLL_EDGE_THRESHOLD = 8;
 const AUTO_LOAD_EDGE_PX = 240;
 const AUTO_LOAD_COOLDOWN_MS = 160;
+
+// Base UI clamps thumb height to 16px; 8px track padding + 4px thumb margin
+// with a 10px ::before extension on each end keeps a >=36px visual thumb on
+// long transcripts while keeping Base UI's track-click math centered.
+const longTranscriptScrollbarClassName = [
+  'py-2',
+  '[&>[data-slot=scroll-area-thumb]]:my-1',
+  '[&>[data-slot=scroll-area-thumb]]:bg-transparent',
+  '[&>[data-slot=scroll-area-thumb]]:hover:bg-transparent',
+  '[&>[data-slot=scroll-area-thumb]]:active:bg-transparent',
+  '[&>[data-slot=scroll-area-thumb]]:before:content-[""]',
+  '[&>[data-slot=scroll-area-thumb]]:before:absolute',
+  '[&>[data-slot=scroll-area-thumb]]:before:inset-x-0',
+  '[&>[data-slot=scroll-area-thumb]]:before:-inset-y-2.5',
+  '[&>[data-slot=scroll-area-thumb]]:before:rounded-full',
+  '[&>[data-slot=scroll-area-thumb]]:before:transition-colors',
+  '[&>[data-slot=scroll-area-thumb]]:before:duration-150',
+  '[&>[data-slot=scroll-area-thumb]]:before:ease-out',
+  '[&>[data-slot=scroll-area-thumb]]:motion-reduce:before:transition-none',
+  '[&>[data-slot=scroll-area-thumb]]:before:bg-app-scrollbar-thumb',
+  '[&>[data-slot=scroll-area-thumb]]:hover:before:bg-app-scrollbar-thumb-hover',
+  '[&>[data-slot=scroll-area-thumb]]:active:before:bg-app-scrollbar-thumb-active',
+].join(' ');
 
 /** Remaining distance to the bottom edge; negative while rubber-band overscroll stretches past it. */
 function distanceToBottom(viewport: HTMLElement): number {
@@ -1080,98 +1105,126 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   }, [children, initialAnchor, restoreToEnd, scrollToEnd, scrollToMessage, scrollToStart, turnAnchorKey]);
 
   return (
-    <MessageScrollerPrimitive
-      className={cn(className, !positionReady && 'invisible')}
-      data-follow-key={followKey}
-      data-following={following}
-      data-scroll-mode={scrollMode}
-      role="log"
-      aria-label={ariaLabel}
-      onPointerDownCapture={handlePointerDown}
+    <ScrollAreaPrimitive.Root
+      data-slot="scroll-area"
+      className={cn(
+        'group/scroll-area relative isolate flex size-full min-h-0 min-w-0 flex-col overflow-hidden',
+        className,
+      )}
     >
-      {/* Overflow already clips the viewport. A second paint-containment clip
-          can leave newly exposed WebKit scroll tiles unpainted after updates.
-          WebKit drops the custom scrollbar's gutter when an auto viewport
-          fits its content, so keep the track allocated in the terminal chat. */}
-      <MessageScrollerViewport
-        className="flex flex-col overscroll-none contain-none [overflow-anchor:none] in-[[data-ai-scope=terminal]]:overflow-y-scroll"
-        ref={viewportRef}
-        onScrollCapture={handleScrollCapture}
-        onScroll={readAnchor}
-        onWheelCapture={handleWheelCapture}
-        onWheel={interruptRestore}
-        onTouchMove={() => {
-          programmaticJumpUntilRef.current = 0;
-          setFollowIntent(false);
-          resumeFollowOnScrollRef.current = false;
-          suppressProgrammaticFollowRef.current = false;
-          interruptRestore();
-        }}
-        onKeyDown={(event) => {
-          if (modeRef.current === 'anchored' && ['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp', 'Enter', ' '].includes(event.key)) {
-            setFollowIntent(false);
-          }
-          if (event.target === event.currentTarget) {
-            const viewport = viewportRef.current;
-            if (['ArrowDown', 'End', 'PageDown', ' '].includes(event.key)) {
-              if (event.key === ' ' && event.shiftKey) {
+      <MessageScrollerPrimitive
+        className={cn(
+          'size-full min-h-0 flex-1 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:opacity-100 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:duration-200 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:delay-0 [@media(hover:hover)]:has-[>[data-message-scroller-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:opacity-100 [@media(hover:hover)]:has-[>[data-message-scroller-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:duration-200 [@media(hover:hover)]:has-[>[data-message-scroller-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:delay-0',
+          !positionReady && 'invisible',
+        )}
+        data-follow-key={followKey}
+        data-following={following}
+        data-scroll-mode={scrollMode}
+        role="log"
+        aria-label={ariaLabel}
+        onPointerDownCapture={handlePointerDown}
+      >
+        {/* Overflow already clips the viewport. A second paint-containment clip
+            can leave newly exposed WebKit scroll tiles unpainted after updates.
+            Hide the native track with Base UI ScrollArea so the overlay
+            scrollbar never consumes layout width or shifts transcript alignment. */}
+        <ScrollAreaPrimitive.Viewport
+          role="region"
+          tabIndex={0}
+          style={{ overflow: 'hidden scroll' }}
+          render={
+            <MessageScrollerViewport
+              className="flex flex-col overscroll-none contain-none [overflow-anchor:none] [scrollbar-gutter:auto]"
+              ref={viewportRef}
+              onScrollCapture={handleScrollCapture}
+              onScroll={readAnchor}
+              onWheelCapture={handleWheelCapture}
+              onWheel={interruptRestore}
+              onTouchMove={() => {
+                programmaticJumpUntilRef.current = 0;
                 setFollowIntent(false);
                 resumeFollowOnScrollRef.current = false;
+                suppressProgrammaticFollowRef.current = false;
                 interruptRestore();
-                return;
-              }
-              suppressProgrammaticFollowRef.current = false;
-              const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]');
-              resumeFollowOnScrollRef.current = !spacer || Boolean(spacer.hidden) || getComputedStyle(spacer).display === 'none';
-              if (event.key === 'End' || (viewport && isNearBottom(viewport) && resumeFollowOnScrollRef.current)) {
-                setFollowIntent(true);
-                resumeFollowOnScrollRef.current = false;
-                scrollToEnd();
-              }
-            } else if (['ArrowUp', 'Home', 'PageUp'].includes(event.key)) {
-              setFollowIntent(false);
-              resumeFollowOnScrollRef.current = false;
-            }
+              }}
+              onKeyDown={(event) => {
+                if (modeRef.current === 'anchored' && ['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp', 'Enter', ' '].includes(event.key)) {
+                  setFollowIntent(false);
+                }
+                if (event.target === event.currentTarget) {
+                  const viewport = viewportRef.current;
+                  if (['ArrowDown', 'End', 'PageDown', ' '].includes(event.key)) {
+                    if (event.key === ' ' && event.shiftKey) {
+                      setFollowIntent(false);
+                      resumeFollowOnScrollRef.current = false;
+                      interruptRestore();
+                      return;
+                    }
+                    suppressProgrammaticFollowRef.current = false;
+                    const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]');
+                    resumeFollowOnScrollRef.current = !spacer || Boolean(spacer.hidden) || getComputedStyle(spacer).display === 'none';
+                    if (event.key === 'End' || (viewport && isNearBottom(viewport) && resumeFollowOnScrollRef.current)) {
+                      setFollowIntent(true);
+                      resumeFollowOnScrollRef.current = false;
+                      scrollToEnd();
+                    }
+                  } else if (['ArrowUp', 'Home', 'PageUp'].includes(event.key)) {
+                    setFollowIntent(false);
+                    resumeFollowOnScrollRef.current = false;
+                  }
+                }
+                interruptRestore();
+              }}
+            />
           }
-          interruptRestore();
-        }}
-      >
-        {/* The primitive detects prepends from its first content child. Keep
-            history controls in the viewport, outside the message sequence. */}
-        {header && <div className="shrink-0 pt-5" onClickCapture={preserveHistoryPosition}>{header}</div>}
-        <MessageScrollerContent ref={contentRef} spacerClassName={needsTurnSpacer ? undefined : 'hidden'}
-          onClickCapture={handleContentClickCapture}
-          className={cn('min-h-0 grow shrink-0 gap-4 px-3 py-4', contentClassName)}>
-          <MessageLayoutContext.Provider value={commitMessageLayout}>
-            {messageItems}
-          </MessageLayoutContext.Provider>
-        </MessageScrollerContent>
-      </MessageScrollerViewport>
-      <Tooltip>
-        <TooltipTrigger render={<MessageScrollerButton
-          className={cn(
-            'group/latest-message',
-            !hasNewer && 'data-[active=false]:hidden',
-            !hasNewer && atBottom && 'hidden',
-            hasNewer && 'pointer-events-auto scale-100 opacity-100 translate-y-0',
-          )}
-          aria-label={t('ai.scrollToLatest')}
-          onClick={(event) => {
-            event.preventDefault();
-            event.currentTarget.blur();
-            transitionToLatest();
-          }}
-        />}>
-          {generating ? (
-            <span className="ai-scroll-loading inline-flex size-5 items-center justify-center gap-[3px] group-hover/latest-message:hidden" aria-hidden="true">
-              <span /><span /><span />
-            </span>
-          ) : null}
-          <ArrowDownIcon className={generating ? 'hidden group-hover/latest-message:block' : undefined} />
-        </TooltipTrigger>
-        <TooltipContent>{t('ai.scrollToLatest')}</TooltipContent>
-      </Tooltip>
-    </MessageScrollerPrimitive>
+        >
+          {/* The primitive detects prepends from its first content child. Keep
+              history controls in the viewport, outside the message sequence. */}
+          {header && <div className="shrink-0 pt-5" onClickCapture={preserveHistoryPosition}>{header}</div>}
+          <ScrollAreaPrimitive.Content
+            role="log"
+            style={{ minWidth: 0 }}
+            render={
+              <MessageScrollerContent
+                ref={contentRef}
+                spacerClassName={needsTurnSpacer ? undefined : 'hidden'}
+                onClickCapture={handleContentClickCapture}
+                className={cn('min-h-0 grow shrink-0 gap-4 px-3 py-4', contentClassName)}
+              />
+            }
+          >
+            <MessageLayoutContext.Provider value={commitMessageLayout}>
+              {messageItems}
+            </MessageLayoutContext.Provider>
+          </ScrollAreaPrimitive.Content>
+        </ScrollAreaPrimitive.Viewport>
+        <ScrollBar size="default" className={longTranscriptScrollbarClassName} />
+        <Tooltip>
+          <TooltipTrigger render={<MessageScrollerButton
+            className={cn(
+              'group/latest-message',
+              !hasNewer && 'data-[active=false]:hidden',
+              !hasNewer && atBottom && 'hidden',
+              hasNewer && 'pointer-events-auto scale-100 opacity-100 translate-y-0',
+            )}
+            aria-label={t('ai.scrollToLatest')}
+            onClick={(event) => {
+              event.preventDefault();
+              event.currentTarget.blur();
+              transitionToLatest();
+            }}
+          />}>
+            {generating ? (
+              <span className="ai-scroll-loading inline-flex size-5 items-center justify-center gap-[3px] group-hover/latest-message:hidden" aria-hidden="true">
+                <span /><span /><span />
+              </span>
+            ) : null}
+            <ArrowDownIcon className={generating ? 'hidden group-hover/latest-message:block' : undefined} />
+          </TooltipTrigger>
+          <TooltipContent>{t('ai.scrollToLatest')}</TooltipContent>
+        </Tooltip>
+      </MessageScrollerPrimitive>
+    </ScrollAreaPrimitive.Root>
   );
 };
 

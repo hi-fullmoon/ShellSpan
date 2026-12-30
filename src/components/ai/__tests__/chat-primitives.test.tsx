@@ -118,26 +118,33 @@ describe('MessageScroller', () => {
     await waitFor(() => expect(scrollTop).toBe(200));
   });
 
-  it('uses the native message scroller viewport as the sole scroll owner', async () => {
+  it('uses an overlay ScrollArea around the message scroller viewport as the sole scroll owner', async () => {
     const { container } = render(
       <MessageScroller followKey="1" contentClassName="gap-2 px-3 py-3" ariaLabel="Conversation">
         <Message role="assistant">Response</Message>
       </MessageScroller>,
     );
 
-    const viewport = container.querySelector('[data-message-scroller-viewport]');
+    const scrollArea = container.querySelector('[data-slot="scroll-area"]');
+    const scroller = scrollArea?.querySelector('[data-slot="message-scroller"]');
+    const viewport = scroller?.querySelector('[data-message-scroller-viewport]');
 
     await waitFor(() => {
+      expect(scrollArea).toBeInTheDocument();
+      expect(scroller).toBeInTheDocument();
       expect(viewport).toBeInTheDocument();
+      expect(viewport?.parentElement).toBe(scroller);
       expect(viewport).toHaveAttribute('data-slot', 'message-scroller-viewport');
       expect(viewport).toHaveAttribute('role', 'region');
       expect(viewport).toHaveAttribute('tabindex', '0');
+      expect(viewport).toHaveClass('base-ui-disable-scrollbar', '[scrollbar-gutter:auto]');
+      expect(viewport).toHaveStyle({ overflow: 'hidden scroll' });
       const content = viewport?.querySelector('[data-slot="message-scroller-content"]');
       expect(content).toBeInTheDocument();
+      expect(content).toHaveAttribute('role', 'log');
       expect(content).toHaveClass('gap-2', 'px-3', 'py-3');
       expect(content).not.toHaveClass('gap-5', 'px-4', 'py-5');
-      expect(viewport).toHaveClass('overflow-y-auto', 'overflow-x-hidden', 'native-scrollbar-default');
-      expect(container.querySelector('[data-slot="scroll-area"]')).not.toBeInTheDocument();
+      expect(content).toHaveStyle({ minWidth: '0' });
       const jumpButton = container.querySelector('[data-slot="message-scroller-button"]');
       expect(jumpButton).toHaveClass('rounded-full', 'border', 'border-border', 'bg-popover', 'shadow-2xs');
       expect(jumpButton).not.toHaveClass('hover:bg-accent', 'shadow-sm', 'hover:shadow-md');
@@ -376,12 +383,13 @@ describe('MessageScroller', () => {
   });
 
   it.each(['no input', 'content pointer', 'downward wheel'])('keeps following a growing streaming row after $input during resize lag', async (input) => {
+    const BaseResizeObserver = globalThis.ResizeObserver;
     const resizeCallbacks: ResizeObserverCallback[] = [];
-    class ResizeObserverMock implements ResizeObserver {
-      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+    class ResizeObserverMock extends BaseResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        resizeCallbacks.push(callback);
+      }
     }
     vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 
@@ -760,12 +768,13 @@ describe('MessageScroller', () => {
   });
 
   it('detaches bottom following when expanding a disclosure trigger so height growth does not chase the bottom', async () => {
+    const BaseResizeObserver = globalThis.ResizeObserver;
     const resizeCallbacks: ResizeObserverCallback[] = [];
-    class ResizeObserverMock implements ResizeObserver {
-      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+    class ResizeObserverMock extends BaseResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        resizeCallbacks.push(callback);
+      }
     }
     vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 
@@ -819,12 +828,13 @@ describe('MessageScroller', () => {
   });
 
   it('synchronously aligns scrollTop during ResizeObserver while following before the next animation frame', async () => {
+    const BaseResizeObserver = globalThis.ResizeObserver;
     const resizeCallbacks: ResizeObserverCallback[] = [];
-    class ResizeObserverMock implements ResizeObserver {
-      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+    class ResizeObserverMock extends BaseResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback);
+        resizeCallbacks.push(callback);
+      }
     }
     vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 
@@ -858,16 +868,19 @@ describe('MessageScroller', () => {
   });
 
   it('restores a reading scroll position after a retained panel is hidden and shown again', async () => {
+    const BaseResizeObserver = globalThis.ResizeObserver;
     const resizeCallbacks = new Set<ResizeObserverCallback>();
-    class ResizeObserverMock implements ResizeObserver {
+    class ResizeObserverMock extends BaseResizeObserver {
       private readonly callback: ResizeObserverCallback;
       constructor(callback: ResizeObserverCallback) {
+        super(callback);
         this.callback = callback;
         resizeCallbacks.add(callback);
       }
-      observe() {}
-      unobserve() {}
-      disconnect() { resizeCallbacks.delete(this.callback); }
+      override disconnect() {
+        resizeCallbacks.delete(this.callback);
+        super.disconnect();
+      }
     }
     vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 

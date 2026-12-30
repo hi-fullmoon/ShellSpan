@@ -68,7 +68,10 @@ class ResizeObserverMock implements ResizeObserver {
     // Base UI's scroll viewport assumes Web Animations is available whenever
     // ResizeObserver is. Keep that polyfill scoped to the observed viewport so
     // popup/tab exit behavior still matches jsdom's animation-free behavior.
-    if (target.getAttribute('data-slot') === 'scroll-area-viewport') {
+    if (
+      target.getAttribute('data-slot') === 'scroll-area-viewport'
+      || target.classList.contains('base-ui-disable-scrollbar')
+    ) {
       Object.defineProperty(target, 'getAnimations', {
         configurable: true,
         value: () => [],

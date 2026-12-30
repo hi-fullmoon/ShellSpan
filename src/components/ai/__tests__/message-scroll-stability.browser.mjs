@@ -42,36 +42,49 @@ try {
         await page.goto(`http://127.0.0.1:${address.port}/__scroll-stability`);
         await page.waitForFunction(() => Boolean(window.renderScrollDocuments));
         const viewport = page.locator('[data-message-scroller-viewport]');
-        await page.evaluate(excerpt => window.renderScrollDocuments([excerpt]), excerpt);
-        await page.locator('[data-slot="message-scroller"]:not(.invisible)').waitFor();
-        await page.evaluate(() => document.fonts.ready);
+        const scrollbar = page.locator('[data-slot="message-scroller"] > [data-slot="scroll-area-scrollbar"]');
         const layout = () => viewport.evaluate(element => {
           const content = element.querySelector('[data-slot="message-scroller-content"]').getBoundingClientRect();
           return {
             overflowing: element.scrollHeight > element.clientHeight,
             width: element.clientWidth,
+            offsetWidth: element.offsetWidth,
             contentWidth: content.width,
             contentLeft: content.left,
           };
         });
-        const fitting = await layout();
-        assert.equal(fitting.overflowing, false, 'The excerpt must fit in the taller viewport');
-        await page.setViewportSize({ width, height: 180 });
-        assert.deepEqual(await layout(), { ...fitting, overflowing: true },
-          `${browserType.name()} ${width}px: showing the scrollbar must preserve the transcript width and position`);
-        await page.setViewportSize({ width, height: 720 });
-        assert.deepEqual(await layout(), fitting,
-          `${browserType.name()} ${width}px: hiding the scrollbar must preserve the transcript width and position`);
+        for (const scope of ['agent', 'workbench', 'terminal']) {
+          await page.evaluate(({ excerpt, scope }) => window.renderScrollDocuments([excerpt], { scope }), { excerpt, scope });
+          await page.locator('[data-slot="message-scroller"]:not(.invisible)').waitFor();
+          await page.evaluate(() => document.fonts.ready);
+          const fitting = await layout();
+          assert.equal(fitting.overflowing, false, `${scope}: excerpt must fit in the taller viewport`);
+          assert.equal(fitting.width, fitting.offsetWidth, `${browserType.name()} ${width}px ${scope}: fitting viewport must not reserve native scrollbar width`);
+          assert.equal(await scrollbar.count(), 0, `${browserType.name()} ${width}px ${scope}: overlay scrollbar must not mount when fitting`);
+          await page.setViewportSize({ width, height: 180 });
+          await scrollbar.waitFor({ state: 'attached' });
+          assert.deepEqual(await layout(), { ...fitting, overflowing: true },
+            `${browserType.name()} ${width}px ${scope}: showing the overlay scrollbar must preserve transcript width and position`);
+          await page.setViewportSize({ width, height: 720 });
+          await page.waitForFunction(() => !document.querySelector('[data-slot="message-scroller"] > [data-slot="scroll-area-scrollbar"]'));
+          assert.deepEqual(await layout(), fitting,
+            `${browserType.name()} ${width}px ${scope}: hiding the overlay scrollbar must preserve transcript width and position`);
+        }
 
-        await page.evaluate(documents => window.renderScrollDocuments(documents), documents);
+        await page.evaluate(documents => window.renderScrollDocuments(documents, { scope: 'agent' }), documents);
         await page.locator('[data-slot="message-scroller"]:not(.invisible)').waitFor();
         await page.evaluate(() => document.fonts.ready);
+        await scrollbar.waitFor({ state: 'attached' });
         const metrics = () => viewport.evaluate(element => ({
           top: element.scrollTop, height: element.scrollHeight, client: element.clientHeight,
         }));
         const initial = await metrics();
         assert.ok(initial.height > initial.client * 3, 'Documents must span several viewports');
         await viewport.hover();
+        await page.waitForFunction(() => {
+          const bar = document.querySelector('[data-slot="message-scroller"] > [data-slot="scroll-area-scrollbar"]');
+          return bar && getComputedStyle(bar).opacity === '1';
+        });
         let previous = initial;
         for (let step = 0; step < 12; step += 1) {
           await page.mouse.wheel(0, 480);
@@ -82,16 +95,21 @@ try {
           assert.ok(current.top >= previous.top - 1, 'Downward scrolling moved backwards');
           previous = current;
         }
-        // Drag the native scrollbar through unvisited rows, then reverse it.
+        // Drag the overlay scrollbar thumb through unvisited rows, then reverse it.
         const track = await viewport.boundingBox();
         assert.ok(track);
-        const thumb = await viewport.evaluate(element => {
-          const rect = element.getBoundingClientRect();
-          const height = Math.max(32, element.clientHeight ** 2 / element.scrollHeight);
-          return rect.top + (element.clientHeight - height) * element.scrollTop
-            / (element.scrollHeight - element.clientHeight) + height / 2;
+        const thumbLocator = scrollbar.locator('[data-slot="scroll-area-thumb"]');
+        const thumbBox = await thumbLocator.boundingBox();
+        const visualThumbHeight = await thumbLocator.evaluate(element => {
+          const before = getComputedStyle(element, '::before');
+          return element.getBoundingClientRect().height
+            - (Number.parseFloat(before.top) || 0)
+            - (Number.parseFloat(before.bottom) || 0);
         });
-        const x = track.x + track.width - 3;
+        assert.ok(thumbBox && thumbBox.height >= 16 && visualThumbHeight >= 35.5,
+          `Expected visible >=36px overlay thumb, got ${JSON.stringify({ thumbBox, visualThumbHeight })}`);
+        const x = thumbBox.x + thumbBox.width / 2;
+        const thumb = thumbBox.y + thumbBox.height / 2;
         await page.mouse.move(x, thumb);
         await page.mouse.down();
         let pointerY = thumb;
@@ -109,13 +127,13 @@ try {
           }
           pointerY = target;
           const after = await metrics();
-          assert.ok(Math.abs(after.top - before.top) > 100, 'Native scrollbar did not move');
+          assert.ok(Math.abs(after.top - before.top) > 100, 'Overlay scrollbar did not move');
         }
         await page.mouse.up();
         const stopped = await metrics();
         await page.waitForTimeout(250);
         assert.ok(Math.abs((await metrics()).top - stopped.top) < 1, 'Released scrollbar jumped');
-        await page.screenshot({ path: `/tmp/shellspan-scroll-stability-${browserType.name()}-${width}.png` });
+        await page.screenshot({ path: `${root}artifacts/tests/message-scroll-stability/${browserType.name()}-${width}.png` });
         // Resizing invalidates cached offscreen heights; subsequent scrolling
         // must not keep changing the range as those rows become visible.
         await page.setViewportSize({ width: width === 420 ? 900 : 420, height: 720 });
