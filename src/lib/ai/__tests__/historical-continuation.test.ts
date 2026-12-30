@@ -92,5 +92,25 @@ describe('historical conversation continuation', () => {
     expect(combined.nodes.map((node) => node.kind === 'userMessage' ? node.content : null))
       .toEqual(['All source records', 'New reply']);
     expect(source.nodes[0].key).toBe('user:1');
+
+    const updatedContinued: AiSessionView = {
+      ...continued,
+      nodes: [{ ...newNode, content: 'New reply streaming...' }],
+    };
+    const nextCombined = withHistoricalConversation(updatedContinued, [source]);
+    expect(nextCombined.nodes[0]).toBe(combined.nodes[0]);
+
+    let activityNodesEvaluations = 0;
+    const lazyContinued: AiSessionView = {
+      ...continued,
+      get activityNodes() {
+        activityNodesEvaluations += 1;
+        return [];
+      },
+    };
+    const lazyCombined = withHistoricalConversation(lazyContinued, [source]);
+    expect(activityNodesEvaluations).toBe(0);
+    expect(lazyCombined.activityNodes).toEqual([]);
+    expect(activityNodesEvaluations).toBe(1);
   });
 });

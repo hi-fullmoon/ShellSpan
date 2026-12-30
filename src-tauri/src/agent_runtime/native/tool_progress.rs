@@ -132,8 +132,11 @@ impl ToolProgressSession {
         let (tail, window_truncated) = if alternate_screen {
             (String::new(), false)
         } else {
-            let redacted = redact_direct_progress(&combined);
-            tail_window(&redacted, TOOL_PROGRESS_MAX_LINES, TOOL_PROGRESS_MAX_BYTES)
+            let (raw_slice, prefiltered) = slice_raw_progress_tail(&combined);
+            let redacted = redact_direct_progress(raw_slice);
+            let (tail, truncated) =
+                tail_window(&redacted, TOOL_PROGRESS_MAX_LINES, TOOL_PROGRESS_MAX_BYTES);
+            (tail, prefiltered || truncated)
         };
         self.emit_if_changed(
             tail,
@@ -173,8 +176,11 @@ impl ToolProgressSession {
         let (tail, window_truncated) = if alternate_screen {
             (String::new(), false)
         } else {
-            let redacted = redact_terminal_progress(combined_output, is_native_protocol);
-            tail_window(&redacted, TOOL_PROGRESS_MAX_LINES, TOOL_PROGRESS_MAX_BYTES)
+            let (raw_slice, prefiltered) = slice_raw_progress_tail(combined_output);
+            let redacted = redact_terminal_progress(raw_slice, is_native_protocol);
+            let (tail, truncated) =
+                tail_window(&redacted, TOOL_PROGRESS_MAX_LINES, TOOL_PROGRESS_MAX_BYTES);
+            (tail, prefiltered || truncated)
         };
         self.emit_if_changed(
             tail,
@@ -254,6 +260,32 @@ fn combine_stdout_stderr(stdout: &str, stderr: &str) -> String {
         ""
     };
     format!("{stdout}{separator}{stderr}")
+}
+
+/// Bound raw terminal progress before running ANSI stripping and multi-pass
+/// secret redaction. 32 KiB is 4x the final 8 KiB tail window, comfortably
+/// absorbing heavy ANSI styling while avoiding 256 KiB full-buffer regex work.
+const RAW_PROGRESS_PREFILTER_BYTES: usize = TOOL_PROGRESS_MAX_BYTES * 4;
+
+fn slice_raw_progress_tail(raw: &str) -> (&str, bool) {
+    if raw.len() <= RAW_PROGRESS_PREFILTER_BYTES {
+        return (raw, false);
+    }
+    let mut start = raw.len() - RAW_PROGRESS_PREFILTER_BYTES;
+    while start < raw.len() && !raw.is_char_boundary(start) {
+        start += 1;
+    }
+    let slice = &raw[start..];
+    // Prefer starting on a clean line boundary so ANSI escapes or tokens at the
+    // dropped prefix edge do not bleed into the retained slice.
+    let scan_end = 4096.min(slice.len());
+    if let Some(newline) = slice.as_bytes()[..scan_end]
+        .iter()
+        .position(|&byte| byte == b'\n')
+    {
+        return (&slice[newline + 1..], true);
+    }
+    (slice, true)
 }
 
 fn redact_direct_progress(raw: &str) -> String {
@@ -512,5 +544,21 @@ mod tests {
         // Any late publish after finish must be ignored.
         session.publish_direct("late\n", "", 5, false);
         assert_eq!(events.lock().expect("events lock").len(), count_after_exit);
+    }
+
+    #[test]
+    fn slice_raw_progress_tail_bounds_large_utf8_buffers() {
+        let line = "\x1b[32m日志输出 line-payload-0123456789\x1b[0m\n";
+        let repeated = line.repeat(2000);
+        assert!(repeated.len() > RAW_PROGRESS_PREFILTER_BYTES);
+        let (sliced, truncated) = slice_raw_progress_tail(&repeated);
+        assert!(truncated);
+        assert!(sliced.len() <= RAW_PROGRESS_PREFILTER_BYTES);
+        assert!(sliced.ends_with(line));
+
+        let small = "short output\n";
+        let (unsliced, small_truncated) = slice_raw_progress_tail(small);
+        assert!(!small_truncated);
+        assert_eq!(unsliced, small);
     }
 }

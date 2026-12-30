@@ -730,6 +730,11 @@ function createActivityProjection() {
   let compactionCount = 0;
   const liveCompactions = new Map<string, string | undefined>();
   let primaryAgentId: string | undefined;
+  let dirty = true;
+  let agentsDirty = true;
+  let cachedAgents: readonly AgentActivityAgent[] = [];
+  let cachedSnapshot: Omit<AgentActivityProjection, 'nodes'> | undefined;
+  let cachedSessionId: string | undefined;
 
   const ensureTurn = (event: AgentSessionEvent): MutableActivityTurn => {
     const id = event.turnId ?? 'unscoped-turn';
@@ -800,6 +805,8 @@ function createActivityProjection() {
           continuable: true,
           status,
         });
+        agentsDirty = true;
+        dirty = true;
         break;
       case 'agent/created': {
         primaryAgentId = event.data.agentId;
@@ -812,6 +819,8 @@ function createActivityProjection() {
           continuable: current?.continuable ?? true,
           status: current?.status ?? status,
         });
+        agentsDirty = true;
+        dirty = true;
         break;
       }
       case 'agent/status': {
@@ -831,6 +840,8 @@ function createActivityProjection() {
           status,
           summary: event.data.reason,
         });
+        agentsDirty = true;
+        dirty = true;
         break;
       }
       case 'session/resumed':
@@ -840,6 +851,7 @@ function createActivityProjection() {
         statusReason = undefined;
         activeRetry = undefined;
         activeTurnId = undefined;
+        dirty = true;
         break;
       case 'session/ended':
         liveCompactions.clear();
@@ -847,6 +859,7 @@ function createActivityProjection() {
         statusReason = event.data.reason;
         activeRetry = undefined;
         activeTurnId = undefined;
+        dirty = true;
         break;
       case 'agent/inbox/spliced':
         // Retire settled, completed work as soon as a new user message is committed.
@@ -857,6 +870,7 @@ function createActivityProjection() {
           && plan?.steps.every((step) => step.status === 'completed')) {
           plan = null;
           planTurnId = undefined;
+          dirty = true;
         }
         break;
       case 'turn/start': {
@@ -867,6 +881,7 @@ function createActivityProjection() {
         const turn = ensureTurn(event);
         turn.startedAt = event.timeUnixMs;
         turn.status = 'running';
+        dirty = true;
         break;
       }
       case 'turn/end': {
@@ -879,12 +894,14 @@ function createActivityProjection() {
         turn.endedAt = event.timeUnixMs;
         turn.endReason = event.data.reason;
         turn.status = terminalStatusFromReason(event.data.reason);
+        dirty = true;
         break;
       }
       case 'step/start': {
         const step = ensureStep(event);
         step.startedAt = event.timeUnixMs;
         step.status = 'running';
+        dirty = true;
         break;
       }
       case 'step/end': {
@@ -893,6 +910,7 @@ function createActivityProjection() {
         step.endedAt = event.timeUnixMs;
         step.endReason = event.data.reason;
         step.status = terminalStatusFromReason(event.data.reason);
+        dirty = true;
         break;
       }
       case 'request/header':
@@ -929,6 +947,7 @@ function createActivityProjection() {
           requestLocation.set(event.data.requestId, { step, index: step.requests.length });
           step.requests.push(request);
         }
+        dirty = true;
         break;
       }
       case 'request/context': {
@@ -941,6 +960,7 @@ function createActivityProjection() {
         inputTokens = event.data.inputTokens ?? inputTokens;
         contextWindow = event.data.contextWindow ?? contextWindow;
         surfaceGeneration = Math.max(surfaceGeneration, event.data.surfaceGeneration);
+        dirty = true;
         break;
       }
       case 'request/retry': {
@@ -964,6 +984,7 @@ function createActivityProjection() {
           attempt: event.data.attempt,
           retryReason: event.data.reason,
         }));
+        dirty = true;
         break;
       }
       case 'request/failure': {
@@ -973,6 +994,7 @@ function createActivityProjection() {
           finishReason: 'error',
           failure: event.data,
         }, event.timeUnixMs, event.data.interrupted));
+        dirty = true;
         break;
       }
       case 'assistant/chunk': {
@@ -998,6 +1020,7 @@ function createActivityProjection() {
             ...(event.data.usage ? { usage: event.data.usage } : {}),
           })
         ));
+        dirty = true;
         break;
       }
       case 'assistant/message': {
@@ -1010,6 +1033,7 @@ function createActivityProjection() {
             finishReason: event.data.stopReason,
           }, event.timeUnixMs, event.data.interrupted));
         }
+        dirty = true;
         break;
       }
       case 'request/usage': {
@@ -1021,6 +1045,7 @@ function createActivityProjection() {
             totalTokens: event.data.usage.totalTokens,
             finishReason: event.data.finishReason,
           }));
+        dirty = true;
         break;
       }
       case 'tool/call': {
@@ -1036,6 +1061,7 @@ function createActivityProjection() {
         toolLocation.set(toolEventKey(event.stepId, tool.callId), location);
         latestToolLocation.set(tool.callId, location);
         step.tools.push(tool);
+        dirty = true;
         break;
       }
       case 'tool/approval':
@@ -1044,12 +1070,14 @@ function createActivityProjection() {
           status: approvalToolStatus(event.data.status),
           effect: event.data.risk ?? tool.effect,
         }));
+        dirty = true;
         break;
       case 'tool/execution':
         updateActivityTool(event.stepId, event.data.callId, (tool) => ({
           ...tool,
           status: 'running',
         }));
+        dirty = true;
         break;
       case 'tool/result':
         updateActivityTool(event.stepId, event.data.callId, (tool) => ({
@@ -1057,22 +1085,27 @@ function createActivityProjection() {
           status: event.data.status,
           durationMs: event.data.durationMs,
         }));
+        dirty = true;
         break;
       case 'context/artifact':
         artifacts.push(event.data);
+        dirty = true;
         break;
       case 'compaction/start':
         liveCompactions.set(event.data.compactionId, event.turnId);
+        dirty = true;
         break;
       case 'compaction/summary':
         compactionCount += 1;
         surfaceGeneration = Math.max(surfaceGeneration, event.data.surfaceGeneration);
+        dirty = true;
         break;
       case 'compaction/end':
         liveCompactions.delete(event.data.compactionId);
         if (event.data.status === 'completed') {
           surfaceGeneration = Math.max(surfaceGeneration, event.data.surfaceGeneration);
         }
+        dirty = true;
         break;
       case 'subagent/descriptor':
         agents.set(event.data.childSessionId, {
@@ -1088,6 +1121,8 @@ function createActivityProjection() {
           budget: event.data.budget,
           status: 'running',
         });
+        agentsDirty = true;
+        dirty = true;
         break;
       case 'subagent/settled': {
         const current = agents.get(event.data.childSessionId);
@@ -1105,6 +1140,8 @@ function createActivityProjection() {
           status: event.data.status,
           summary: event.data.summary,
         });
+        agentsDirty = true;
+        dirty = true;
         break;
       }
       case 'subagent/detached': {
@@ -1115,19 +1152,24 @@ function createActivityProjection() {
             detached: true,
             summary: current.summary ?? event.data.reason,
           });
+          agentsDirty = true;
+          dirty = true;
         }
         break;
       }
       case 'task/plan':
         plan = event.data;
         planTurnId = event.turnId;
+        dirty = true;
         break;
       case 'task/state':
         recovery = event.data.recovery ?? recovery;
         fleet = event.data.fleet ?? fleet;
+        dirty = true;
         break;
       case 'task/evidence':
         evidenceCount += 1;
+        dirty = true;
         break;
       default:
         break;
@@ -1135,6 +1177,14 @@ function createActivityProjection() {
   };
 
   const snapshot = (events: readonly AgentSessionEvent[]): Omit<AgentActivityProjection, 'nodes'> => {
+    const sessionId = events[0]?.sessionId;
+    if (!dirty && cachedSnapshot !== undefined && cachedSessionId === sessionId) {
+      return cachedSnapshot;
+    }
+    if (agentsDirty) {
+      cachedAgents = [...agents.values()];
+      agentsDirty = false;
+    }
     const projectedTurns: AgentActivityTurn[] = turns.map((turn) => ({
       id: turn.id,
       index: turn.index,
@@ -1160,8 +1210,9 @@ function createActivityProjection() {
       })),
     }));
 
-    return {
-      sessionId: events[0]?.sessionId,
+    cachedSessionId = sessionId;
+    cachedSnapshot = {
+      sessionId,
       status: liveCompactions.size > 0 ? 'running' : status,
       statusReason,
       ...(activeRetry ? { activeRetry } : {}),
@@ -1175,11 +1226,13 @@ function createActivityProjection() {
         compactionCount,
         artifacts: [...artifacts],
       },
-      agents: [...agents.values()],
+      agents: cachedAgents,
       recovery,
       fleet,
       evidenceCount,
     };
+    dirty = false;
+    return cachedSnapshot;
   };
   return { apply, snapshot };
 }
@@ -1188,6 +1241,41 @@ export function projectAgentActivity(
   events: readonly AgentSessionEvent[],
 ): AgentActivityProjection {
   return createAgentActivityProjector()(events);
+}
+
+export function createAgentActivitySummaryProjector(): (
+  events: readonly AgentSessionEvent[],
+) => Omit<AgentActivityProjection, 'nodes'> {
+  return createCommittedEventProjection(createActivityProjection);
+}
+
+export function createAgentActivityNodesProjector(): (
+  events: readonly AgentSessionEvent[],
+) => readonly AgentActivityNode[] {
+  return createCommittedEventProjection(createActivityNodesProjection);
+}
+
+export function createAgentSubagentActivityNodesProjector(): (
+  events: readonly AgentSessionEvent[],
+) => readonly AgentActivityNode[] {
+  return createCommittedEventProjection(() => {
+    const nodes = createActivityNodesProjection();
+    return {
+      apply(event) {
+        if (
+          event.type === 'subagent/descriptor'
+          || event.type === 'subagent/message'
+          || event.type === 'subagent/settled'
+          || event.type === 'subagent/detached'
+        ) {
+          nodes.apply(event);
+        }
+      },
+      snapshot() {
+        return nodes.snapshot();
+      },
+    };
+  });
 }
 
 export function createAgentActivityProjector(): (events: readonly AgentSessionEvent[]) => AgentActivityProjection {

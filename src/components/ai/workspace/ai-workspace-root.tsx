@@ -727,14 +727,34 @@ export function AiWorkspaceRoot({
   }, [historicalTargetUnavailable, surfaceMode, view?.snapshot, visibleNodes]);
   const hero = !sessionLoading && conversationNodes.length === 0
     && status === 'idle' && composerState?.phase !== 'submitting';
+  const promptHistoryCacheRef = useRef<{
+    readonly users: readonly { readonly key: string; readonly content: string; readonly delivery: string | undefined }[];
+    readonly history: readonly string[];
+  }>({ users: [], history: [] });
   const promptHistory = useMemo(() => {
-    const history: string[] = [];
+    const users: { readonly key: string; readonly content: string; readonly delivery: string | undefined }[] = [];
     for (const node of conversationNodes) {
       if (node.kind !== 'userMessage' || node.delivery === 'failed') continue;
-      const text = decodeDocumentMessage(node.content).text.trim();
+      users.push({ key: node.key, content: node.content, delivery: node.delivery });
+    }
+    const previous = promptHistoryCacheRef.current;
+    if (
+      previous.users.length === users.length
+      && previous.users.every((entry, index) => (
+        entry.key === users[index]?.key
+        && entry.content === users[index]?.content
+        && entry.delivery === users[index]?.delivery
+      ))
+    ) {
+      return previous.history;
+    }
+    const history: string[] = [];
+    for (const entry of users) {
+      const text = decodeDocumentMessage(entry.content).text.trim();
       if (!text) continue;
       if (history[history.length - 1] !== text) history.push(text);
     }
+    promptHistoryCacheRef.current = { users, history };
     return history;
   }, [conversationNodes]);
   const quickHeroActions = useMemo<readonly AiEmptyHeroQuickAction[]>(() => {
@@ -900,18 +920,61 @@ export function AiWorkspaceRoot({
   const artifactDetailsNode = route.kind === 'artifactDetails'
     ? conversationArtifacts(view?.nodes ?? []).find((node) => node.artifactId === route.artifactId)
     : undefined;
+  const toolProcessNodesCacheRef = useRef<readonly AiConversationNode[]>([]);
+  const stableToolProcessNodes = useMemo(() => {
+    const next: AiConversationNode[] = [];
+    for (const node of view?.nodes ?? []) {
+      if (node.kind === 'turnProcess') next.push(node);
+    }
+    const previous = toolProcessNodesCacheRef.current;
+    if (
+      previous.length === next.length
+      && previous.every((entry, index) => {
+        const candidate = next[index];
+        return entry.kind === 'turnProcess'
+          && candidate?.kind === 'turnProcess'
+          && entry.key === candidate.key
+          && entry.children === candidate.children;
+      })
+    ) {
+      return previous;
+    }
+    toolProcessNodesCacheRef.current = next;
+    return next;
+  }, [view?.nodes]);
+  const subagentActivityNodes = view?.subagentActivityNodes ?? view?.activityNodes;
   const toolCorrelation = useMemo(
     () => correlateSubagentToolSessions(
-      view?.nodes ?? [],
-      view?.activityNodes ?? [],
+      stableToolProcessNodes,
+      subagentActivityNodes ?? [],
       view?.subagents ?? [],
       sessions,
     ),
-    [sessions, view?.activityNodes, view?.nodes, view?.subagents],
+    [sessions, stableToolProcessNodes, subagentActivityNodes, view?.subagents],
   );
+  const lineageSummary = view?.summary;
   const lineageView = useMemo(
-    () => (view ? { summary: view.summary, status: view.status, subagents: view.subagents } : null),
-    [view?.status, view?.subagents, view?.summary],
+    () => (view && lineageSummary
+      ? { summary: lineageSummary, status: view.status, subagents: view.subagents }
+      : null),
+    // Depend on stable summary identity/metadata fields rather than `updatedAt`,
+    // which ticks on every streaming chunk and would otherwise rebuild lineage
+    // and invalidate AiSubagentContext at 60Hz.
+    [
+      Boolean(view),
+      lineageSummary?.id,
+      lineageSummary?.title,
+      lineageSummary?.status,
+      lineageSummary?.scopeKey,
+      lineageSummary?.targetId,
+      lineageSummary?.parentSessionId,
+      lineageSummary?.subagent?.descriptorId,
+      lineageSummary?.subagent?.role,
+      lineageSummary?.subagent?.continuable,
+      lineageSummary?.subagent?.depth,
+      view?.status,
+      view?.subagents,
+    ],
   );
   const lineage = useMemo(
     () => buildSubagentLineage(lineageView, sessions, toolCorrelation.goalByChildId),

@@ -2017,4 +2017,39 @@ describe('Committed queue steering', () => {
     expect(view.summary.projectKey).toBe('remote:prof-175:/srv/api-gateway');
     expect(view.summary.scopeKey).toBe('remote:prof-175:/srv/api-gateway');
   });
+
+  it('keeps subagents and subagentActivityNodes references stable across text streaming chunks', () => {
+    const project = createAgentSessionViewProjector();
+    const baseSnapshot = snapshot();
+    const headerIndex = agentSessionEventFixture.findIndex((event) => event.type === 'request/header');
+    const header = agentSessionEventFixture[headerIndex];
+    if (header?.type !== 'request/header') throw new Error('request/header fixture missing');
+    const prefix = agentSessionEventFixture.slice(0, headerIndex + 1);
+    const chunk1 = sessionEvent(prefix.length, {
+      type: 'assistant/chunk',
+      turnId: header.turnId,
+      stepId: header.stepId,
+      data: { requestId: header.data.requestId, textDelta: 'Hello' },
+    });
+    const chunk2 = sessionEvent(prefix.length + 1, {
+      type: 'assistant/chunk',
+      turnId: header.turnId,
+      stepId: header.stepId,
+      data: { requestId: header.data.requestId, textDelta: ' world' },
+    });
+    const first = project({
+      snapshot: baseSnapshot,
+      events: [...prefix, chunk1],
+      lastCommittedSeq: chunk1.seq,
+      hasTerminalEvent: false,
+    });
+    const second = project({
+      snapshot: baseSnapshot,
+      events: [...prefix, chunk1, chunk2],
+      lastCommittedSeq: chunk2.seq,
+      hasTerminalEvent: false,
+    });
+    expect(second.subagents).toBe(first.subagents);
+    expect(second.subagentActivityNodes).toBe(first.subagentActivityNodes);
+  });
 });

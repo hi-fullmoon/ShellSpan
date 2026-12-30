@@ -78,15 +78,16 @@ import {
   type AiScrollAnchor,
   type AiWorkspaceNavigationState,
 } from '@/lib/ai/panel-route';
-import type {
-  AiCreateSessionInput,
-  AiInboxMutationInput,
-  AiInboxItem,
-  AiPendingApproval,
-  AiSessionAdapter,
-  AiSessionSummary,
-  AiSessionView,
-  AiSubmitInput,
+import {
+  cloneSessionView,
+  type AiCreateSessionInput,
+  type AiInboxMutationInput,
+  type AiInboxItem,
+  type AiPendingApproval,
+  type AiSessionAdapter,
+  type AiSessionSummary,
+  type AiSessionView,
+  type AiSubmitInput,
 } from '@/lib/ai/session-adapter';
 import { generateId } from '@/lib/utils';
 import { t } from '@/locales';
@@ -961,11 +962,19 @@ export function useAiSessionController({
       }
     }
     const transition = reduceAiComposer(previous, event);
+    if (transition.state === composerRef.current && transition.effects.length === 0) {
+      return;
+    }
     composerRef.current = transition.state;
     submissionMemory.remember(submissionContextRef.current, transition.state);
     setComposer(transition.state);
     for (const effect of transition.effects) effectExecutorRef.current(effect);
   }, [submissionMemory, updateOptimistic]);
+
+  const setDraft = useCallback((value: string): void => {
+    claimWorkspace();
+    dispatch({ type: 'draft.changed', value });
+  }, [claimWorkspace, dispatch]);
 
   const navigationDraftKey = useCallback((sessionId: string | null): string => (
     sessionId
@@ -2049,16 +2058,15 @@ export function useAiSessionController({
 
   const visibleView = useMemo<AiSessionView | null>(() => {
     if (!view) return null;
-    return {
-      ...view,
-      nodes: withOptimisticConversationNodes(
-        view.nodes,
-        retainedOptimistic,
-        workspaceScopeKey,
-        view.summary.id,
-        view.inbox,
-      ),
-    };
+    const nodes = withOptimisticConversationNodes(
+      view.nodes,
+      retainedOptimistic,
+      workspaceScopeKey,
+      view.summary.id,
+      view.inbox,
+    );
+    if (nodes === view.nodes) return view;
+    return cloneSessionView(view, { nodes });
   }, [retainedOptimistic, view, workspaceScopeKey]);
   const continuationSourceId = view?.snapshot.value.header.continuedFromSessionId;
   useEffect(() => {
@@ -2469,7 +2477,7 @@ export function useAiSessionController({
       }, 150);
     };
     void listenToAgentRuntimeSession(({ payload }) => {
-      if (disposed) return;
+      if (disposed || payload.type === 'assistant/chunk') return;
       const hasKnownPrefix = isAgentWorkspaceProjectSessionId(payload.sessionId)
         || isAgentWorkspaceTerminalSessionId(payload.sessionId)
         || isWorkbenchAskSessionId(payload.sessionId)
@@ -3698,7 +3706,7 @@ export function useAiSessionController({
     queueMutation,
     renamingSessionId,
     renameError,
-    setDraft: (value) => { claimWorkspace(); dispatch({ type: 'draft.changed', value }); },
+    setDraft,
     submit: (gesture, accelerated = false, options) => {
       if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || needsDirectFallback
         || viewRef.current?.storageFaultAtSeq !== undefined) return false;

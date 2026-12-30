@@ -1911,19 +1911,25 @@ pub(crate) fn agent_runtime_get_pending_approval_arguments(
 }
 
 #[tauri::command]
-pub(crate) fn agent_runtime_get_session(
+pub(crate) async fn agent_runtime_get_session(
     runtime: State<'_, AgentRuntime>,
     input: AgentSessionIdInput,
 ) -> Result<AgentSessionSnapshot, String> {
-    runtime.session(&input.session_id)
+    let runtime = runtime.inner().clone();
+    tokio::task::spawn_blocking(move || runtime.session(&input.session_id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn agent_runtime_list_sessions(
+pub(crate) async fn agent_runtime_list_sessions(
     runtime: State<'_, AgentRuntime>,
     request: AgentSessionListRequest,
 ) -> Result<AgentSessionListPage, String> {
-    runtime.sessions(request)
+    let runtime = runtime.inner().clone();
+    tokio::task::spawn_blocking(move || runtime.sessions(request))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1966,19 +1972,25 @@ pub(crate) async fn agent_runtime_delete_session(
 }
 
 #[tauri::command]
-pub(crate) fn agent_runtime_get_events(
+pub(crate) async fn agent_runtime_get_events(
     runtime: State<'_, AgentRuntime>,
     request: AgentSessionEventsRequest,
 ) -> Result<AgentSessionEventPage, String> {
-    runtime.events(request)
+    let runtime = runtime.inner().clone();
+    tokio::task::spawn_blocking(move || runtime.events(request))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn agent_runtime_get_committed_events(
+pub(crate) async fn agent_runtime_get_committed_events(
     runtime: State<'_, AgentRuntime>,
     request: AgentCommittedEventsRequest,
 ) -> Result<AgentSessionEventPage, String> {
-    runtime.committed_events(request)
+    let runtime = runtime.inner().clone();
+    tokio::task::spawn_blocking(move || runtime.committed_events(request))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

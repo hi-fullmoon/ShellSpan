@@ -46,16 +46,26 @@ export function StreamingText({ children, sourceStart = 0 }: { children: string;
     prefix: revealInitial ? '' : children,
     fragments: revealInitial ? [fragment(children, 0, true)] : [] as Fragment[],
     streaming,
-    tailStart: lastGraphemeStart(children),
+    tailStart: streaming ? lastGraphemeStart(children) : children.length,
   }));
 
   if (children !== state.text || streaming !== state.streaming) {
     if (children === state.text) {
       // Ending a stream must not replace text nodes: native selections point at
       // these nodes. Existing reveals finish naturally without restarting.
-      setState({ ...state, streaming });
+      setState({
+        ...state,
+        streaming,
+        tailStart: streaming ? lastGraphemeStart(children) : state.tailStart,
+      });
     } else if (!state.streaming || !children.startsWith(state.text)) {
-      setState({ text: children, prefix: children, fragments: [], streaming, tailStart: lastGraphemeStart(children) });
+      setState({
+        text: children,
+        prefix: children,
+        fragments: [],
+        streaming,
+        tailStart: streaming ? lastGraphemeStart(children) : children.length,
+      });
     } else {
       // Segment only the previous final grapheme plus the new delta. If a delta
       // completes an emoji/combining sequence, keep that sequence in one text node.

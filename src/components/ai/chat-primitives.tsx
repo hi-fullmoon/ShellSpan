@@ -930,31 +930,56 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   }, [children, followKey, commitMessageLayout, setScrollMode, turnAnchorKey]);
 
   const lastVisibleNodeRef = useRef<MessageScrollerVisibleNode | null>(null);
+  const lastVisibleRowIndexRef = useRef(0);
   const visibleNodeFrameRef = useRef<number | null>(null);
   const reportVisibleNode = useCallback(() => {
     if (!onVisibleNodeChange) return;
     const scrollport = viewportRef.current;
     const content = contentRef.current;
     if (!scrollport || !content) return;
+    const rows = content.children;
+    if (rows.length === 0) return;
     const viewportRect = scrollport.getBoundingClientRect();
     const probeOffset = Math.min(48, Math.max(12, viewportRect.height * 0.1));
     const probeTop = viewportRect.top + probeOffset;
+    let startIndex = Math.min(Math.max(0, lastVisibleRowIndexRef.current), rows.length - 1);
+    while (startIndex > 0) {
+      const candidate = rows[startIndex];
+      if (!candidate.hasAttribute('data-message-id')) {
+        startIndex -= 1;
+        continue;
+      }
+      const rect = candidate.getBoundingClientRect();
+      if (rect.height === 0 || rect.bottom > viewportRect.top) {
+        startIndex -= 1;
+      } else {
+        break;
+      }
+    }
     let matchedKey: string | null = null;
+    let matchedIndex = startIndex;
     let firstVisibleKey: string | null = null;
-    for (const row of content.children) {
+    let firstVisibleIndex = startIndex;
+    for (let index = startIndex; index < rows.length; index += 1) {
+      const row = rows[index];
       if (!row.hasAttribute('data-message-id')) continue;
       const rect = row.getBoundingClientRect();
       if (rect.height === 0 || rect.bottom <= viewportRect.top) continue;
       const nodeKey = row.querySelector<HTMLElement>('[data-ai-node-key]')?.dataset.aiNodeKey;
       if (!nodeKey) continue;
-      if (firstVisibleKey === null) firstVisibleKey = nodeKey;
+      if (firstVisibleKey === null) {
+        firstVisibleKey = nodeKey;
+        firstVisibleIndex = index;
+      }
       if (rect.bottom > probeTop) {
         matchedKey = nodeKey;
+        matchedIndex = index;
         break;
       }
     }
     const nodeKey = matchedKey ?? firstVisibleKey;
     if (!nodeKey) return;
+    lastVisibleRowIndexRef.current = matchedKey !== null ? matchedIndex : firstVisibleIndex;
     const next: MessageScrollerVisibleNode = {
       nodeKey,
       atBottom: isNearBottom(scrollport),
@@ -1023,21 +1048,41 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     },
   }), [hasTranscriptSelection, interruptRestore, scrollToMessage, setFollowIntent]);
 
+  const lastAnchorRowIndexRef = useRef(0);
   const readAnchor = useCallback(() => {
     scheduleVisibleNodeReport();
     const scrollport = viewportRef.current;
     if (!scrollport) return;
     const content = contentRef.current;
     if (!content || !onAnchorChange) return;
+    const rows = content.children;
+    if (rows.length === 0) return;
     const viewportTop = scrollport.getBoundingClientRect().top;
     // Collapsed rows have zero rectangles between visible rows, so their
     // boundaries cannot participate in a binary search by screen position.
-    for (const row of content.children) {
+    // Start near the last matched row to stay O(1) during smooth scrolling.
+    let startIndex = Math.min(Math.max(0, lastAnchorRowIndexRef.current), rows.length - 1);
+    while (startIndex > 0) {
+      const candidate = rows[startIndex];
+      if (!candidate.hasAttribute('data-message-id')) {
+        startIndex -= 1;
+        continue;
+      }
+      const rect = candidate.getBoundingClientRect();
+      if (rect.height === 0 || rect.bottom > viewportTop) {
+        startIndex -= 1;
+      } else {
+        break;
+      }
+    }
+    for (let index = startIndex; index < rows.length; index += 1) {
+      const row = rows[index];
       if (!row.hasAttribute('data-message-id')) continue;
       const rect = row.getBoundingClientRect();
       if (rect.height === 0 || rect.bottom <= viewportTop) continue;
       const nodeKey = row.querySelector<HTMLElement>('[data-ai-node-key]')?.dataset.aiNodeKey;
       if (!nodeKey) continue;
+      lastAnchorRowIndexRef.current = index;
       onAnchorChange({
         nodeKey, offset: rect.top - viewportTop, scrollTop: scrollport.scrollTop,
         atBottom: followIntentRef.current && !suppressProgrammaticFollowRef.current && isNearBottom(scrollport),

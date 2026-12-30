@@ -959,7 +959,7 @@ async fn execute_model_stream(
                     };
                 }
                 _ = flush_interval.tick() => {
-                    if let Err(error) = sink.flush_async(false).await {
+                    if let Err(error) = sink.flush_nonblocking() {
                         stream_cancellation.cancel();
                         break Err(stream_storage_error(error));
                     }

@@ -5,7 +5,7 @@ import { AiControlTooltip } from '../ai-control-tooltip';
 import { AiCompletionPopover } from './ai-completion-popover';
 import { useFileCompletion } from './use-file-completion';
 import { useSkillCompletion } from './use-skill-completion';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowUpIcon,
@@ -148,7 +148,7 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
 }
 
 /** ShellSpan composer surface backed by the existing workspace state machine. */
-export function AiComposerSeat({
+export const AiComposerSeat = memo(function AiComposerSeat({
   inputMode = 'default',
   mode = 'agent',
   sessions, sessionsLoading, sessionsError, currentSessionId, onRefreshSessions, onReadSession,
@@ -1062,4 +1062,4 @@ export function AiComposerSeat({
       </div>
     </div>
   );
-}
+});

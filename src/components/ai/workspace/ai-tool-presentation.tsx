@@ -5211,7 +5211,7 @@ export function AiToolExpandedContent({
   }
 }
 
-export function AiToolRow({
+export const AiToolRow = memo(function AiToolRow({
   node,
   onOpenStoredOutput: _onOpenStoredOutput,
 }: {
@@ -5222,7 +5222,7 @@ export function AiToolRow({
     return <AiSubagentToolCard node={node} />;
   }
   return <StandardAiToolRow node={node} />;
-}
+});
 
 function toolGroupTargetLabel(node: ToolNode, variant: 'read' | 'search'): string | null {
   const input = asRecord(node.input);
@@ -5239,7 +5239,7 @@ function toolGroupTargetLabel(node: ToolNode, variant: 'read' | 'search'): strin
   return firstLine;
 }
 
-export function AiToolGroupRow({
+export const AiToolGroupRow = memo(function AiToolGroupRow({
   tools,
   onOpenStoredOutput,
 }: {
@@ -5348,7 +5348,7 @@ export function AiToolGroupRow({
       </div>
     </Collapsible>
   );
-}
+});
 
 function extractAppActionFromToolOutput(node: ToolNode): {
   readonly action: AppUiAction;
@@ -5520,7 +5520,7 @@ function AppActionInlineBar({
   );
 }
 
-function StandardAiToolRow({
+const StandardAiToolRow = memo(function StandardAiToolRow({
   node,
 }: {
   readonly node: ToolNode;
@@ -5897,7 +5897,7 @@ function StandardAiToolRow({
       </div>
     </Collapsible>
   );
-}
+});
 
 function formatToolDuration(
   durationMs: number,

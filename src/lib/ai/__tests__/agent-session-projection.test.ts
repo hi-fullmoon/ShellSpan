@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createAgentActivityProjector,
+  createAgentActivitySummaryProjector,
   projectAgentActivity,
   projectAgentActivityNodes,
 } from '@/lib/ai/agent-session-projection';
@@ -606,5 +607,19 @@ describe('Agent committed Activity projection', () => {
     expect(secondRequest?.firstReasoningAt).toBeUndefined();
     expect(secondRequest?.firstTextAt).toBeUndefined();
     expect(secondRequest?.reasoningDurationMs).toBeUndefined();
+  });
+
+  it('reuses cached activity summary and agents references across pure text streaming chunks', () => {
+    const events = streamingActivityEvents(8);
+    const firstChunkIndex = events.length - 8;
+    const projectSummary = createAgentActivitySummaryProjector();
+
+    const afterFirstChunk = projectSummary(events.slice(0, firstChunkIndex + 1));
+    const afterSecondChunk = projectSummary(events.slice(0, firstChunkIndex + 2));
+    const afterLastChunk = projectSummary(events);
+
+    expect(afterSecondChunk).toBe(afterFirstChunk);
+    expect(afterLastChunk).toBe(afterFirstChunk);
+    expect(afterLastChunk.agents).toBe(afterFirstChunk.agents);
   });
 });

@@ -1196,8 +1196,8 @@ pub(crate) fn select_complete_compaction_prefix(
     budget: &ModelSurfaceBudget,
     _force: bool,
 ) -> Result<Option<u64>, String> {
-    let events = super::effective_events(events);
-    let events = events.as_slice();
+    let events = super::effective_events_cow(events);
+    let events = events.as_ref();
     let candidates = complete_compaction_boundaries(events, replaced_through_seq, active_turn_id)?;
     let mut last_candidate = None;
     let mut event_idx = 0_usize;
@@ -1230,8 +1230,8 @@ fn complete_compaction_boundaries(
     replaced_through_seq: Option<u64>,
     active_turn_id: Option<&str>,
 ) -> Result<Vec<u64>, String> {
-    let effective = super::effective_events(events);
-    let events = effective.as_slice();
+    let effective = super::effective_events_cow(events);
+    let events = effective.as_ref();
     if has_compaction_in_flight(events) {
         return Err("compaction-in-flight is a recovery boundary".into());
     }

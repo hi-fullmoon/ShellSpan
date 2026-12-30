@@ -49,7 +49,12 @@ import {
   invokeBindAgentProjectRoot,
   invokeSendAgentRuntimeChildInput,
 } from '@/lib/ipc/tauri';
-import { createAgentActivityProjector, projectAgentActivity } from '@/lib/ai/agent-session-projection';
+import {
+  createAgentActivityNodesProjector,
+  createAgentActivitySummaryProjector,
+  createAgentSubagentActivityNodesProjector,
+  projectAgentActivity,
+} from '@/lib/ai/agent-session-projection';
 import { isAgentWorkspaceProjectSessionId } from '@/lib/ai/session-ownership';
 import { terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import type {
@@ -85,6 +90,7 @@ import type {
   AiSubmitReceipt,
   ListSessionsInput,
 } from './session-adapter';
+import { cloneSessionView } from './session-adapter';
 
 import { estimateAgentEventBytes } from './committed-event-buffer';
 
@@ -219,8 +225,7 @@ function normalizePendingSettings(
 function withPendingSessionSettings(view: AiSessionView, pending: PendingSessionSettings | undefined): AiSessionView {
   if (!pending) return view;
   const value = view.snapshot.value;
-  return {
-    ...view,
+  return cloneSessionView(view, {
     snapshot: {
       ...view.snapshot,
       value: {
@@ -233,7 +238,7 @@ function withPendingSessionSettings(view: AiSessionView, pending: PendingSession
         },
       },
     },
-  };
+  });
 }
 
 function sessionSubagentSummary(
@@ -293,11 +298,20 @@ function latestSessionActivityUnixMs(
   return fallbackUnixMs;
 }
 
+function latestRenamedTitle(events: readonly AgentSessionEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.type === 'session/renamed') return event.data.title;
+  }
+  return undefined;
+}
+
 function sessionSummary(
   snapshot: AgentSessionSnapshot,
   events: readonly AgentSessionEvent[],
   status: AiSessionView['status'],
   metadataEvents: readonly AgentSessionEvent[] = events,
+  renamedTitle?: string,
 ): AiSessionSummary {
   const isProjectSession = snapshot.header.target?.targetId === 'workbench-ai'
     || isAgentWorkspaceProjectSessionId(snapshot.header.sessionId);
@@ -310,7 +324,8 @@ function sessionSummary(
   return {
     id: snapshot.header.sessionId,
     kind: 'agent',
-    title: [...metadataEvents].reverse().find((event) => event.type === 'session/renamed')?.data.title
+    title: renamedTitle
+      ?? latestRenamedTitle(metadataEvents)
       ?? snapshot.header.title
       ?? fallbackSessionTitle(snapshot.header.goal),
     updatedAt: new Date(latestSessionActivityUnixMs(events, snapshot.header.createdAtUnixMs)).toISOString(),
@@ -545,6 +560,7 @@ interface DerivedSessionMetadata {
   readonly committedOperationIds: readonly string[];
   readonly contextUsage: ReturnType<typeof projectContextUsage>;
   readonly canCompactContext: boolean;
+  readonly latestTitle?: string;
 }
 
 function hasRetainedImagesInEvents(events: readonly AgentSessionEvent[]): boolean {
@@ -566,10 +582,12 @@ function deriveSessionMetadata(
   const header = { ...snapshot.header };
   let recovery: import('@/types/agent-session').AgentSessionRecoveryState = snapshot.recovery;
   let ended = false;
+  let latestTitle: string | undefined;
   let replacedThroughSeq = snapshot.surface.replacedThroughSeq ?? -1;
   let latestCompletedBoundarySeq = -1;
   const unresolvedExecutions = new Set<string>();
   for (const event of events) {
+    if (event.type === 'session/renamed') latestTitle = event.data.title;
     if (event.type === 'task/state' && event.data.recovery) recovery = event.data.recovery;
     if (event.type === 'session/model_selected') header.modelSelection = event.data.provider;
     if (event.type === 'session/permission_changed') header.permissionMode = event.data.mode;
@@ -629,11 +647,17 @@ function deriveSessionMetadata(
     }),
     contextUsage: projectContextUsage(events),
     canCompactContext: latestCompletedBoundarySeq > replacedThroughSeq,
+    latestTitle,
   };
 }
 
 export function agentSessionView(state: AgentSessionStreamState, projected?: {
-  readonly activity: ReturnType<typeof projectAgentActivity>;
+  readonly activity: Omit<ReturnType<typeof projectAgentActivity>, 'nodes'> & {
+    readonly nodes?: ReturnType<typeof projectAgentActivity>['nodes'];
+  };
+  readonly getActivityNodes?: () => ReturnType<typeof projectAgentActivity>['nodes'];
+  readonly subagentActivityNodes?: ReturnType<typeof projectAgentActivity>['nodes'];
+  readonly subagents?: AiSessionView['subagents'];
   readonly nodes: readonly AiConversationNode[];
   readonly metadataEvents: readonly AgentSessionEvent[];
   readonly derivedMetadata?: DerivedSessionMetadata;
@@ -654,8 +678,21 @@ export function agentSessionView(state: AgentSessionStreamState, projected?: {
       : { ...state.snapshot.task, plan: activity.plan };
   const terminalOrArchived = storageFault || state.snapshot.archived || status === 'completed'
     || status === 'failed' || status === 'cancelled';
+  let resolvedActivityNodes = activity.nodes;
+  const getActivityNodes = projected?.getActivityNodes;
+  const resolveActivityNodes = (): ReturnType<typeof projectAgentActivity>['nodes'] => {
+    if (resolvedActivityNodes !== undefined) return resolvedActivityNodes;
+    resolvedActivityNodes = getActivityNodes ? getActivityNodes() : [];
+    return resolvedActivityNodes;
+  };
+  const subagentActivityNodes = projected?.subagentActivityNodes
+    ?? resolveActivityNodes().filter((node) => node.kind === 'subagent');
+  const subagents = projected?.subagents ?? activity.agents.filter((agent) => (
+    agent.descriptorId !== undefined
+    && agent.parentSessionId === state.snapshot?.header.sessionId
+  ));
   return {
-    summary: sessionSummary({ ...state.snapshot, header }, state.events, status, events),
+    summary: sessionSummary({ ...state.snapshot, header }, state.events, status, events, derived.latestTitle),
     snapshot: {
       kind: 'agent',
       value: {
@@ -668,12 +705,12 @@ export function agentSessionView(state: AgentSessionStreamState, projected?: {
       },
     },
     nodes,
-    activityNodes: activity.nodes,
+    get activityNodes() {
+      return resolveActivityNodes();
+    },
+    subagentActivityNodes,
     taskPlanActive: activity.planActive,
-    subagents: activity.agents.filter((agent) => (
-      agent.descriptorId !== undefined
-      && agent.parentSessionId === state.snapshot?.header.sessionId
-    )),
+    subagents,
     inbox: derived.inbox,
     pendingApproval: terminalOrArchived ? null : pendingApproval(nodes),
     pendingQuestion: terminalOrArchived ? null : derived.pendingQuestion,
@@ -704,8 +741,13 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
   let cachedMetadataEvents: readonly AgentSessionEvent[] | null = null;
   let cachedMetadataLength = -1;
   let cachedDerivedMetadata: DerivedSessionMetadata | undefined;
+  let cachedAgentsRef: ReturnType<typeof projectAgentActivity>['agents'] | undefined;
+  let cachedSubagentsSessionId: string | undefined;
+  let cachedSubagents: AiSessionView['subagents'];
   const chat = createAgentChatProjector();
-  const activity = createAgentActivityProjector();
+  const activity = createAgentActivitySummaryProjector();
+  const activityNodes = createAgentActivityNodesProjector();
+  const subagentActivityNodes = createAgentSubagentActivityNodesProjector();
   // Chunks and skill observations affect chat/Activity, never inbox, header,
   // question, skill proposal, or context-usage metadata.
   const metadata = createCommittedEventProjection(() => {
@@ -741,9 +783,23 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
       cachedMetadataEvents = metadataEvents;
       cachedMetadataLength = metadataEvents.length;
     }
+    const projectedActivity = activity(state.events);
+    const sessionId = state.snapshot?.header.sessionId;
+    if (cachedAgentsRef !== projectedActivity.agents || cachedSubagentsSessionId !== sessionId) {
+      cachedAgentsRef = projectedActivity.agents;
+      cachedSubagentsSessionId = sessionId;
+      cachedSubagents = projectedActivity.agents.filter((agent) => (
+        agent.descriptorId !== undefined
+        && agent.parentSessionId === sessionId
+      ));
+    }
+    const eventsSnapshot = state.events;
     view = agentSessionView(state, {
-      activity: activity(state.events),
-      nodes: chat(state.events),
+      activity: projectedActivity,
+      getActivityNodes: () => activityNodes(eventsSnapshot),
+      subagentActivityNodes: subagentActivityNodes(eventsSnapshot),
+      subagents: cachedSubagents,
+      nodes: chat(eventsSnapshot),
       metadataEvents,
       derivedMetadata: state.snapshot ? cachedDerivedMetadata : undefined,
     });
@@ -1234,7 +1290,7 @@ export function createAgentSessionAdapter(
       await (dependencies.selectModel ?? invokeSelectAgentRuntimeModel)({ sessionId, selection });
       if (disposed || (original && entries.get(sessionId) !== original)) return;
       const entry = ensureEntry(sessionId);
-      const state = await entry.client.reconnect();
+      const state = await clientRefresh(entry.client);
       if (disposed || entries.get(sessionId) !== entry) return;
       entry.view = entry.project(state);
       for (const listener of entry.listeners) listener(entry.view);
@@ -1250,7 +1306,7 @@ export function createAgentSessionAdapter(
       await (dependencies.setPermission ?? invokeSetAgentRuntimePermission)({ sessionId, mode });
       if (disposed || (original && entries.get(sessionId) !== original)) return;
       const entry = ensureEntry(sessionId);
-      const state = await entry.client.reconnect();
+      const state = await clientRefresh(entry.client);
       if (disposed || entries.get(sessionId) !== entry) return;
       entry.view = entry.project(state);
       for (const listener of entry.listeners) listener(entry.view);
@@ -1270,7 +1326,7 @@ export function createAgentSessionAdapter(
       await (dependencies.setExecutionSurface ?? invokeSetAgentRuntimeExecutionSurface)({ sessionId, surface });
       if (disposed || (original && entries.get(sessionId) !== original)) return;
       const entry = ensureEntry(sessionId);
-      const state = await entry.client.reconnect();
+      const state = await clientRefresh(entry.client);
       if (disposed || entries.get(sessionId) !== entry) return;
       entry.view = entry.project(state);
       for (const listener of entry.listeners) listener(entry.view);
@@ -1414,7 +1470,7 @@ export function createAgentSessionAdapter(
       }
       if (disposed || (original && entries.get(sessionId) !== original)) return;
       const entry = ensureEntry(sessionId);
-      const state = await entry.client.reconnect();
+      const state = await clientRefresh(entry.client);
       if (disposed || entries.get(sessionId) !== entry) return;
       entry.view = entry.project(state);
       for (const listener of entry.listeners) listener(entry.view);

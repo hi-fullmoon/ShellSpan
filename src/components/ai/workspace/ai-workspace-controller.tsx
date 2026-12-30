@@ -234,7 +234,6 @@ export function AiWorkspaceController({
   const agentWorkspaceTargetId = useAgentWorkspaceStore(state => state.targetSessionId);
   const agentWorkspaceTerminalOpen = useAgentWorkspaceStore(state => state.terminalOpen);
   const agentWorkspaceSidebarOpen = useAgentWorkspaceStore(state => state.sidebarOpen);
-  const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalId = useTerminalStore((state) => (
     scope !== 'terminal'
       ? null
@@ -244,10 +243,11 @@ export function AiWorkspaceController({
           ? state.activeSessionId
           : (state.workspaceViews.terminal?.activeSessionId ?? null)
   ));
-  const activeTerminal = useMemo(
-    () => terminalSessions.find((candidate) => candidate.sessionId === activeTerminalId),
-    [activeTerminalId, terminalSessions],
-  );
+  const activeTerminal = useTerminalStore((state) => (
+    activeTerminalId === null
+      ? undefined
+      : state.sessions.find((candidate) => candidate.sessionId === activeTerminalId)
+  ));
   const remoteProfileId = scope === 'terminal'
     && !controller.canToggleLocalSandbox
     && activeTerminal
@@ -623,14 +623,10 @@ export function AiWorkspaceController({
     controller.openSession(pending.summary);
   }, [activeTerminalId, controller.openSession, agentWorkspaceMode]);
 
-  useEffect(() => {
-    if (!pendingHistoricalRecovery) return;
-    if (agentWorkspaceMode && activeSessionId !== pendingHistoricalRecovery.sessionId) {
-      setPendingHistoricalRecovery(null);
-      return;
-    }
-    const candidate = (pendingHistoricalRecovery.attemptId
-      ? terminalSessions.find(
+  const pendingHistoricalRecoveryCandidate = useTerminalStore((state) => {
+    if (!pendingHistoricalRecovery) return undefined;
+    return (pendingHistoricalRecovery.attemptId
+      ? state.sessions.find(
           (item) => (
             item.sessionId === pendingHistoricalRecovery.attemptId
             || item.replacesSessionId === pendingHistoricalRecovery.attemptId
@@ -638,12 +634,21 @@ export function AiWorkspaceController({
         )
       : undefined)
       ?? (pendingHistoricalRecovery.scopeKey
-        ? terminalSessions.find(
+        ? state.sessions.find(
             (item) => !pendingHistoricalRecovery.knownSessionIds.has(item.sessionId)
               && !item.ptyInfo?.sandboxBinding
               && terminalLoginScopeKey(item) === pendingHistoricalRecovery.scopeKey,
           )
         : undefined);
+  });
+
+  useEffect(() => {
+    if (!pendingHistoricalRecovery) return;
+    if (agentWorkspaceMode && activeSessionId !== pendingHistoricalRecovery.sessionId) {
+      setPendingHistoricalRecovery(null);
+      return;
+    }
+    const candidate = pendingHistoricalRecoveryCandidate;
     if (candidate) {
       if (candidate.status === 'connected') {
         const targetSummary = pendingHistoricalRecovery.summary;
@@ -669,7 +674,7 @@ export function AiWorkspaceController({
     if (pendingHistoricalRecovery.settled) {
       setPendingHistoricalRecovery(null);
     }
-  }, [activeSessionId, activeTerminalId, controller.openSession, agentWorkspaceMode, pendingHistoricalRecovery, terminalSessions]);
+  }, [activeSessionId, activeTerminalId, controller.openSession, agentWorkspaceMode, pendingHistoricalRecovery, pendingHistoricalRecoveryCandidate]);
 
   const isOfflineHistoricalReadOnly = Boolean(
     scope === 'terminal'
@@ -684,14 +689,14 @@ export function AiWorkspaceController({
     && controller.agentUnavailableReason === t('ai.workspace.sessions.previousTerminalReadOnly'),
   );
   const historicalSessionTarget = session?.header.target;
-  const matchedLiveHistoricalTerminal = useMemo(() => {
+  const matchedLiveHistoricalTerminal = useTerminalStore((state) => {
     if (!isOfflineHistoricalReadOnly || !session) return undefined;
-    return terminalSessions.find(
+    return state.sessions.find(
       (candidate) => candidate.status === 'connected'
         && !candidate.ptyInfo?.sandboxBinding
         && canContinueHistoricalConversation(session, candidate),
     );
-  }, [isOfflineHistoricalReadOnly, session, terminalSessions]);
+  });
   const matchedHistoricalProfile = useMemo(() => {
     if (!isOfflineHistoricalReadOnly || !historicalSessionTarget || historicalSessionTarget.kind !== 'remote') {
       return undefined;
@@ -983,10 +988,38 @@ export function AiWorkspaceController({
     && !controller.readOnlySession
     && checkpointCount > 0,
   );
-  const sessionFileChanges = useMemo(
-    () => (onChangesBridge ? summarizeSessionFileChanges(controller.view?.nodes ?? []) : null),
-    [controller.view?.nodes, onChangesBridge],
-  );
+  const sessionFileChangesCacheRef = useRef<{
+    readonly enabled: boolean;
+    readonly processes: readonly { readonly key: string; readonly children: readonly unknown[] }[];
+    readonly result: ReturnType<typeof summarizeSessionFileChanges> | null;
+  }>({ enabled: false, processes: [], result: null });
+  const sessionFileChanges = useMemo(() => {
+    if (!onChangesBridge) {
+      sessionFileChangesCacheRef.current = { enabled: false, processes: [], result: null };
+      return null;
+    }
+    const nodes = controller.view?.nodes ?? [];
+    const processes: { readonly key: string; readonly children: readonly unknown[] }[] = [];
+    for (const node of nodes) {
+      if (node.kind === 'turnProcess') {
+        processes.push({ key: node.key, children: node.children });
+      }
+    }
+    const previous = sessionFileChangesCacheRef.current;
+    if (
+      previous.enabled
+      && previous.result !== null
+      && previous.processes.length === processes.length
+      && previous.processes.every((entry, index) => (
+        entry.key === processes[index]?.key && entry.children === processes[index]?.children
+      ))
+    ) {
+      return previous.result;
+    }
+    const result = summarizeSessionFileChanges(nodes);
+    sessionFileChangesCacheRef.current = { enabled: true, processes, result };
+    return result;
+  }, [controller.view?.nodes, onChangesBridge]);
   const isRemoteBridgeTarget = session?.header.target?.kind === 'remote';
   const resolvedBridgeWorkspaceRoot = isRemoteBridgeTarget
     ? null

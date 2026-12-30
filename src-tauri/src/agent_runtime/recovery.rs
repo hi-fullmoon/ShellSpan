@@ -257,9 +257,10 @@ struct ToolBoundary {
 }
 
 pub(crate) fn derive_recovery_checkpoint(events: &[AgentSessionEvent]) -> AgentRecoveryCheckpoint {
-    let effective = super::effective_events(events);
+    let effective = super::effective_events_cow(events);
+    let effective_slice = effective.as_ref();
     let last_committed_seq = events.last().map(|event| event.seq).unwrap_or(0);
-    if let Some(mut checkpoint) = unresolved_execution(&effective) {
+    if let Some(mut checkpoint) = unresolved_execution(effective_slice) {
         checkpoint.last_committed_seq = last_committed_seq;
         return checkpoint;
     }
@@ -272,7 +273,7 @@ pub(crate) fn derive_recovery_checkpoint(events: &[AgentSessionEvent]) -> AgentR
     let mut tools = HashMap::<String, ToolBoundary>::new();
     let mut task_recovery = None;
 
-    for event in &effective {
+    for event in effective_slice {
         match &event.payload {
             AgentSessionEventPayload::SessionResumed {}
             | AgentSessionEventPayload::SubagentRecoveryStarted { .. } => {
@@ -838,5 +839,41 @@ mod tests {
         );
         assert_eq!(checkpoint.status, AgentRecoveryStatus::Required);
         assert!(checkpoint.summary.contains("explicit uncertain"));
+    }
+
+    #[test]
+    fn effective_events_cow_borrows_without_rewind_and_filters_with_rewind() {
+        let events = vec![
+            event(0, AgentSessionEventPayload::TurnStart),
+            event(1, AgentSessionEventPayload::StepStart),
+            event(
+                2,
+                AgentSessionEventPayload::TurnEnd {
+                    reason: "completed".into(),
+                },
+            ),
+        ];
+        let borrowed = super::super::effective_events_cow(&events);
+        assert!(matches!(borrowed, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(borrowed.len(), events.len());
+
+        let mut rewound = events;
+        rewound.push(event(
+            3,
+            AgentSessionEventPayload::SessionRewound {
+                rewind_id: "rw-1".into(),
+                keep_through_seq: 0,
+                target_message_seq: 0,
+                target_message_id: "msg-0".into(),
+                target_turn_id: Some("turn".into()),
+                surface_generation: 1,
+                file_rollback: None,
+                unreverted_side_effect_count: 0,
+            },
+        ));
+        let owned = super::super::effective_events_cow(&rewound);
+        assert!(matches!(owned, std::borrow::Cow::Owned(_)));
+        assert_eq!(owned.as_ref(), super::super::effective_events(&rewound));
+        assert_eq!(owned.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![0, 3]);
     }
 }

@@ -301,6 +301,7 @@ function createChatProjection() {
   const abandonedPreparations = new Set<string>();
   const turnSnapshots = new Map<string, {
     process: AiTurnProcessNode;
+    rawChildren: readonly AiTurnProcessChildNode[];
     outputs: readonly AiAssistantMessageNode[];
     tail?: AiTurnTailNode;
     previousStats: AiDurableSessionStats | undefined;
@@ -1616,9 +1617,15 @@ function createChatProjection() {
           child.kind === 'question' ? [child.question.identity.callId] : [],
         ),
       );
-      const children = linkBackgroundJobTools(markRecoveredToolReads([...turn.children.values(), ...assistants.filter((assistant) => !outputKeys.has(assistant.key))]
+      const rawChildren = [...turn.children.values(), ...assistants.filter((assistant) => !outputKeys.has(assistant.key))]
         .filter((child) => child.kind !== 'tool' || !questionCallIds.has(child.callId))
-        .sort(processChildSort)));
+        .sort(processChildSort);
+      const reuseCachedRawChildren = cached !== undefined
+        && cached.rawChildren.length === rawChildren.length
+        && cached.rawChildren.every((child, index) => child === rawChildren[index]);
+      const children = reuseCachedRawChildren
+        ? cached.process.children
+        : linkBackgroundJobTools(markRecoveredToolReads(rawChildren));
       const status: AiTurnProcessStatus = turn.startSeq === undefined
         ? 'partial'
         : turn.status ?? (turn.endSeq === undefined ? 'running' : 'completed');
@@ -1626,9 +1633,11 @@ function createChatProjection() {
       const hasStartBoundary = turn.startSeq !== undefined;
       const hasEndBoundary = turn.endSeq !== undefined;
       const hasFinalAnswer = closing?.state === 'completed';
-      const reuseCachedChildren = cached !== undefined
+      const reuseCachedChildren = reuseCachedRawChildren || (
+        cached !== undefined
         && cached.process.children.length === children.length
-        && cached.process.children.every((child, index) => child === children[index]);
+        && cached.process.children.every((child, index) => child === children[index])
+      );
       const stableChildren = reuseCachedChildren ? cached.process.children : children;
       const stableChildKeys = reuseCachedChildren
         ? cached.process.childKeys
@@ -1714,7 +1723,7 @@ function createChatProjection() {
         };
         nodes.push(tail);
       }
-      turnSnapshots.set(turn.id, { process, outputs, tail, previousStats });
+      turnSnapshots.set(turn.id, { process, rawChildren, outputs, tail, previousStats });
     }
 
     dirtyTurns.clear();

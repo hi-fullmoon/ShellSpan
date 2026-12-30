@@ -118,6 +118,8 @@ export interface AiSessionView {
   readonly snapshot: AiSessionSourceSnapshot;
   readonly nodes: readonly AiConversationNode[];
   readonly activityNodes: readonly AgentActivityNode[];
+  /** Narrow subagent-only activity subset with stable reference during text streaming. */
+  readonly subagentActivityNodes?: readonly AgentActivityNode[];
   /** A retained plan stays paused until the current turn records a plan update. */
   readonly taskPlanActive?: boolean;
   /** Direct children projected from the selected Session's durable subagent events. */
@@ -142,6 +144,21 @@ export interface AiSessionView {
   readonly contextUsage?: AiContextUsage;
   /** Whether the session has completed uncompacted turns available for manual compaction. */
   readonly canCompactContext?: boolean;
+}
+
+/**
+ * Shallow-clone an `AiSessionView` with field overrides while preserving
+ * property descriptors (such as lazy `activityNodes` getters) without eagerly
+ * evaluating them on every streaming frame.
+ */
+export function cloneSessionView(
+  view: AiSessionView,
+  overrides: Partial<AiSessionView>,
+): AiSessionView {
+  const next = Object.create(Object.prototype) as AiSessionView;
+  Object.defineProperties(next, Object.getOwnPropertyDescriptors(view));
+  Object.defineProperties(next, Object.getOwnPropertyDescriptors(overrides));
+  return next;
 }
 
 export type AiInboxMutationInput = Readonly<{

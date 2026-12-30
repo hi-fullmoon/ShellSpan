@@ -377,6 +377,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   showCodeBlockActions,
   initialSource = '',
   streaming = false,
+  normalized = false,
   onInsertToTerminal,
   insertLabel,
   insertedLabel,
@@ -388,6 +389,8 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   /** Previously displayed source moved here by a streaming chunk split. */
   initialSource?: string;
   streaming?: boolean;
+  /** Set when the caller already normalized nested markdown fences. */
+  normalized?: boolean;
   onInsertToTerminal?: (code: string) => boolean;
   insertLabel?: string;
   insertedLabel?: string;
@@ -396,7 +399,19 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   const targetKind = useContext(AiMarkdownTargetContext)?.kind;
   const markdownUrlTransform: UrlTransform = (value, key) =>
     key === 'href' && aiLocalFileReference(value, 'link', targetKind) ? value : defaultUrlTransform(value);
-  const normalizedChildren = useMemo(() => normalizeNestedMarkdownFences(children), [children]);
+  const normalizedChildren = useMemo(
+    () => (normalized ? children : normalizeNestedMarkdownFences(children)),
+    [children, normalized],
+  );
+  // Keep rehypeStreamingText mounted once a block has streamed so ending a
+  // stream never replaces DOM text nodes under an active user selection, while
+  // static/historical blocks skip the extra streaming wrapper fibers and
+  // Intl.Segmenter work entirely.
+  const streamingTextActive = useContext(StreamingTextContext);
+  const effectiveStreaming = streaming || streamingTextActive;
+  const hasStreamedRef = useRef(effectiveStreaming);
+  if (effectiveStreaming) hasStreamedRef.current = true;
+  const rehypePlugins = hasStreamedRef.current ? STREAMING_TEXT_PLUGINS : EMPTY_REHYPE_PLUGINS;
   const previousSource = useRef(initialSource);
   const fallbackImageAlt = t('ai.workspace.images.fallbackAlt');
   const revealFrom = normalizedChildren.startsWith(previousSource.current)
@@ -448,7 +463,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
         <StreamingTextBoundaryContext.Provider value={revealFrom}>
           <Markdown
             remarkPlugins={MARKDOWN_PLUGINS}
-            rehypePlugins={STREAMING_TEXT_PLUGINS}
+            rehypePlugins={rehypePlugins}
             urlTransform={markdownUrlTransform}
             skipHtml
             components={components}
@@ -463,6 +478,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkAutolinkBoundaries];
 const STREAMING_TEXT_PLUGINS = [rehypeStreamingText];
+const EMPTY_REHYPE_PLUGINS: typeof STREAMING_TEXT_PLUGINS = [];
 
 const LARGE_MARKDOWN_CHUNK = 8_192;
 const MARKDOWN_UPDATE_INTERVAL_MS = 80;
@@ -546,6 +562,7 @@ const AssistantMessageContentComponent: React.FC<{
               copyLabel={t('common.copy')}
               showCodeBlockActions={showCodeBlockActions}
               streaming={streaming && index === answerChunks.length - 1}
+              normalized
             >
               {chunk}
             </StreamingMarkdownContent>

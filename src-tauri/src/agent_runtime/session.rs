@@ -4315,7 +4315,7 @@ fn append_payloads_locked(
                 ));
             }
             inner.log_bytes = None;
-            append_log_batch(&root, session_id, &encoded, session_limit)
+            append_log_batch(&root, session_id, &encoded, session_limit, !stream_only)
                 .map_err(|error| format!("{JOURNAL_WRITE_FAILED}: {error}"))?;
             inner.log_bytes = Some(log_bytes.saturating_add(appended_bytes));
             Ok(())
@@ -6824,6 +6824,7 @@ fn append_log_batch(
     session_id: &str,
     encoded: &[u8],
     limit: u64,
+    durable_sync: bool,
 ) -> Result<(), String> {
     let path = session_path(root, session_id);
     let metadata = fs::symlink_metadata(&path)
@@ -6839,8 +6840,15 @@ fn append_log_batch(
         .append(true)
         .open(&path)
         .map_err(|error| format!("failed to open Agent session log: {error}"))?;
-    restrict_open_file(&file)?;
-    if let Err(error) = file.write_all(encoded).and_then(|()| file.sync_data()) {
+    if durable_sync {
+        restrict_open_file(&file)?;
+    }
+    let write_result = if durable_sync {
+        file.write_all(encoded).and_then(|()| file.sync_data())
+    } else {
+        file.write_all(encoded)
+    };
+    if let Err(error) = write_result {
         let rollback = file.set_len(original_len).and_then(|()| file.sync_all());
         return match rollback {
             Ok(()) => Err(format!("failed to persist Agent session event: {error}")),

@@ -210,6 +210,34 @@ export function groupTurnProcessChildren(
   return entries;
 }
 
+const tailProcessCache = new WeakMap<
+  AiConversationNodeOf<'turnProcess'>,
+  { readonly segments: readonly AiConversationNodeOf<'turnProcess'>[]; readonly merged: AiConversationNodeOf<'turnProcess'> }
+>();
+
+function mergedTailProcess(
+  process: AiConversationNodeOf<'turnProcess'>,
+  turnProcesses: readonly AiConversationNodeOf<'turnProcess'>[],
+): AiConversationNodeOf<'turnProcess'> {
+  const cached = tailProcessCache.get(process);
+  if (
+    cached
+    && cached.segments.length === turnProcesses.length
+    && cached.segments.every((segment, index) => segment === turnProcesses[index])
+  ) {
+    return cached.merged;
+  }
+  const merged: AiConversationNodeOf<'turnProcess'> = {
+    ...process,
+    firstSeq: turnProcesses[0].firstSeq,
+    hasStartBoundary: turnProcesses[0].hasStartBoundary,
+    children: turnProcesses.flatMap((segment) => segment.children),
+    childKeys: turnProcesses.flatMap((segment) => segment.childKeys),
+  };
+  tailProcessCache.set(process, { segments: [...turnProcesses], merged });
+  return merged;
+}
+
 /** Keep message keys and parents stable when streamed text becomes tool-bearing progress. */
 export function conversationRows(nodes: readonly AiConversationNode[]): AiConversationRow[] {
   const rows: AiConversationRow[] = [];
@@ -256,13 +284,7 @@ export function conversationRows(nodes: readonly AiConversationNode[]): AiConver
         process = undefined;
       }
       const tailProcess = node.kind === 'turnTail' && process && turnProcesses.length > 1
-        ? {
-            ...process,
-            firstSeq: turnProcesses[0].firstSeq,
-            hasStartBoundary: turnProcesses[0].hasStartBoundary,
-            children: turnProcesses.flatMap((segment) => segment.children),
-            childKeys: turnProcesses.flatMap((segment) => segment.childKeys),
-          }
+        ? mergedTailProcess(process, turnProcesses)
         : process;
       rows.push({
         node,

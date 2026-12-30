@@ -69,4 +69,45 @@ describe('incremental committed projections', () => {
       previous = next;
     }
   });
+
+  it('reuses turnProcess.children array identity while streaming final assistant text chunks', () => {
+    const base = agentSessionBaselineScenarios.hello.events;
+    const firstTextChunkIndex = base.findIndex(
+      (event) => event.type === 'assistant/chunk' && Boolean(event.data.textDelta),
+    );
+    expect(firstTextChunkIndex).toBeGreaterThan(0);
+    const firstTextChunk = base[firstTextChunkIndex];
+    if (firstTextChunk?.type !== 'assistant/chunk') throw new Error('expected text assistant/chunk fixture');
+    const streamed = [
+      ...base.slice(0, firstTextChunkIndex + 1),
+      {
+        ...firstTextChunk,
+        seq: firstTextChunk.seq + 1,
+        timeUnixMs: firstTextChunk.timeUnixMs + 16,
+        data: { requestId: firstTextChunk.data.requestId, textDelta: ' world' },
+      },
+      {
+        ...firstTextChunk,
+        seq: firstTextChunk.seq + 2,
+        timeUnixMs: firstTextChunk.timeUnixMs + 32,
+        data: { requestId: firstTextChunk.data.requestId, textDelta: '!' },
+      },
+    ];
+    const project = createAgentChatProjector();
+    const first = project(streamed.slice(0, firstTextChunkIndex + 1));
+    const second = project(streamed.slice(0, firstTextChunkIndex + 2));
+    const third = project(streamed);
+    const firstProcess = first.find((node) => node.kind === 'turnProcess');
+    const secondProcess = second.find((node) => node.kind === 'turnProcess');
+    const thirdProcess = third.find((node) => node.kind === 'turnProcess');
+    expect(firstProcess?.kind).toBe('turnProcess');
+    if (
+      firstProcess?.kind === 'turnProcess'
+      && secondProcess?.kind === 'turnProcess'
+      && thirdProcess?.kind === 'turnProcess'
+    ) {
+      expect(secondProcess.children).toBe(firstProcess.children);
+      expect(thirdProcess.children).toBe(firstProcess.children);
+    }
+  });
 });

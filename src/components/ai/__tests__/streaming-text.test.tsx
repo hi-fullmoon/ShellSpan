@@ -215,4 +215,16 @@ describe('streaming text reveal', () => {
     expect(container.querySelector('.ai-stream-text-fragment')).toBeInTheDocument();
     expect(container.querySelector('.ai-stream-text-fragment')).not.toHaveAttribute('data-streaming');
   });
+
+  it('skips streaming span wrappers for static non-streaming Markdown messages', () => {
+    const { container } = render(
+      <MarkdownContent copiedLabel="Copied" copyLabel="Copy" showCodeBlockActions={false}>
+        {'# Static Title\n\nHistorical paragraph with **bold** text.'}
+      </MarkdownContent>,
+    );
+    expect(container.querySelector('h1')).toHaveTextContent('Static Title');
+    expect(container.querySelector('strong')).toHaveTextContent('bold');
+    expect(container.querySelector('.ai-stream-text-fragment')).toBeNull();
+    expect(container.querySelector('[data-ai-stream-text]')).toBeNull();
+  });
 });

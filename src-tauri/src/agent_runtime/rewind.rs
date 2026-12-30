@@ -92,21 +92,40 @@ pub(crate) fn is_rewind_preserved_config_event(payload: &AgentSessionEventPayloa
 /// surface, task, inbox, compaction, and chat projections skip them.
 pub(crate) fn active_event_mask(events: &[AgentSessionEvent]) -> Vec<bool> {
     let mut mask = vec![true; events.len()];
-    for (index, event) in events.iter().enumerate() {
+    let mut min_keep_through_seq: Option<u64> = None;
+    for (index, event) in events.iter().enumerate().rev() {
+        if let Some(keep_through_seq) = min_keep_through_seq {
+            if event.seq > keep_through_seq && !is_rewind_preserved_config_event(&event.payload) {
+                mask[index] = false;
+            }
+        }
         if let AgentSessionEventPayload::SessionRewound {
             keep_through_seq, ..
         } = &event.payload
         {
-            for (prior_index, prior) in events[..index].iter().enumerate() {
-                if prior.seq > *keep_through_seq
-                    && !is_rewind_preserved_config_event(&prior.payload)
-                {
-                    mask[prior_index] = false;
-                }
-            }
+            min_keep_through_seq = Some(match min_keep_through_seq {
+                Some(current) => current.min(*keep_through_seq),
+                None => *keep_through_seq,
+            });
         }
     }
     mask
+}
+
+/// Borrow `events` directly when the log has no `session/rewound` barriers;
+/// materialize an owned filtered timeline only when rewind events exist.
+pub(crate) fn effective_events_cow(
+    events: &[AgentSessionEvent],
+) -> std::borrow::Cow<'_, [AgentSessionEvent]> {
+    if !events.iter().any(|event| {
+        matches!(
+            event.payload,
+            AgentSessionEventPayload::SessionRewound { .. }
+        )
+    }) {
+        return std::borrow::Cow::Borrowed(events);
+    }
+    std::borrow::Cow::Owned(effective_events(events))
 }
 
 /// Materialize the effective timeline in original sequence order while preserving

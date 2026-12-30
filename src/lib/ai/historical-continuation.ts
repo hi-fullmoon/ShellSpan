@@ -2,7 +2,7 @@ import { terminalLoginScopeKey } from './terminal-login-scope';
 import type { TerminalSession } from '@/stores/terminalStore';
 import type { AgentSessionSnapshot } from '@/types/agent-session';
 import type { AiConversationNode } from './conversation-node';
-import type { AiSessionAdapter, AiSessionView } from './session-adapter';
+import { cloneSessionView, type AiSessionAdapter, type AiSessionView } from './session-adapter';
 
 /** An old terminal target cannot be rebound; only a connected matching login may receive a fresh session. */
 export function canContinueHistoricalConversation(
@@ -19,16 +19,35 @@ export function canContinueHistoricalConversation(
   return previousLogin !== null && previousLogin === terminalLoginScopeKey(terminal);
 }
 
+const historicalNodeCache = new WeakMap<AiConversationNode, AiConversationNode>();
+const historicalNodesListCache = new WeakMap<readonly AiConversationNode[], readonly AiConversationNode[]>();
+
 function historicalNode(node: AiConversationNode): AiConversationNode {
+  const cached = historicalNodeCache.get(node);
+  if (cached) return cached;
   const key = `history:${node.sessionId}:${node.key}`;
-  if (node.kind !== 'turnProcess') return { ...node, key };
+  if (node.kind !== 'turnProcess') {
+    const mapped = { ...node, key };
+    historicalNodeCache.set(node, mapped);
+    return mapped;
+  }
   const children = node.children.map((child) => historicalNode(child));
-  return {
+  const mapped: AiConversationNode = {
     ...node,
     key,
     childKeys: children.map((child) => child.key),
     children: children as typeof node.children,
   };
+  historicalNodeCache.set(node, mapped);
+  return mapped;
+}
+
+function historicalNodesForSource(nodes: readonly AiConversationNode[]): readonly AiConversationNode[] {
+  const cached = historicalNodesListCache.get(nodes);
+  if (cached) return cached;
+  const mapped = nodes.map(historicalNode);
+  historicalNodesListCache.set(nodes, mapped);
+  return mapped;
 }
 
 /** Keep every durable source node (including tools and artifacts) before new output. */
@@ -37,10 +56,9 @@ export function withHistoricalConversation(
   sources: readonly AiSessionView[],
 ): AiSessionView {
   if (sources.length === 0) return current;
-  return {
-    ...current,
-    nodes: [...sources.flatMap((source) => source.nodes.map(historicalNode)), ...current.nodes],
-  };
+  return cloneSessionView(current, {
+    nodes: [...sources.flatMap((source) => historicalNodesForSource(source.nodes)), ...current.nodes],
+  });
 }
 
 /** Follow durable continuation links back to the original transcript, oldest first. */

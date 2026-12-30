@@ -2981,6 +2981,19 @@ impl DurableModelStreamSink {
         Ok(())
     }
 
+    fn flush_nonblocking(&self) -> Result<(), String> {
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            return self.writer.check();
+        }
+        let mut batch = self
+            .pending
+            .lock()
+            .map_err(|_| "model stream buffer is unavailable")?;
+        self.drain_text_locked(&mut batch, false)?;
+        self.flush_locked(&mut batch)?;
+        self.writer.check()
+    }
+
     async fn flush_async(self: &Arc<Self>, close: bool) -> Result<(), String> {
         if !close && !self.dirty.swap(false, std::sync::atomic::Ordering::AcqRel) {
             return self.writer.check();

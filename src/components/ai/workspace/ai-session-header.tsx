@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -73,7 +73,7 @@ export interface AiSessionHeaderProps {
   readonly onExportMarkdown?: () => void;
 }
 
-export function AiSessionHeader({
+export const AiSessionHeader = memo(function AiSessionHeader({
   leadingAction,
   hideModeIcon = false,
   title,
@@ -356,4 +356,4 @@ export function AiSessionHeader({
       </div>
     </header>
   );
-}
+});

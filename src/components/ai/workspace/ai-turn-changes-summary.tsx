@@ -295,11 +295,19 @@ export function buildConversationTurnBaselines(
   nodes: readonly AiConversationNode[],
 ): ReadonlyMap<string, ReadonlyMap<string, string>> {
   const byTurnKey = new Map<string, ReadonlyMap<string, string>>();
-  let currentMap: ReadonlyMap<string, string> = EMPTY_BASELINE_MAP;
+  const processes: AiConversationNodeOf<'turnProcess'>[] = [];
   for (const node of nodes) {
-    if (node.kind !== 'turnProcess') continue;
+    if (node.kind === 'turnProcess') processes.push(node);
+  }
+  let currentMap: ReadonlyMap<string, string> = EMPTY_BASELINE_MAP;
+  for (let index = 0; index < processes.length; index += 1) {
+    const node = processes[index];
     byTurnKey.set(node.key, currentMap);
-    currentMap = advanceTurnBaselineMap(currentMap, node);
+    // The final turn's post-state is never consumed by any subsequent turn;
+    // skipping it avoids recomputing patches/edits on every event in the active turn.
+    if (index + 1 < processes.length) {
+      currentMap = advanceTurnBaselineMap(currentMap, node);
+    }
   }
   return byTurnKey;
 }
@@ -321,7 +329,11 @@ function sameTurnProcessSequence(
 ): boolean {
   if (previous.length !== next.length) return false;
   for (let index = 0; index < next.length; index += 1) {
-    if (previous[index] !== next[index]) return false;
+    const prev = previous[index];
+    const curr = next[index];
+    if (prev !== curr && (prev.key !== curr.key || prev.children !== curr.children)) {
+      return false;
+    }
   }
   return true;
 }
