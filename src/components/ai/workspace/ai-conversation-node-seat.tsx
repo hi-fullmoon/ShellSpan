@@ -699,13 +699,14 @@ function ApprovalMarkerNodeView({ node }: { readonly node: AiConversationNodeOf<
 function RetryNodeView({ node }: { readonly node: AiConversationNodeOf<'retry'> }) {
   const { t } = useI18n();
   const outputRecovery = node.reason === 'outputLimitContinuation';
+  const displayAttempt = outputRecovery ? node.attempt : Math.max(1, node.attempt - 1);
   return (
     <div className="ai-transcript-notice flex h-6 min-w-0 items-center gap-0" data-variant="retry" role="status">
       <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
         <RefreshCwIcon />
       </span>
       <span className={AI_DISCLOSURE_TITLE_CLASS}>
-        {t(outputRecovery ? 'ai.workspace.outputLimitContinuation' : 'ai.workspace.retry', { attempt: node.attempt })}
+        {t(outputRecovery ? 'ai.workspace.outputLimitContinuation' : 'ai.workspace.retry', { attempt: displayAttempt })}
       </span>
       <span className="ai-transcript-notice-detail ml-1 min-w-0 flex-1 truncate">
         {outputRecovery ? t('ai.workspace.outputLimitContinuationDetail') : t(requestRetryMessageKey(node.reason))}

@@ -409,6 +409,48 @@ describe('AiConversationNodeList', () => {
     expect(screen.getByText(raw)).toBeVisible();
   });
 
+  it('renders request/retry attempts using 1-based retry numbers (attempt 2 -> Retry 1, attempt 3 -> Retry 2)', async () => {
+    const events = [
+      sessionEvent(0, { type: 'turn/start', turnId: 'turn-retry' }),
+      sessionEvent(1, { type: 'step/start', turnId: 'turn-retry', stepId: 'step-retry' }),
+      sessionEvent(2, {
+        type: 'request/retry',
+        turnId: 'turn-retry',
+        stepId: 'step-retry',
+        data: {
+          requestId: 'req-2',
+          previousRequestId: 'req-1',
+          attempt: 2,
+          reason: 'retryable model failure: kind=RateLimited code=RATE_LIMITED',
+        },
+      }),
+      sessionEvent(3, {
+        type: 'request/retry',
+        turnId: 'turn-retry',
+        stepId: 'step-retry',
+        data: {
+          requestId: 'req-3',
+          previousRequestId: 'req-2',
+          attempt: 3,
+          reason: 'retryable model failure: kind=RateLimited code=RATE_LIMITED',
+        },
+      }),
+    ];
+    const nodes = projectAgentChatNodes(events);
+
+    const { unmount } = render(<AiConversationNodeList nodes={nodes} />);
+    expect(screen.getByText('Retry 1')).toBeVisible();
+    expect(screen.getByText('Retry 2')).toBeVisible();
+    expect(screen.queryByText('Retry 3')).not.toBeInTheDocument();
+
+    unmount();
+    await initI18n('zh-CN');
+    render(<AiConversationNodeList nodes={nodes} />);
+    expect(screen.getByText('第 1 次重试')).toBeVisible();
+    expect(screen.getByText('第 2 次重试')).toBeVisible();
+    expect(screen.queryByText('第 3 次重试')).not.toBeInTheDocument();
+  });
+
   it('renders output-limit continuation as a readable status without an error count', () => {
     const nodes = projectAgentChatNodes([
       sessionEvent(0, { type: 'turn/start', turnId: 'turn-recovery' }),
