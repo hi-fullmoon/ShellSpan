@@ -73,7 +73,10 @@ describe('useMonitorEvents port-forward lifecycle', () => {
     await waitFor(() => expect(handlers.get('ssh-closed')).toBeDefined());
 
     expect(handlers.get('terminal-agent-remote-session-created')).toBeUndefined();
-    expect(listen).toHaveBeenCalledTimes(1);
+    expect(listen.mock.calls.map(([eventName]) => eventName)).toEqual([
+      'ssh-closed',
+      'remote-helper-ports',
+    ]);
     expect(useTerminalStore.getState().sessions.map((session) => session.sessionId))
       .toEqual(['user-ssh-1']);
   });
