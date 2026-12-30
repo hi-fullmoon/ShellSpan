@@ -1734,6 +1734,113 @@ describe('AI tool presentation', () => {
     expect(container.textContent).not.toContain('C:/Users/zhengbiwen/cool-page/src/index.ts');
     unmount();
   });
+
+  it('virtualizes large scrollable read_file previews with bounded DOM rows and 4-digit line gutters', () => {
+    const totalLines = 1050;
+    const longFile = Array.from({ length: totalLines }, (_, idx) => `line-${idx + 1}`).join('\n');
+    const largeNode: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:read-virtual-1',
+      name: 'read_file',
+      input: { path: 'big.log' },
+      output: { path: 'big.log', content: longFile },
+    };
+
+    const { container } = render(<AiToolExpandedContent node={largeNode} />);
+    const pre = container.querySelector('.ai-read-lines');
+    expect(pre).toHaveAttribute('data-read-virtualized', 'true');
+    expect(pre).toHaveAttribute('data-read-total-lines', String(totalLines));
+    const renderedRows = container.querySelectorAll('.ai-read-line');
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(60);
+    expect(container.querySelector('[data-read-pagination]')).toBeNull();
+    expect(container.querySelector('.ai-read-line-number')).toHaveClass('w-[42px]');
+  });
+
+  it.each(['zh-CN', 'en-US'] as const)('paginates non-scrollable long read_file previews, widens 4-digit line gutters, and resets on key change in %s', async (locale) => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+    const user = userEvent.setup();
+    const totalLines = 1050;
+    const longFile = Array.from({ length: totalLines }, (_, idx) => `line-${idx + 1}`).join('\n');
+    const firstNode: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:read-long-1',
+      name: 'read_file',
+      input: { path: 'big.log' },
+      output: { path: 'big.log', content: longFile },
+    };
+
+    const { container, rerender } = render(<AiToolExpandedContent node={firstNode} scrollable={false} />);
+    expect(container.querySelector('.ai-read-lines')).not.toHaveAttribute('data-read-virtualized');
+    expect(container.querySelectorAll('.ai-read-line')).toHaveLength(200);
+    expect(container.querySelector('.ai-read-line-number')).toHaveClass('w-[34px]');
+
+    const pagination = container.querySelector('[data-read-pagination]');
+    expect(pagination).not.toBeNull();
+    const showAllButton = container.querySelector<HTMLButtonElement>('.ai-read-pagination-main')!;
+    const stepButton = container.querySelector<HTMLButtonElement>('.ai-read-pagination-step')!;
+    expect(showAllButton).toHaveTextContent(locale === 'zh-CN' ? '显示剩余 850 行' : 'Show remaining 850 lines');
+    expect(stepButton).toHaveTextContent('+200');
+
+    await user.click(stepButton);
+    expect(container.querySelectorAll('.ai-read-line')).toHaveLength(400);
+    expect(showAllButton).toHaveTextContent(locale === 'zh-CN' ? '显示剩余 650 行' : 'Show remaining 650 lines');
+
+    await user.click(showAllButton);
+    expect(container.querySelectorAll('.ai-read-line')).toHaveLength(totalLines);
+    expect(container.querySelector('[data-read-pagination]')).toBeNull();
+    expect(container.querySelector('.ai-read-line-number')).toHaveClass('w-[42px]');
+    expect(container.querySelectorAll('.ai-read-line-number')[totalLines - 1]).toHaveTextContent(String(totalLines));
+
+    // Switching to another tool node resets the visible line limit back to 200.
+    rerender(<AiToolExpandedContent node={{ ...firstNode, key: 'tool:read-long-2' }} scrollable={false} />);
+    expect(container.querySelectorAll('.ai-read-line')).toHaveLength(200);
+    expect(container.querySelector('[data-read-pagination]')).not.toBeNull();
+  });
+
+  it.each(['zh-CN', 'en-US'] as const)('truncates excessively long single lines visually with an inline expand action while keeping copy output intact in %s', async (locale) => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const longSingleLine = 'x'.repeat(5000);
+    const singleLineNode: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:read-minified',
+      name: 'read_file',
+      input: { path: 'bundle.min.js' },
+      output: { path: 'bundle.min.js', content: longSingleLine },
+    };
+
+    const { container, rerender } = render(<AiToolExpandedContent node={singleLineNode} />);
+    const row = container.querySelector('.ai-read-line')!;
+    expect(row).toHaveAttribute('data-line-truncated', 'true');
+    const textCell = row.querySelectorAll('span')[1];
+    expect(textCell?.textContent).toBe(`${'x'.repeat(4096)}…`);
+    const expandButton = container.querySelector<HTMLButtonElement>('[data-read-expand-line="1"]')!;
+    expect(expandButton).toHaveTextContent(
+      locale === 'zh-CN' ? '已省略 904 字符 · 显示完整行' : '904 chars omitted · Show full line',
+    );
+    expect(container.querySelector('[data-read-pagination]')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: locale === 'zh-CN' ? '复制输出' : 'Copy output' }));
+    expect(writeText).toHaveBeenCalledWith(longSingleLine);
+
+    await user.click(expandButton);
+    expect(container.querySelector('.ai-read-line')).not.toHaveAttribute('data-line-truncated');
+    expect(container.querySelector('[data-read-expand-line="1"]')).toBeNull();
+    expect(container.querySelectorAll('.ai-read-line span')[1]?.textContent).toBe(longSingleLine);
+
+    // Switching tool nodes resets expanded long-line state.
+    rerender(<AiToolExpandedContent node={{ ...singleLineNode, key: 'tool:read-minified-2' }} />);
+    expect(container.querySelector('.ai-read-line')).toHaveAttribute('data-line-truncated', 'true');
+    expect(container.querySelector('[data-read-expand-line="1"]')).not.toBeNull();
+  });
 });
 
 afterAll(() => {

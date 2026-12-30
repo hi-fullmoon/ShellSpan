@@ -1,4 +1,5 @@
 import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { observeElementRect, useVirtualizer, type Rect, type Virtualizer } from '@tanstack/react-virtual';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { applyPatch, diffLines, parsePatch } from 'diff';
 import { formatApprovalDetail } from '@/lib/ai/approval-presentation';
@@ -124,6 +125,12 @@ type ToolNode = AiConversationNodeOf<'tool'>;
 type UnknownRecord = Record<string, unknown>;
 
 const DETAIL_LIMIT = 64 * 1024;
+const READ_INITIAL_LINE_LIMIT = 200;
+const READ_EXPAND_STEP = 200;
+const READ_VIRTUALIZE_LINE_THRESHOLD = 200;
+const READ_FIXED_LINE_HEIGHT_PX = 22;
+const READ_VIRTUAL_OVERSCAN = 12;
+const READ_MAX_LINE_DISPLAY_CHARS = 4_096;
 const INLINE_DIFF_LIMIT = 32 * 1024;
 const INLINE_DIFF_TIMEOUT_MS = 50;
 const EMPTY_SUBAGENT_ID_MAP = new Map<string, string>();
@@ -1335,14 +1342,81 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
   );
 }
 
-function ReadSurface({ node, showCopyActions, showInput, scrollable, headerAction }: { node: ToolNode; showCopyActions: boolean; showInput: boolean; scrollable: boolean; headerAction?: ReactNode }) {
+function formatReadLinePreview(
+  line: string,
+  expanded: boolean,
+): { readonly text: string; readonly omittedChars: number } {
+  if (expanded || line.length <= READ_MAX_LINE_DISPLAY_CHARS) {
+    return { text: line || '\u00a0', omittedChars: 0 };
+  }
+  let cut = READ_MAX_LINE_DISPLAY_CHARS;
+  const lastCode = line.charCodeAt(cut - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    cut -= 1;
+  }
+  return {
+    text: `${line.slice(0, cut)}…`,
+    omittedChars: line.length - cut,
+  };
+}
+
+function estimateReadLineColumns(
+  lines: readonly string[],
+  expandedLines: ReadonlySet<number>,
+): number {
+  let maxCols = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index] ?? '';
+    const limit = expandedLines.has(index) ? raw.length : Math.min(raw.length, READ_MAX_LINE_DISPLAY_CHARS + 1);
+    let cols = 0;
+    for (let cursor = 0; cursor < limit; cursor += 1) {
+      const code = raw.charCodeAt(cursor);
+      cols += code === 9 ? 2 : code > 0x7f ? 2 : 1;
+    }
+    if (!expandedLines.has(index) && raw.length > READ_MAX_LINE_DISPLAY_CHARS) {
+      cols += 24;
+    }
+    if (cols > maxCols) maxCols = cols;
+  }
+  return maxCols;
+}
+
+const EMPTY_EXPANDED_LONG_LINES: ReadonlySet<number> = new Set();
+const READ_VIRTUAL_FALLBACK_RECT = { width: 520, height: 260 } as const;
+
+function observeReadViewportRect<T extends Element>(
+  instance: Virtualizer<T, Element>,
+  cb: (rect: Rect) => void,
+): void | (() => void) {
+  return observeElementRect(instance, (rect) => {
+    // Keep the fallback viewport height while a collapsible panel is at 0px
+    // (initial expand frame or non-layout test environments) to prevent a blank flash.
+    cb(rect.height > 0 ? rect : READ_VIRTUAL_FALLBACK_RECT);
+  });
+}
+
+const ReadSurface = memo(function ReadSurface({
+  node,
+  showCopyActions,
+  showInput,
+  scrollable,
+  maxInitialRows,
+  headerAction,
+}: {
+  readonly node: ToolNode;
+  readonly showCopyActions: boolean;
+  readonly showInput: boolean;
+  readonly scrollable: boolean;
+  readonly maxInitialRows?: number;
+  readonly headerAction?: ReactNode;
+}) {
   const { t } = useI18n();
   const input = asRecord(node.input);
   const path = firstString(input, ['path', 'file_path', 'filePath']);
   const label = path
     ?? (node.state === 'failed' || node.state === 'rejected' ? t('ai.workspace.tool.title.read') : node.summary || node.name);
   const outputRecord = asRecord(node.output);
-  const output = outputText(node);
+  const output = useMemo(() => outputText(node), [node]);
   const isDirectoryListing = Array.isArray(outputRecord?.entries);
   const isMetadataOnly = Boolean(
     outputRecord
@@ -1371,11 +1445,118 @@ function ReadSurface({ node, showCopyActions, showInput, scrollable, headerActio
     }
     return null;
   }, [isDirectoryListing, metadataSummary, node.output, node.state, output, outputRecord, t]);
-  const preview = bounded(output);
-  const lines = preview.split('\n');
+  const initialLineLimit = maxInitialRows ?? READ_INITIAL_LINE_LIMIT;
+  const [lineLimitState, setLineLimitState] = useState<{ readonly key: string; readonly limit: number }>(() => ({
+    key: node.key,
+    limit: initialLineLimit,
+  }));
+  const [expandedLongLinesState, setExpandedLongLinesState] = useState<{
+    readonly key: string;
+    readonly lines: ReadonlySet<number>;
+  }>(() => ({
+    key: node.key,
+    lines: EMPTY_EXPANDED_LONG_LINES,
+  }));
+  const expandedLongLines = expandedLongLinesState.key === node.key
+    ? expandedLongLinesState.lines
+    : EMPTY_EXPANDED_LONG_LINES;
+  const expandLongLine = useCallback((lineIndex: number) => {
+    setExpandedLongLinesState((prev) => {
+      const base = prev.key === node.key ? prev.lines : EMPTY_EXPANDED_LONG_LINES;
+      if (base.has(lineIndex)) return prev;
+      const next = new Set(base);
+      next.add(lineIndex);
+      return { key: node.key, lines: next };
+    });
+  }, [node.key]);
+  const preview = useMemo(() => bounded(output), [output]);
+  const lines = useMemo(() => preview.split('\n'), [preview]);
+  const isVirtualized = scrollable
+    && !metadataSummary
+    && !emptyNotice
+    && lines.length > READ_VIRTUALIZE_LINE_THRESHOLD;
+  const effectiveLimit = isVirtualized
+    ? lines.length
+    : (lineLimitState.key === node.key
+      ? Math.max(lineLimitState.limit, initialLineLimit)
+      : initialLineLimit);
+  const hiddenTailCount = !isVirtualized && lines.length > effectiveLimit
+    ? lines.length - effectiveLimit
+    : 0;
+  const renderedLines = useMemo(
+    () => (isVirtualized ? lines : (hiddenTailCount > 0 ? lines.slice(0, effectiveLimit) : lines)),
+    [effectiveLimit, hiddenTailCount, isVirtualized, lines],
+  );
+  const maxVisibleLineCount = isVirtualized ? lines.length : renderedLines.length;
+  const maxLineNumberDigits = String(maxVisibleLineCount).length;
+  const gutterWidthPx = maxLineNumberDigits >= 5 ? 50 : maxLineNumberDigits === 4 ? 42 : 34;
+  const gutterWidthClass = maxLineNumberDigits >= 5
+    ? 'w-[50px]'
+    : maxLineNumberDigits === 4
+      ? 'w-[42px]'
+      : 'w-[34px]';
+  const maxVirtualCols = useMemo(
+    () => (isVirtualized ? estimateReadLineColumns(lines, expandedLongLines) : 0),
+    [expandedLongLines, isVirtualized, lines],
+  );
   const viewportRef = useRef<HTMLPreElement>(null);
+  const virtualizer = useVirtualizer({
+    count: isVirtualized ? lines.length : 0,
+    getScrollElement: () => viewportRef.current,
+    estimateSize: () => READ_FIXED_LINE_HEIGHT_PX,
+    initialRect: READ_VIRTUAL_FALLBACK_RECT,
+    observeElementRect: observeReadViewportRect,
+    overscan: READ_VIRTUAL_OVERSCAN,
+    useFlushSync: false,
+  });
+  useEffect(() => {
+    if (isVirtualized) {
+      virtualizer.measure();
+    }
+  }, [isVirtualized, lines.length, node.key, virtualizer]);
+  const fadeSignal = isVirtualized
+    ? `v:${lines.length}:${preview.length}`
+    : (hiddenTailCount > 0 ? `${renderedLines.length}:${preview.length}` : preview);
   // The row summary already shows the path; a metadata-only result needs no repeated title.
   const showHeader = Boolean(headerAction) || (showInput && !metadataSummary);
+  const renderLine = (line: string, index: number, virtualStart?: number) => {
+    const display = formatReadLinePreview(line, expandedLongLines.has(index));
+    const isTruncated = display.omittedChars > 0;
+    const isVirtualRow = virtualStart !== undefined;
+    return (
+      <span
+        key={index}
+        data-index={isVirtualRow ? index : undefined}
+        data-line-truncated={isTruncated || undefined}
+        style={isVirtualRow ? {
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          transform: `translateY(${virtualStart}px)`,
+          height: `${READ_FIXED_LINE_HEIGHT_PX}px`,
+        } : undefined}
+        className={cn(
+          'ai-read-line flex min-h-[18px] w-max min-w-full items-baseline',
+          isVirtualRow
+            ? cn('[contain:layout_style]', index === 0 ? 'pr-12' : 'pr-3.5')
+            : 'pr-3.5 first:pr-12',
+        )}
+      >
+        <span className={cn('ai-read-line-number shrink-0', gutterWidthClass)} aria-hidden="true">{index + 1}</span>
+        <span className="shrink-0">{display.text}</span>
+        {isTruncated && (
+          <button
+            type="button"
+            className="ai-read-line-expand ml-2 inline-flex h-[18px] shrink-0 items-center px-1.5 font-sans text-[11px] leading-none select-none"
+            data-read-expand-line={index + 1}
+            onClick={() => expandLongLine(index)}
+          >
+            {t('ai.workspace.tool.readExpandTruncatedLine', { count: display.omittedChars })}
+          </button>
+        )}
+      </span>
+    );
+  };
   return (
     <div className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden" data-ai-tool-view="read">
       {showHeader && (
@@ -1395,21 +1576,65 @@ function ReadSurface({ node, showCopyActions, showInput, scrollable, headerActio
           </div>
         ) : (
           <>
-            <pre ref={viewportRef} className={cn(AI_CONTENT_CODE_CLASS, 'ai-read-lines pr-0 whitespace-pre overscroll-x-contain', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')} tabIndex={0}>
-              {lines.map((line, index) => (
-                <span key={index} className="ai-read-line grid min-h-[18px] w-max min-w-full grid-cols-[34px_minmax(max-content,1fr)] pr-3.5 first:pr-12">
-                  <span className="ai-read-line-number" aria-hidden="true">{index + 1}</span>
-                  <span>{line || '\u00a0'}</span>
+            <pre
+              ref={viewportRef}
+              className={cn(AI_CONTENT_CODE_CLASS, 'ai-read-lines pr-0 whitespace-pre overscroll-x-contain', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')}
+              data-read-virtualized={isVirtualized ? 'true' : undefined}
+              data-read-total-lines={isVirtualized ? lines.length : undefined}
+              tabIndex={0}
+            >
+              {isVirtualized ? (
+                <span
+                  className="relative block w-max min-w-full"
+                  style={{
+                    height: `${virtualizer.getTotalSize()}px`,
+                    minWidth: maxVirtualCols > 0
+                      ? `calc(${gutterWidthPx}px + ${maxVirtualCols}ch + 28px)`
+                      : undefined,
+                  }}
+                >
+                  {virtualizer.getVirtualItems().map((virtualRow) => (
+                    renderLine(lines[virtualRow.index] ?? '', virtualRow.index, virtualRow.start)
+                  ))}
                 </span>
-              ))}
+              ) : (
+                renderedLines.map((line, index) => renderLine(line, index))
+              )}
             </pre>
-            {scrollable && <AiNativeCodeFade viewportRef={viewportRef} text={preview} />}
+            {scrollable && <AiNativeCodeFade viewportRef={viewportRef} text={fadeSignal} />}
           </>
         )}
       </div>
+      {!metadataSummary && !emptyNotice && hiddenTailCount > 0 && (
+        <div
+          className="ai-read-pagination flex h-[26px] w-full items-center justify-between gap-2 px-3.5 font-sans text-xs"
+          data-read-pagination=""
+        >
+          <button
+            type="button"
+            className="ai-read-pagination-main flex h-full min-w-0 flex-1 items-center text-left"
+            onClick={() => setLineLimitState({ key: node.key, limit: Number.POSITIVE_INFINITY })}
+          >
+            {t('ai.workspace.tool.readShowAllRemaining', { count: hiddenTailCount })}
+          </button>
+          {hiddenTailCount > READ_EXPAND_STEP && (
+            <button
+              type="button"
+              className="ai-read-pagination-step inline-flex h-5 shrink-0 items-center px-1.5 tabular-nums"
+              aria-label={t('ai.workspace.tool.readShowMoreLines', { count: READ_EXPAND_STEP })}
+              onClick={() => setLineLimitState((prev) => ({
+                key: node.key,
+                limit: (prev.key === node.key ? Math.max(prev.limit, initialLineLimit) : initialLineLimit) + READ_EXPAND_STEP,
+              }))}
+            >
+              +{READ_EXPAND_STEP}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
-}
+});
 
 interface StructuredSearchMatch {
   readonly path: string;
@@ -4975,7 +5200,7 @@ export function AiToolExpandedContent({
   }
   switch (variant) {
     case 'terminal': return <TerminalSurface node={node} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
-    case 'read': return <ReadSurface node={node} showCopyActions={showCopyActions} showInput={showInput} scrollable={scrollable} headerAction={headerAction} />;
+    case 'read': return <ReadSurface node={node} showCopyActions={showCopyActions} showInput={showInput} scrollable={scrollable} maxInitialRows={maxInitialRows} headerAction={headerAction} />;
     case 'search': return <SearchSurface node={node} showCopyActions={showCopyActions} showInput={showInput} scrollable={scrollable} headerAction={headerAction} />;
     case 'web': return <WebSurface node={node} showCopyActions={showCopyActions} showInput={showInput} scrollable={scrollable} headerAction={headerAction} />;
     case 'write':
