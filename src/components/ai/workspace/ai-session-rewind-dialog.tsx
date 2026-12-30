@@ -179,44 +179,51 @@ export function AiSessionRewindDialog({
                       variant="destructiveSubtle"
                       surface="soft"
                       size="sm"
+                      className="py-2"
                       data-testid="ai-rewind-side-effects-alert"
                     >
                       <TriangleAlertIcon aria-hidden="true" />
                       <AlertTitle>
                         {t('ai.workspace.rewind.sideEffectsTitle', { count: sideEffects.length })}
                       </AlertTitle>
-                      <AlertDescription className="flex flex-col gap-2">
-                        <span>{t('ai.workspace.rewind.sideEffectsDescription')}</span>
-                        <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
-                          <CollapsibleTrigger
-                            render={(
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground/85 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60"
-                              />
-                            )}
-                          >
-                            {detailsOpen
-                              ? <ChevronDownIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                              : <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden="true" />}
-                            <span>{t('ai.workspace.rewind.sideEffectsToggle', { count: sideEffects.length })}</span>
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
+                      <AlertDescription>
+                        {t('ai.workspace.rewind.sideEffectsDescription')}
+                      </AlertDescription>
+                      <Collapsible
+                        open={detailsOpen}
+                        onOpenChange={setDetailsOpen}
+                        className="col-span-full mt-1.5 min-w-0"
+                      >
+                        <CollapsibleTrigger
+                          render={(
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground/85 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60"
+                            />
+                          )}
+                        >
+                          {detailsOpen
+                            ? <ChevronDownIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                            : <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+                          <span>{t('ai.workspace.rewind.sideEffectsToggle', { count: sideEffects.length })}</span>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <div className="pt-2 pb-0.5">
+                            <ul className="divide-y divide-border/60 overflow-hidden rounded-md border border-border/60 bg-card text-xs text-muted-foreground select-text">
                               {sideEffects.map((item) => (
                                 <li
                                   key={item.callId}
-                                  className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1.5"
+                                  className="flex min-w-0 flex-col gap-1 px-2.5 py-2"
                                 >
-                                  <span className="line-clamp-2 break-all font-mono text-[11px] leading-4 text-foreground">
+                                  <span className="line-clamp-2 font-mono text-[11px] leading-4 text-foreground wrap-anywhere">
                                     {item.summary}
                                   </span>
                                   {(item.targetLabel || item.summary !== item.toolName) && (
-                                    <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">
-                                      <span className="truncate font-mono">{item.toolName}</span>
+                                    <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] leading-4 text-muted-foreground">
+                                      <span className="min-w-0 truncate font-mono">{item.toolName}</span>
                                       {item.targetLabel && (
-                                        <Badge variant="outline" size="sm" className="max-w-36 truncate text-[10px]">
-                                          {item.targetLabel}
+                                        <Badge variant="outline" size="sm" className="max-w-40 font-normal">
+                                          <span className="min-w-0 truncate">{item.targetLabel}</span>
                                         </Badge>
                                       )}
                                     </div>
@@ -224,9 +231,9 @@ export function AiSessionRewindDialog({
                                 </li>
                               ))}
                             </ul>
-                          </CollapsibleContent>
-                        </Collapsible>
-                      </AlertDescription>
+                          </div>
+                        </CollapsibleContent>
+                      </Collapsible>
                     </Alert>
                   )}
                 </>

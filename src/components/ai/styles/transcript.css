@@ -531,7 +531,7 @@
   content: '';
   position: absolute;
   inset: -3px -8px;
-  border-radius: 8px;
+  border-radius: 0;
   pointer-events: none;
   z-index: -1;
   animation: ai-quote-target-flash 1.6s ease-out forwards;
@@ -543,7 +543,6 @@ li[data-ai-quote-highlight='true']::before {
 
 blockquote[data-ai-quote-highlight='true']::before {
   inset: 0 -8px 0 0;
-  border-radius: 0 8px 8px 0;
 }
 
 .ai-reasoning-body [data-ai-quote-highlight='true']:not(:where(tr, pre, blockquote))::before {
@@ -555,12 +554,8 @@ blockquote[data-ai-quote-highlight='true']::before {
 }
 
 pre[data-ai-quote-highlight='true'] {
-  border-radius: 8px;
-  animation: ai-quote-target-flash 1.6s ease-out forwards;
-}
-
-.ai-code-block pre[data-ai-quote-highlight='true'] {
   border-radius: 0;
+  animation: ai-quote-target-flash 1.6s ease-out forwards;
 }
 
 .ai-message-bubble-user .ai-message-bubble-content[data-ai-quote-highlight='true'] {
@@ -585,7 +580,6 @@ tr[data-ai-quote-highlight='true'] > :is(td, th) {
   .ai-message-bubble-assistant .ai-message-bubble-content[data-ai-quote-highlight='true']::before,
   .ai-message-bubble-user .ai-message-bubble-content[data-ai-quote-highlight='true']::after,
   pre[data-ai-quote-highlight='true'],
-  .ai-code-block pre[data-ai-quote-highlight='true'],
   tr[data-ai-quote-highlight='true'] > :is(td, th) {
     animation: none;
     background-color: color-mix(in srgb, var(--ai-reference) 14%, transparent);

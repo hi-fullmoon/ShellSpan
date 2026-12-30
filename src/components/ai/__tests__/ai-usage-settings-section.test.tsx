@@ -279,7 +279,8 @@ describe('AiUsageSettingsSection', () => {
     expect(anchoredCard).toHaveClass('@min-[40rem]:inset-0', 'pb-0');
 
     const scrollContent = anchoredCard?.querySelector('[data-slot="scroll-area-content"]');
-    expect(scrollContent).toHaveClass('px-3', 'pb-3', 'group-data-[has-overflow-y]/scroll-area:pr-4');
+    expect(scrollContent).toHaveClass('px-3', 'pb-3');
+    expect(scrollContent).not.toHaveClass('group-data-[has-overflow-y]/scroll-area:pr-4');
 
     // Switching to By source keeps the same anchored card structure.
     fireEvent.click(screen.getByRole('button', { name: 'By source' }));

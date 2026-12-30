@@ -899,7 +899,7 @@ export const AiUsageSettingsSection: React.FC<AiUsageSettingsSectionProps> = ({ 
                   className="max-h-60 min-h-0 flex-1 @min-[40rem]:max-h-none"
                 >
                   <ScrollAreaContent
-                    className="flex min-h-full flex-col gap-1 px-3 pb-3 group-data-[has-overflow-y]/scroll-area:pr-4"
+                    className="flex min-h-full flex-col gap-1 px-3 pb-3"
                     style={{ minWidth: 0 }}
                   >
                     {rankTab === 'model' ? (

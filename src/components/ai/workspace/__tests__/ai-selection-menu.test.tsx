@@ -121,8 +121,11 @@ describe('ai-selection-menu helpers', () => {
   it('builds AGY-style inline quote labels and preserves full excerpt in document envelope', () => {
     const longSelection = '如果你确认，我可以立刻把这 5 项全部修掉并补齐对应回归测试（特别是 Dialog 内 Portal 挂载与坐标系）。';
     const label = formatInlineQuoteLabel(longSelection);
-    expect(label.endsWith('...')).toBe(true);
-    expect(label.length).toBeLessThan(longSelection.length);
+    expect(label).toBe('如果你确认，我可以立刻把这 5...');
+    expect(formatInlineQuoteLabel('Keep worker_connections above 4096 for bursty traffic.')).toBe(
+      'Keep worker_connections abov...',
+    );
+    expect(formatInlineQuoteLabel('清理根目录遗留：work/ 的')).toBe('清理根目录遗留：work/ 的');
 
     const first = appendInlineQuoteToDraft('', longSelection, 'assistant:msg-42');
     const decoded = decodeDocumentMessage(first.rawDraft);

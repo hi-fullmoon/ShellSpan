@@ -78,10 +78,17 @@ it.each(['zh-CN', 'en-US'] as const)('renders rewind dialog with side-effect ale
   expect(scrollArea?.parentElement?.className).toContain('flex-col');
   expect(scrollArea?.parentElement?.className).toContain('min-h-0');
 
-  // Expand side-effect details.
+  // Expand side-effect details: collapsible spans full alert width instead of indenting under icon column.
+  const collapsible = sideEffectsAlert.querySelector('[data-slot="collapsible"]');
+  expect(collapsible).toHaveClass('col-span-full');
+  expect(sideEffectsAlert.querySelector('[data-slot="alert-description"] [data-slot="collapsible"]')).toBeNull();
   fireEvent.click(screen.getByText(locale === 'zh-CN' ? '查看操作明细（1）' : 'Show details (1)'));
   expect(dialog).toHaveTextContent('systemctl restart nginx');
   expect(dialog).toHaveTextContent('prod-web-1');
+  const detailsList = sideEffectsAlert.querySelector('[data-slot="collapsible-content"] ul');
+  expect(detailsList).toHaveClass('bg-card', 'divide-y', 'select-text');
+  expect(detailsList?.parentElement).toHaveClass('pt-2');
+  expect(detailsList?.parentElement).not.toHaveClass('mt-2');
 
   const confirmBtn = screen.getByRole('button', { name: locale === 'zh-CN' ? '撤回对话' : 'Rewind conversation' });
   expect(confirmBtn).toHaveClass('h-8');

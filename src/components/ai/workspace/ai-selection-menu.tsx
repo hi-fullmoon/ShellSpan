@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
 import { AiTerminalInsertContext } from '../assistant-message-content';
 
 const MAX_QUOTE_LENGTH = 1200;
-const MAX_INLINE_QUOTE_VISUAL_WIDTH = 26;
+const MAX_INLINE_QUOTE_VISUAL_WIDTH = 14;
 const MAX_TERMINAL_SELECTION_LENGTH = 512;
 const TOOLBAR_GAP_PX = 6;
 const VIEWPORT_MARGIN_PX = 8;
