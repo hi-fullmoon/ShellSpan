@@ -1,17 +1,25 @@
+#[cfg(unix)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
+#[cfg(unix)]
+use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
 
 use super::args::SystemSshTarget;
 
 #[cfg(unix)]
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 92;
+#[cfg(unix)]
 const CONTROL_COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 
+#[cfg(unix)]
 #[derive(Debug, Clone)]
 struct TrackedMaster {
     binary_path: PathBuf,
@@ -21,6 +29,7 @@ struct TrackedMaster {
 
 #[derive(Default, Clone)]
 pub(crate) struct ControlMasterManager {
+    #[cfg(unix)]
     tracked: Arc<Mutex<HashMap<String, TrackedMaster>>>,
 }
 
@@ -193,11 +202,10 @@ fn run_control_command(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn socket_path_respects_unix_sun_path_limit_and_permissions() {
         use std::os::unix::fs::PermissionsExt;
