@@ -41,6 +41,7 @@ export const SHORTCUT_SCOPES: Record<ShortcutAction, ShortcutScope> = {
   nextTerminalTab: 'terminal',
   previousTerminalTab: 'terminal',
   findTerminal: 'terminal',
+  terminalInlineAi: 'terminal',
   terminalClearScreen: 'terminal',
   terminalSendToAi: 'terminal',
   newSftpConnection: 'sftp',

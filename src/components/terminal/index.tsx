@@ -1057,7 +1057,7 @@ const Terminal: React.FC = () => {
           // and just focus the group; tab bar and search presses are left untouched.
           if (focused) return;
           const target = e.target instanceof Element ? e.target : null;
-          if (target?.closest('.agent-terminal-takeover, [data-testid="agent-terminal-lease-bar"], [data-terminal-recovery-bar], [data-terminal-search]')) return;
+          if (target?.closest('.agent-terminal-takeover, [data-testid="agent-terminal-lease-bar"], [data-terminal-recovery-bar], [data-terminal-search], [data-terminal-inline-ai]')) return;
           if (!target?.closest('[data-terminal-content]')) return;
           e.preventDefault();
           e.stopPropagation();
@@ -1074,11 +1074,11 @@ const Terminal: React.FC = () => {
           // same-press tab switch with the stale session.
           const target = e.target instanceof Element ? e.target : null;
           if (target?.closest('[data-session-tab], .agent-terminal-takeover')) return;
-          const inSearch = Boolean(target?.closest('[data-terminal-search]'));
+          const inOverlay = Boolean(target?.closest('[data-terminal-search], [data-terminal-inline-ai]'));
           focusGroup(slot);
           if (groupActiveSession) {
             useTerminalStore.getState().setActiveSession(groupActiveSession.sessionId);
-            if (inSearch) {
+            if (inOverlay) {
               cancelPendingFocus();
             } else {
               focusSession(groupActiveSession.sessionId);

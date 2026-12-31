@@ -681,6 +681,7 @@ export const AiComposerSeat = memo(function AiComposerSeat({
       data-composer-seat=""
       data-phase={phase}
       data-ai-mode={mode}
+      data-ai-running={running && !stopping ? 'true' : undefined}
       className="ai-composer-seat @container/ai-workspace relative flex max-h-full min-h-0 w-full min-w-0 flex-col gap-[var(--ai-composer-stack-gap)] overflow-y-auto"
     >
       <div

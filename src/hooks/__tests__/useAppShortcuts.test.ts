@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppShortcuts } from '../useAppShortcuts';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 
@@ -484,5 +485,102 @@ describe('useAppShortcuts', () => {
     // Mod+Shift+D requests a new Agent Workspace conversation.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, shiftKey: true, bubbles: true }));
     expect(useAiPanelStore.getState().pendingNewSessionScope).toBe('agentWorkspace');
+  });
+
+  it('focuses the active terminal on Escape when focus is outside xterm and no blocking overlay or running AI is active', () => {
+    const focus = vi.fn();
+    const getSpy = vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      terminal: { focus },
+      focus,
+    } as unknown as ReturnType<typeof terminalRegistry.get>);
+
+    useAppStore.setState({ activeSection: 'terminal' });
+    useAgentWorkspaceStore.setState({ enabled: false, terminalOpen: false, rightPaneTab: 'terminal' });
+    useTerminalStore.setState({ activeSessionId: 'term-esc-1' });
+    renderHook(() => useAppShortcuts());
+
+    // 1. Focus inside an idle AI panel textarea -> Escape returns focus to terminal without clearing draft.
+    const aiRoot = document.createElement('div');
+    aiRoot.setAttribute('data-slot', 'ai-workspace-root');
+    const seat = document.createElement('div');
+    seat.setAttribute('data-slot', 'ai-composer-seat');
+    const textarea = document.createElement('textarea');
+    textarea.value = 'unsent draft';
+    seat.appendChild(textarea);
+    aiRoot.appendChild(seat);
+    document.body.appendChild(aiRoot);
+
+    try {
+      textarea.focus();
+      const idleEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      textarea.dispatchEvent(idleEscape);
+      expect(idleEscape.defaultPrevented).toBe(true);
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(textarea.value).toBe('unsent draft');
+
+      // 2. While AI is running -> Escape must NOT steal focus (preserves double-Esc stop).
+      seat.setAttribute('data-ai-running', 'true');
+      textarea.focus();
+      const runningEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      textarea.dispatchEvent(runningEscape);
+      expect(runningEscape.defaultPrevented).toBe(false);
+      expect(focus).toHaveBeenCalledTimes(1);
+
+      // 3. When an open dialog or inline AI overlay exists -> Escape must NOT steal focus.
+      seat.removeAttribute('data-ai-running');
+      const overlay = document.createElement('div');
+      overlay.setAttribute('data-terminal-inline-ai', '');
+      document.body.appendChild(overlay);
+      try {
+        const overlayEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        document.body.dispatchEvent(overlayEscape);
+        expect(overlayEscape.defaultPrevented).toBe(false);
+        expect(focus).toHaveBeenCalledTimes(1);
+      } finally {
+        overlay.remove();
+      }
+
+      // 3b. Hidden kept-alive panes (like SFTP's role="listbox" inside a .hidden ancestor) must NOT block Escape.
+      const hiddenSftpSection = document.createElement('section');
+      hiddenSftpSection.className = 'hidden';
+      const hiddenListbox = document.createElement('div');
+      hiddenListbox.setAttribute('role', 'listbox');
+      hiddenSftpSection.appendChild(hiddenListbox);
+      document.body.appendChild(hiddenSftpSection);
+      try {
+        const escapeWithHiddenSftp = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        document.body.dispatchEvent(escapeWithHiddenSftp);
+        expect(escapeWithHiddenSftp.defaultPrevented).toBe(true);
+        expect(focus).toHaveBeenCalledTimes(2);
+      } finally {
+        hiddenSftpSection.remove();
+      }
+
+      // 4. Focus already inside .xterm -> Escape passes through untouched.
+      const xterm = document.createElement('div');
+      xterm.className = 'xterm';
+      const xtermTextarea = document.createElement('textarea');
+      xterm.appendChild(xtermTextarea);
+      document.body.appendChild(xterm);
+      try {
+        xtermTextarea.focus();
+        const xtermEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        xtermTextarea.dispatchEvent(xtermEscape);
+        expect(xtermEscape.defaultPrevented).toBe(false);
+        expect(focus).toHaveBeenCalledTimes(2);
+      } finally {
+        xterm.remove();
+      }
+
+      // 5. In Agent Workspace with non-terminal right pane tab -> Escape does not focus hidden terminal.
+      useAgentWorkspaceStore.setState({ enabled: true, terminalOpen: true, rightPaneTab: 'changes' });
+      const hiddenTermEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(hiddenTermEscape);
+      expect(hiddenTermEscape.defaultPrevented).toBe(false);
+      expect(focus).toHaveBeenCalledTimes(2);
+    } finally {
+      getSpy.mockRestore();
+      aiRoot.remove();
+    }
   });
 });

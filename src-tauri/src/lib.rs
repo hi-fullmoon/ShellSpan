@@ -593,6 +593,7 @@ pub fn run() {
         .manage(health::HealthState::default())
         .manage(network_diagnostics::NetworkDiagnosticsCancellationRegistry::default())
         .manage(llm::connection_test::ConnectionTests::default())
+        .manage(llm::inline_command::InlineCommandRequests::default())
         .invoke_handler(tauri::generate_handler![
             ai::ai_list_routes,
             ai::ai_get_route_api_key,
@@ -602,6 +603,8 @@ pub fn run() {
             ai::ai_list_models,
             llm::connection_test::ai_test_connection,
             llm::connection_test::ai_cancel_connection_test,
+            llm::inline_command::ai_generate_terminal_command,
+            llm::inline_command::ai_cancel_terminal_command,
             ai::ai_resolve_model,
             ai::ai_model_declaration_template,
             ai::ai_get_catalog_defaults,

@@ -23,6 +23,99 @@ import {
 } from '@/stores/codeEditorDocumentStore';
 import { useSftpStore } from '@/stores/sftpStore';
 
+const ESCAPE_BLOCKING_OVERLAY_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[data-terminal-search]',
+  '[data-terminal-inline-ai]',
+  '[data-slot="ai-approval-overlay"]',
+  '[data-slot="popover-content"]',
+  '[data-slot="dropdown-menu-content"]',
+  '[data-slot="context-menu-content"]',
+  '[data-slot="select-content"]',
+  '[data-slot="combobox-content"]',
+].join(', ');
+
+function isVisibleInDom(element: Element): boolean {
+  let current: Element | null = element;
+  while (current && current !== document.body && current !== document.documentElement) {
+    if (
+      current.hasAttribute('hidden')
+      || current.hasAttribute('data-closed')
+      || current.getAttribute('aria-hidden') === 'true'
+      || current.classList.contains('hidden')
+    ) {
+      return false;
+    }
+    const style = window.getComputedStyle(current);
+    if (style.display === 'none' || style.visibility === 'hidden') {
+      return false;
+    }
+    current = current.parentElement;
+  }
+  return true;
+}
+
+function hasVisibleEscapeBlockingOverlay(): boolean {
+  const candidates = document.querySelectorAll(ESCAPE_BLOCKING_OVERLAY_SELECTOR);
+  for (const element of candidates) {
+    if (isVisibleInDom(element)) return true;
+  }
+  return false;
+}
+
+function isInsideXterm(node: EventTarget | null): boolean {
+  return node instanceof Element && Boolean(node.closest('.xterm'));
+}
+
+function isInsideRunningAiWorkspace(node: EventTarget | null): boolean {
+  if (!(node instanceof Element)) return false;
+  const workspace = node.closest('[data-slot="ai-workspace-root"], [data-slot="ai-panel"]');
+  if (!workspace) return false;
+  return Boolean(workspace.querySelector('[data-slot="ai-composer-seat"][data-ai-running="true"]'));
+}
+
+function tryFocusTerminalOnEscape(event: KeyboardEvent): boolean {
+  if (
+    event.key !== 'Escape'
+    || event.ctrlKey
+    || event.metaKey
+    || event.altKey
+    || event.shiftKey
+    || event.keyCode === 229
+  ) {
+    return false;
+  }
+
+  const activeSection = useAppStore.getState().activeSection;
+  const agentWorkspace = useAgentWorkspaceStore.getState();
+  const terminalVisible = agentWorkspace.enabled
+    ? isAgentWorkspaceTerminalVisible(agentWorkspace)
+    : activeSection === 'terminal';
+  if (!terminalVisible) return false;
+
+  if (isInsideXterm(event.target) || isInsideXterm(document.activeElement)) {
+    return false;
+  }
+  if (hasVisibleEscapeBlockingOverlay()) {
+    return false;
+  }
+  if (isInsideRunningAiWorkspace(event.target) || isInsideRunningAiWorkspace(document.activeElement)) {
+    return false;
+  }
+
+  const activeSessionId = useTerminalStore.getState().activeSessionId;
+  const controller = activeSessionId ? terminalRegistry.get(activeSessionId) : undefined;
+  if (!controller?.terminal) return false;
+
+  event.preventDefault();
+  if (typeof controller.focus === 'function') controller.focus();
+  else controller.terminal.focus();
+  return true;
+}
+
 // The leader binding and its sub-keys live in the terminal input layer
 // (terminal-leader.ts), not at the document level.
 const isDocumentLevelAction = (action: ShortcutAction): boolean =>
@@ -34,6 +127,8 @@ export function useAppShortcuts(): void {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
+
+      if (tryFocusTerminalOnEscape(event)) return;
 
       const effectiveShortcuts = { ...DEFAULT_SHORTCUTS, ...shortcuts };
       const activeSection = useAppStore.getState().activeSection;
@@ -61,7 +156,7 @@ export function useAppShortcuts(): void {
       }
 
       const agentWorkspace = useAgentWorkspaceStore.getState();
-      if (action === 'findTerminal' && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+      if ((action === 'findTerminal' || action === 'terminalInlineAi') && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
         return;
       }
       if ((action === 'toggleAiPanel' || action === 'newAiSession') && activeSection === 'sftp' && !agentWorkspace.enabled) {
@@ -221,6 +316,9 @@ export function useAppShortcuts(): void {
           break;
         case 'findTerminal':
           document.dispatchEvent(new Event('shellspan:find-terminal'));
+          break;
+        case 'terminalInlineAi':
+          document.dispatchEvent(new Event('shellspan:open-terminal-inline-ai'));
           break;
         case 'terminalClearScreen':
           if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) break;

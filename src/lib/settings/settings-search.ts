@@ -94,6 +94,7 @@ const SHORTCUT_ACTION_ENTRIES: readonly {
   { action: 'nextTerminalTab', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.nextTerminalTab', aliases: ['next tab', '下一个标签'] },
   { action: 'previousTerminalTab', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.previousTerminalTab', aliases: ['previous tab', '上一个标签'] },
   { action: 'findTerminal', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.findTerminal', aliases: ['find', 'search', '查找'] },
+  { action: 'terminalInlineAi', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.terminalInlineAi', aliases: ['inline ai', 'ai command', '行内 AI', '命令生成'] },
   { action: 'terminalClearScreen', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.terminalClearScreen', aliases: ['clear', '清屏'] },
   { action: 'terminalSendToAi', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.terminalSendToAi', aliases: ['send to ai', '发送到 AI'] },
   { action: 'terminalLeader', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.terminalLeader', aliases: ['leader', 'tmux', 'prefix', '前缀键'] },

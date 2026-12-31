@@ -617,6 +617,85 @@ export async function invokeTestAiConnection(
   }
 }
 
+export interface InlineTerminalCommandInput {
+  readonly prompt: string;
+  readonly previousCommand?: string;
+  readonly targetLabel?: string;
+  readonly targetKind?: 'local' | 'remote';
+  readonly shellKind?: string;
+  readonly cwd?: string;
+  readonly recentOutput?: string;
+  readonly locale?: string;
+  readonly selection?: import('@/types/ai').ModelSelection;
+}
+
+export type InlineTerminalCommandEvent =
+  | { readonly type: 'delta'; readonly text: string }
+  | {
+      readonly type: 'completed';
+      readonly command: string;
+      readonly explanation: string;
+      readonly multiStep: boolean;
+      readonly modelId: string;
+      readonly routeName: string;
+    }
+  | {
+      readonly type: 'failed';
+      readonly code: string;
+      readonly kind?: string;
+      readonly status?: number;
+    };
+
+export type InlineTerminalCommandResult = Exclude<InlineTerminalCommandEvent, { readonly type: 'delta' }>;
+
+export async function invokeGenerateTerminalCommand(
+  input: InlineTerminalCommandInput,
+  onDelta: (text: string) => void,
+  signal: AbortSignal,
+): Promise<InlineTerminalCommandResult> {
+  if (signal.aborted) return { type: 'failed', code: 'CANCELLED', kind: 'cancelled' };
+  const onEvent = new Channel<InlineTerminalCommandEvent>();
+  let requestId: string | undefined;
+  let settled = false;
+  let complete!: (result: InlineTerminalCommandResult) => void;
+  const completion = new Promise<InlineTerminalCommandResult>((resolve) => {
+    complete = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+  });
+  onEvent.onmessage = (event) => {
+    if (settled) return;
+    if (event.type === 'delta') {
+      onDelta(event.text);
+      return;
+    }
+    complete(event);
+  };
+  const cancelRequest = (): void => {
+    if (requestId) {
+      void invoke('ai_cancel_terminal_command', { requestId }).catch(() => undefined);
+    }
+  };
+  const cancel = (): void => {
+    cancelRequest();
+    complete({ type: 'failed', code: 'CANCELLED', kind: 'cancelled' });
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    requestId = await invoke<string>('ai_generate_terminal_command', { input, onEvent });
+    if (signal.aborted) cancel();
+    return await completion;
+  } catch (reason) {
+    if (signal.aborted) return { type: 'failed', code: 'CANCELLED', kind: 'cancelled' };
+    const code = reason instanceof Error ? reason.message : String(reason);
+    return { type: 'failed', code: code || 'MODEL_REQUEST_FAILED' };
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 export function invokeListAiRoutes(): Promise<import('@/types/ai').RouteSnapshot> {
   return invokeLogged('ai_list_routes');
 }

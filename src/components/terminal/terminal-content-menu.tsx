@@ -21,6 +21,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useAppStore, DEFAULT_SHORTCUTS } from '@/stores/appStore';
 import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
+import { canInsertIntoTerminal } from '@/lib/ai/terminal-insert';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { terminalRegistry } from './registry/terminal-registry';
@@ -97,10 +98,11 @@ interface Props {
   terminal: Terminal | null;
   onPaste: (text: string) => void;
   onSearch: () => void;
+  onOpenInlineAi?: () => void;
   children: React.ReactElement;
 }
 
-export function TerminalContentMenu({ session, terminal, onPaste, onSearch, children }: Props) {
+export function TerminalContentMenu({ session, terminal, onPaste, onSearch, onOpenInlineAi, children }: Props) {
   const { t } = useI18n();
   const { error: showError } = useToast();
   const reconnect = useReconnectSession();
@@ -134,6 +136,20 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   const valid = (): boolean => Boolean(mounted.current && currentTerminal.current === terminal && sessionId && terminal && terminalRegistry.get(sessionId)?.terminal === terminal
     && useTerminalStore.getState().sessions.some(item => item.sessionId === sessionId));
   const connected = session?.status === 'connected';
+  const controller = sessionId ? terminalRegistry.get(sessionId) : undefined;
+  const canOpenInlineAi = Boolean(
+    sessionId
+    && terminal?.buffer.active.type === 'normal'
+    && canInsertIntoTerminal({
+      session,
+      preparing: terminalInputReadiness.isPreparing(sessionId),
+      blockedByAgent: agentTerminalLeaseState.blocksUserInput(sessionId, session?.foregroundHandoffActive),
+      hasTerminal: Boolean(controller?.terminal),
+      credentialPromptActive: typeof controller?.hasKnownCredentialPrompt === 'function'
+        ? controller.hasKnownCredentialPrompt()
+        : false,
+    }),
+  );
   const hasProfile = useProfileStore((state) => !session?.profileId || state.profiles.some((p) => p.id === session.profileId));
   const canReconnect = Boolean(session)
     && !session?.reconnecting
@@ -270,6 +286,9 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
             }).catch(() => showError(t('ai.path.revealFailed')));
           })}>{t('terminal.menu.revealCurrentDirectory')}</ContextMenuItem>}
           <ContextMenuItem onClick={() => run(() => { restoreFocus.current = false; onSearch(); })}>{t('terminal.menu.find')}{hint(getShortcutKeys(shortcuts.findTerminal ?? DEFAULT_SHORTCUTS.findTerminal, getPlatform()).join('+'))}</ContextMenuItem>
+          {onOpenInlineAi && (
+            <ContextMenuItem disabled={!canOpenInlineAi} onClick={() => run(() => { restoreFocus.current = false; onOpenInlineAi(); })}>{t('terminal.menu.inlineAi')}{hint(getShortcutKeys(shortcuts.terminalInlineAi ?? DEFAULT_SHORTCUTS.terminalInlineAi, getPlatform()).join('+'))}</ContextMenuItem>
+          )}
           <ContextMenuItem disabled={!terminal || terminal.buffer.active.viewportY >= terminal.buffer.active.baseY} onClick={() => run(() => terminal?.scrollToBottom())}>{t('terminal.menu.scrollBottom')}</ContextMenuItem>
         </ContextMenuGroup>
         {commandBlock && commandLifecycle && commandLabel && <><ContextMenuSeparator /><ContextMenuGroup>

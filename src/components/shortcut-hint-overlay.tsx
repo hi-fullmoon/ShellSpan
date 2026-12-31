@@ -68,6 +68,7 @@ const ACTION_LABEL_KEYS: Record<ShortcutAction, LocaleKey> = {
   nextTerminalTab: 'settings.shortcuts.nextTerminalTab',
   previousTerminalTab: 'settings.shortcuts.previousTerminalTab',
   findTerminal: 'settings.shortcuts.findTerminal',
+  terminalInlineAi: 'settings.shortcuts.terminalInlineAi',
   terminalClearScreen: 'settings.shortcuts.terminalClearScreen',
   terminalSendToAi: 'settings.shortcuts.terminalSendToAi',
   newSftpConnection: 'settings.shortcuts.newSftpConnection',
@@ -105,6 +106,7 @@ const CONTEXT_HUD_ACTIONS: Record<AppSection, readonly ShortcutAction[]> = {
     'newTerminalTab',
     'switchTerminalTab',
     'findTerminal',
+    'terminalInlineAi',
     'terminalClearScreen',
     'terminalSendToAi',
     'openCommandPalette',
@@ -129,6 +131,7 @@ const AGENT_WORKSPACE_TERMINAL_ACTIONS = new Set<ShortcutAction>([
 
 const AGENT_WORKSPACE_VISIBLE_TERMINAL_ONLY_ACTIONS = new Set<ShortcutAction>([
   'findTerminal',
+  'terminalInlineAi',
   'terminalClearScreen',
   'terminalSendToAi',
 ]);

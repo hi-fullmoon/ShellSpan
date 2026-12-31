@@ -34,6 +34,7 @@ import { copyTerminalText, installTerminalPasteHandler } from './terminal-clipbo
 import { terminalInputReadiness } from './terminal-input-readiness';
 import { agentTerminalCommandFeedback } from './agent-terminal-command-feedback';
 import { TerminalSearch } from './terminal-search';
+import { TerminalInlineAi } from './terminal-inline-ai';
 import { TerminalResizeIndicator } from './terminal-resize-indicator';
 import { TerminalPastePreview } from './terminal-paste-preview';
 import { clearTerminalScreen, TerminalContentMenu } from './terminal-content-menu';
@@ -43,6 +44,7 @@ import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { isAgentWorkspaceAgentVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
+import { canInsertIntoTerminal } from '@/lib/ai/terminal-insert';
 import {
   EMPTY_SANDBOX_DOMAINS,
   ensureManagedSandboxTerminal,
@@ -753,6 +755,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     controller: undefined,
   });
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
+  const [inlineAiState, setInlineAiState] = useState<{ open: boolean; controller: TerminalController | undefined }>({
+    open: false,
+    controller: undefined,
+  });
+  const inlineAiContainerRef = useRef<HTMLDivElement>(null);
   const floatingLeaseBarOffsetRef = useRef<FloatingBarOffset>(ZERO_FLOATING_BAR_OFFSET);
   const [pendingPaste, setPendingPaste] = useState<{
     sessionId: string;
@@ -770,11 +777,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     activeSessionId === null ? undefined : terminalRegistry.get(activeSessionId),
   );
   const searchOpen = searchState.open && searchState.controller === controller;
+  const inlineAiOpen = inlineAiState.open && inlineAiState.controller === controller;
   const previousControllerRef = useRef(controller);
   useEffect(() => {
     if (previousControllerRef.current === controller) return;
     previousControllerRef.current = controller;
     setSearchState({ open: false, controller: undefined });
+    setInlineAiState({ open: false, controller: undefined });
     setSearchInitialQuery('');
     floatingLeaseBarOffsetRef.current = ZERO_FLOATING_BAR_OFFSET;
   }, [controller]);
@@ -796,7 +805,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const { focus, clearSearch } = useActiveController(
     paneRef,
     activeSessionId,
-    isActive && !searchOpen,
+    isActive && !searchOpen && !inlineAiOpen,
     isVisible,
     controller ?? null,
   );
@@ -890,6 +899,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const handleOpenSearch = useCallback((): void => {
     if (searchOpen) return;
+    setInlineAiState({ open: false, controller: undefined });
     const selection = terminal?.getSelection() ?? '';
     setSearchInitialQuery(selection.trim() && !/[\r\n]/.test(selection) ? selection : '');
     setSearchState({ open: true, controller });
@@ -900,6 +910,36 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setSearchState({ open: false, controller: undefined });
     focus();
   }, [clearSearch, focus]);
+
+  const handleOpenInlineAi = useCallback((): void => {
+    if (!activeSessionId || !controller) return;
+    if (inlineAiOpen) return;
+    const session = useTerminalStore.getState().sessions.find((item) => item.sessionId === activeSessionId);
+    const ready = controller.terminal?.buffer.active.type === 'normal'
+      && canInsertIntoTerminal({
+        session,
+        preparing: terminalInputReadiness.isPreparing(activeSessionId),
+        blockedByAgent: agentTerminalLeaseState.blocksUserInput(activeSessionId, session?.foregroundHandoffActive),
+        hasTerminal: Boolean(controller.terminal),
+        credentialPromptActive: typeof controller.hasKnownCredentialPrompt === 'function'
+          ? controller.hasKnownCredentialPrompt()
+          : false,
+      });
+    if (!ready) {
+      showError(t('terminal.inlineAi.unavailable'));
+      return;
+    }
+    if (searchOpen) {
+      clearSearch();
+      setSearchState({ open: false, controller: undefined });
+    }
+    setInlineAiState({ open: true, controller });
+  }, [activeSessionId, clearSearch, controller, inlineAiOpen, searchOpen, showError, t]);
+
+  const handleCloseInlineAi = useCallback((): void => {
+    setInlineAiState({ open: false, controller: undefined });
+    focus();
+  }, [focus]);
 
   const pasteText = useCallback((text: string): void => {
     if (!activeSessionId || !text || !terminal) return;
@@ -950,6 +990,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   useEffect(() => {
     if (!isActive) return;
     const handleOpenSearchRequest = (): void => handleOpenSearch();
+    const handleOpenInlineAiRequest = (): void => handleOpenInlineAi();
     const handleClearScreen = (): void => {
       if (!terminal || !activeSessionId) return;
       void clearTerminalScreen(terminal, activeSessionId).then((result) => {
@@ -972,16 +1013,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       sendTerminalTextToAi(activeSessionId, text);
     };
     document.addEventListener('shellspan:find-terminal', handleOpenSearchRequest);
+    document.addEventListener('shellspan:open-terminal-inline-ai', handleOpenInlineAiRequest);
     document.addEventListener('shellspan:clear-terminal-screen', handleClearScreen);
     document.addEventListener('shellspan:scroll-terminal-bottom', handleScrollBottom);
     document.addEventListener('shellspan:send-terminal-to-ai', handleSendToAi);
     return () => {
       document.removeEventListener('shellspan:find-terminal', handleOpenSearchRequest);
+      document.removeEventListener('shellspan:open-terminal-inline-ai', handleOpenInlineAiRequest);
       document.removeEventListener('shellspan:clear-terminal-screen', handleClearScreen);
       document.removeEventListener('shellspan:scroll-terminal-bottom', handleScrollBottom);
       document.removeEventListener('shellspan:send-terminal-to-ai', handleSendToAi);
     };
-  }, [activeSessionId, handleOpenSearch, isActive, showError, t, terminal]);
+  }, [activeSessionId, handleOpenInlineAi, handleOpenSearch, isActive, showError, t, terminal]);
 
   const [escapeConfirmPending, setEscapeConfirmPending] = useState(false);
   const escapeConfirmTimerRef = useRef<number | null>(null);
@@ -1013,10 +1056,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     activeLease,
     inputLocked,
     searchOpen,
+    inlineAiOpen,
     escapeConfirmPending,
     armEscapeConfirm,
     clearEscapeConfirm,
     handleCloseSearch,
+    handleCloseInlineAi,
     showError,
     t,
     trimTrailingWhitespace,
@@ -1026,10 +1071,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     activeLease,
     inputLocked,
     searchOpen,
+    inlineAiOpen,
     escapeConfirmPending,
     armEscapeConfirm,
     clearEscapeConfirm,
     handleCloseSearch,
+    handleCloseInlineAi,
     showError,
     t,
     trimTrailingWhitespace,
@@ -1070,6 +1117,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       // clipboard convention whose default differs per platform.
       const shortcuts = effectiveShortcuts();
       const isFindShortcut = eventMatchesShortcut(event, shortcuts.findTerminal);
+      const isInlineAiShortcut = eventMatchesShortcut(event, shortcuts.terminalInlineAi);
       const isTabSwitcherShortcut = eventMatchesShortcut(
         event,
         shortcuts.switchTerminalTab,
@@ -1089,6 +1137,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         event.preventDefault();
         event.stopPropagation();
         document.dispatchEvent(new Event('shellspan:find-terminal'));
+        return false;
+      }
+
+      if (isInlineAiShortcut) {
+        event.preventDefault();
+        event.stopPropagation();
+        document.dispatchEvent(new Event('shellspan:open-terminal-inline-ai'));
         return false;
       }
 
@@ -1115,6 +1170,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
 
       if (event.key === 'Escape') {
+        if (latest.inlineAiOpen) {
+          event.preventDefault();
+          latest.handleCloseInlineAi();
+          return false;
+        }
         if (latest.searchOpen) {
           event.preventDefault();
           latest.handleCloseSearch();
@@ -1304,7 +1364,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           )}
         />
       )}
-      <div className="relative min-h-0 flex-1"
+      <div ref={inlineAiContainerRef} className="relative min-h-0 flex-1"
         style={{ backgroundColor: terminalSurfaceStyle.backgroundColor }}>
         {activeLease && !activeLease.waitingForUserAction && (
           <>
@@ -1337,6 +1397,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         {searchOpen && (
           <TerminalSearch addon={searchAddon} initialQuery={searchInitialQuery} onClose={handleCloseSearch} active={isActive && isVisible} />
         )}
+        {inlineAiOpen && activeSession && (
+          <TerminalInlineAi
+            session={activeSession}
+            terminal={terminal}
+            containerRef={inlineAiContainerRef}
+            onClose={handleCloseInlineAi}
+            active={isActive && isVisible}
+          />
+        )}
         {showConnectingOverlay && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2" style={terminalSurfaceStyle}>
             <Spinner />
@@ -1359,7 +1428,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             label={t('terminal.agentLease.inputBlockedPrompt')}
           />
         )}
-        <TerminalContentMenu session={activeSession} terminal={terminal} onPaste={pasteText} onSearch={handleOpenSearch}>
+        <TerminalContentMenu session={activeSession} terminal={terminal} onPaste={pasteText} onSearch={handleOpenSearch} onOpenInlineAi={handleOpenInlineAi}>
           <div ref={paneRef} data-terminal-measure-session={activeSession?.sessionId} className="h-full w-full p-0" />
         </TerminalContentMenu>
         {showResizeIndicator && terminal && (

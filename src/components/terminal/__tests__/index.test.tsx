@@ -53,6 +53,7 @@ vi.mock('../terminal-controller-layer', () => ({
 }));
 
 let renderPaneSearch = false;
+let renderPaneInlineAi = false;
 
 vi.mock('../terminal-pane', () => ({
   TerminalPane: ({ activeSession }: { activeSession: { sessionId: string } | null }) => (
@@ -60,6 +61,11 @@ vi.mock('../terminal-pane', () => ({
       {renderPaneSearch && activeSession && (
         <div data-terminal-search>
           <input aria-label={`search-${activeSession.sessionId}`} />
+        </div>
+      )}
+      {renderPaneInlineAi && activeSession && (
+        <div data-terminal-inline-ai>
+          <input aria-label={`inline-ai-${activeSession.sessionId}`} />
         </div>
       )}
     </div>
@@ -124,6 +130,7 @@ function attachFocusController(sessionId: string) {
 describe('Terminal', () => {
   beforeEach(() => {
     renderPaneSearch = false;
+    renderPaneInlineAi = false;
     useTerminalStore.setState(initialState, true);
     useAppStore.setState({
       terminalTabPosition: 'top',
@@ -1146,6 +1153,42 @@ describe('Terminal', () => {
     await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(useTerminalStore.getState().activeSessionId).toBe('s2');
     expect(document.activeElement).toBe(inactiveSearch);
+    expect(document.activeElement).not.toBe(second.terminal.textarea);
+  });
+
+  it('keeps focus inside inline AI inputs when clicked in focused and inactive split panes', async () => {
+    renderPaneInlineAi = true;
+    useAppStore.getState().setActiveSection('terminal');
+    ['s1', 's2'].forEach((sessionId) => {
+      useTerminalStore.getState().addSession({
+        sessionId, title: sessionId, host: 'h', port: 22, username: 'u',
+      });
+    });
+    const first = attachFocusController('s1');
+    const second = attachFocusController('s2');
+
+    render(<Terminal />);
+    fireEvent.contextMenu(screen.getAllByRole('tab')[0], { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole('button', { name: 'split-right' }));
+    expect(useTerminalStore.getState().activeSessionId).toBe('s1');
+
+    // Clicking the inline AI input in the focused split pane must not steal focus back to xterm.
+    first.focus();
+    const focusedInput = screen.getByRole('textbox', { name: 'inline-ai-s1' });
+    expect(fireEvent.pointerDown(focusedInput, { button: 0, clientX: 200, clientY: 200 })).toBe(true);
+    focusedInput.focus();
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(focusedInput);
+    expect(document.activeElement).not.toBe(first.terminal.textarea);
+
+    // Clicking the inline AI input in an inactive split pane activates that pane without
+    // swallowing pointerdown or refocusing the terminal textarea.
+    const inactiveInput = screen.getByRole('textbox', { name: 'inline-ai-s2' });
+    expect(fireEvent.pointerDown(inactiveInput, { button: 0, clientX: 200, clientY: 200 })).toBe(true);
+    inactiveInput.focus();
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+    expect(document.activeElement).toBe(inactiveInput);
     expect(document.activeElement).not.toBe(second.terminal.textarea);
   });
 

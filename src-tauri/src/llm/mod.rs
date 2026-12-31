@@ -5,6 +5,7 @@ pub(crate) mod config;
 pub(crate) mod connection_test;
 pub(crate) mod discovery;
 pub(crate) mod errors;
+pub(crate) mod inline_command;
 pub(crate) mod registry;
 pub(crate) mod replay;
 #[cfg(test)]

@@ -183,6 +183,7 @@ export type ShortcutAction =
   | 'nextTerminalTab'
   | 'previousTerminalTab'
   | 'findTerminal'
+  | 'terminalInlineAi'
   | 'terminalClearScreen'
   | 'terminalSendToAi'
   | 'newSftpConnection'

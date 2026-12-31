@@ -48,6 +48,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBindings = {
   nextTerminalTab: 'mod+shift+]',
   previousTerminalTab: 'mod+shift+[',
   findTerminal: 'mod+f',
+  terminalInlineAi: 'mod+i',
   terminalClearScreen: 'mod+shift+k',
   terminalSendToAi: 'mod+shift+l',
   newSftpConnection: 'mod+t',
