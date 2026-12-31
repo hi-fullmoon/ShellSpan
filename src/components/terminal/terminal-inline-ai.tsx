@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { Terminal } from '@xterm/xterm';
 import {
   ArrowUpIcon,
+  ArrowUpRightIcon,
   CornerDownLeftIcon,
-  ExternalLinkIcon,
   GitCompareArrowsIcon,
   SettingsIcon,
   SparklesIcon,
@@ -503,11 +503,11 @@ export function TerminalInlineAi({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="text-app-text-soft hover:text-app-text-soft"
+                  className="text-app-text-soft hover:text-app-text-soft [&_svg]:size-3.5"
                   aria-label={t('terminal.inlineAi.close')}
                   onClick={handleClose}
                 >
-                  <XIcon />
+                  <XIcon strokeWidth={1.75} />
                 </Button>
               }
             />
@@ -658,6 +658,7 @@ export function TerminalInlineAi({
                       variant={result.multiStep ? 'soft' : 'ghost'}
                       size="icon-xs"
                       className={cn(
+                        '[&_svg]:size-[18px]',
                         !result.multiStep && 'text-app-text-soft hover:text-app-text-soft',
                       )}
                       aria-label={
@@ -667,7 +668,7 @@ export function TerminalInlineAi({
                       }
                       onClick={handleHandoffToAgent}
                     >
-                      <ExternalLinkIcon />
+                      <ArrowUpRightIcon strokeWidth={1.4} />
                     </Button>
                   }
                 />
