@@ -12,7 +12,11 @@ import { useAppStore } from '@/stores/appStore';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { AiConversation } from '../ai-conversation';
 import { AiSessionHeader } from '../ai-session-header';
-import { formatSandboxWorkspacePath, SandboxStatusBadge } from '../sandbox-status-badge';
+import {
+  elideSandboxPathMiddle,
+  formatSandboxWorkspacePath,
+  SandboxStatusBadge,
+} from '../sandbox-status-badge';
 
 const initialAiSettings = useAiSettingsStore.getState();
 const initialAiPanel = useAiPanelStore.getState();
@@ -558,9 +562,12 @@ describe('SandboxStatusBadge', () => {
     expect(sourceRow).toHaveTextContent('/Users/demo/Developer/ShellSpan');
     expect(sourceRow.querySelector('[title]')).toBeNull();
 
-    const workspaceBlock = document.querySelector('[data-slot="sandbox-status-workspace"]');
-    expect(workspaceBlock).not.toBeNull();
-    expect(workspaceBlock?.querySelector('[title]')).toBeNull();
+    const workspaceRow = document.querySelector('[data-slot="sandbox-status-workspace"]');
+    expect(workspaceRow).not.toBeNull();
+    expect(workspaceRow?.closest('dl')).toBe(sourceRow.closest('dl'));
+    expect(workspaceRow?.querySelector('dt')).toHaveTextContent('受管工作区');
+    expect(workspaceRow?.querySelector('dd')).toHaveTextContent('sandbox/76a89ce7…/workspace');
+    expect(workspaceRow?.querySelector('[title]')).toBeNull();
 
     const openTerminalButton = screen.getByRole('button', { name: '打开沙箱终端' });
     expect(openTerminalButton.querySelector('svg')).toBeNull();
@@ -588,5 +595,27 @@ describe('SandboxStatusBadge', () => {
         true,
       ),
     ).toBe('sandbox/76a89ce7…/subdir');
+  });
+
+  it('elides long paths in the middle without introducing duplicate ellipses', () => {
+    const measure = (value: string) => Array.from(value).length * 7;
+
+    expect(elideSandboxPathMiddle('/root', 140, measure)).toBe('/root');
+
+    const longRemote = elideSandboxPathMiddle(
+      '/var/lib/containers/services/prod/nginx/conf.d',
+      140,
+      measure,
+    );
+    expect(measure(longRemote)).toBeLessThanOrEqual(140);
+    expect(longRemote).toContain('…');
+    expect(longRemote.startsWith('/var/lib/')).toBe(true);
+    expect(longRemote.endsWith('/conf.d')).toBe(true);
+
+    const compactLocal = elideSandboxPathMiddle('sandbox/76a89ce7…/workspace', 140, measure);
+    expect(measure(compactLocal)).toBeLessThanOrEqual(140);
+    expect(compactLocal.match(/…/g)).toHaveLength(1);
+    expect(compactLocal.startsWith('sandbox/')).toBe(true);
+    expect(compactLocal.endsWith('/workspace')).toBe(true);
   });
 });
