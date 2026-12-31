@@ -43,8 +43,10 @@ fn native_resource_mapping_preserves_release_layout_without_stale_sources_or_bui
     let workspace = directory.path().join("workspace");
     let tauri = workspace.join("src-tauri");
     let generated = tauri.join("target/native-input/generated");
+    let remote_helper_generated = tauri.join("target/remote-helper/generated");
     fs::create_dir_all(tauri.join("resources/native-input/generated")).unwrap();
     fs::create_dir_all(&generated).unwrap();
+    fs::create_dir_all(&remote_helper_generated).unwrap();
     fs::write(tauri.join("resources/native-input/README.md"), b"notice").unwrap();
     fs::write(
         tauri.join("resources/native-input/generated/stale.bin"),
